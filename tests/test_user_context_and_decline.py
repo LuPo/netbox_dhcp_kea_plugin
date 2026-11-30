@@ -465,3 +465,43 @@ class TestLeaseDefaultsFromPluginConfig:
         dhcp4 = server.to_kea_dict()["Dhcp4"]
 
         assert (dhcp4["valid-lifetime"], dhcp4["max-valid-lifetime"]) == (3600, 7200)
+
+
+class TestJSONFormFields:
+    """Django's plain JSON form field showed "null" for an empty value, and an
+    HTMX re-render (e.g. changing the server's control socket type) fed that
+    text back and quoted it into the JSON string "null", which the user-context
+    check then refused.
+    """
+
+    FIELDS = [
+        ("DHCPServerForm", "ddns_user_context"),
+        ("ClientClassForm", "user_context"),
+        ("SubnetForm", "user_context"),
+        ("HookForm", "parameters"),
+        ("HookImportForm", "parameters"),
+        ("DDNSDomainForm", "user_context"),
+    ]
+
+    @pytest.mark.parametrize(("form_name", "field_name"), FIELDS)
+    def test_an_empty_value_renders_blank(self, form_name, field_name):
+        from netbox_dhcp_kea_plugin import forms
+
+        field = getattr(forms, form_name).base_fields[field_name]
+
+        assert field.prepare_value(None) == ""
+
+    @pytest.mark.parametrize(("form_name", "field_name"), FIELDS)
+    def test_a_rerender_keeps_the_value_unquoted(self, form_name, field_name):
+        from netbox_dhcp_kea_plugin import forms
+
+        field = getattr(forms, form_name).base_fields[field_name]
+
+        # What the textarea held goes back in as initial data and is rendered again.
+        rerendered = field.prepare_value("null")
+
+        assert rerendered == "null"
+        assert field.clean(rerendered) is None
+        assert field.clean(field.prepare_value('{"limits": {"address-limit": 50}}')) == {
+            "limits": {"address-limit": 50}
+        }
