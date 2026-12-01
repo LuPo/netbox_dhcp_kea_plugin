@@ -20,6 +20,7 @@ from utilities.forms.fields import (
     CSVModelChoiceField,
     DynamicModelChoiceField,
     DynamicModelMultipleChoiceField,
+    JSONField,
 )
 from utilities.forms.rendering import FieldSet, InlineFields
 from utilities.forms.utils import get_field_value
@@ -987,6 +988,9 @@ class DHCPServerForm(NetBoxModelForm):
 
     class Meta:
         model = DHCPServer
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"ddns_user_context": JSONField}
         fields = (
             "name",
             "description",
@@ -1227,6 +1231,9 @@ class ClientClassForm(NetBoxModelForm):
 
     class Meta:
         model = ClientClass
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"user_context": JSONField}
         fields = (
             "name",
             "test_expression",
@@ -1405,6 +1412,9 @@ class SubnetForm(NetBoxModelForm):
 
     class Meta:
         model = Subnet
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"user_context": JSONField}
         fields = (
             "prefix",
             "server",
@@ -2085,6 +2095,9 @@ class HookForm(NetBoxModelForm):
 
     class Meta:
         model = Hook
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"parameters": JSONField}
         fields = (
             "name",
             "library_name",
@@ -2185,6 +2198,9 @@ class HookFilterForm(NetBoxModelFilterSetForm):
 class HookImportForm(NetBoxModelImportForm):
     class Meta:
         model = Hook
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"parameters": JSONField}
         fields = (
             "name",
             "library_name",
@@ -2695,6 +2711,9 @@ class DDNSDomainForm(NetBoxModelForm):
 
     class Meta:
         model = DDNSDomain
+        # NetBox's JSON field: blank instead of "null" when empty, and a value
+        # carried through an HTMX re-render is not quoted into a JSON string.
+        field_classes = {"user_context": JSONField}
         fields = ("zone", "tsig_key", "dhcp_server", "ha_relationship", "always_include", "user_context", "tags")
         widgets = {"user_context": forms.Textarea(attrs={"class": "font-monospace", "rows": 4})}
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed — an empty user context turned into "null" and could not be saved
+The JSON fields in the forms (a server's DDNS user context, the user context of client classes, subnets and DDNS domains, and hook parameters) used Django's plain JSON field. It showed an empty value as the text `null`, and when the DHCP server form re-rendered itself — after changing the control socket type — it fed that text back and quoted it into the JSON string `"null"`. Saving then failed with "User context must be a JSON object, not JSONString". They now use NetBox's JSON field: empty shows blank, and a value survives a re-render unchanged.
+
 ## 0.12.0 (2026-11-25)
 
 ### Added — the HA basic-auth password can come from OpenBao
