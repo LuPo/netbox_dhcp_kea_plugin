@@ -120,6 +120,71 @@ def validate_unique_option_data_space_code(option_data):
         )
 
 
+def validate_single_option43_space(option_data):
+    """
+    Validate that a client class's Option 43 option data all use one vendor option space.
+
+    The class's option 43 definition encapsulates exactly one space, so suboptions from a
+    second space would never be sent.
+
+    Args:
+        option_data: QuerySet or list of OptionData instances
+
+    Raises:
+        ValidationError: If Option 43 option data from more than one vendor space are found
+    """
+    if not option_data:
+        return
+
+    spaces = sorted(
+        {
+            opt.vendor_option_space.name
+            for opt in option_data
+            if opt.delivery_type == "option43" and opt.vendor_option_space
+        }
+    )
+    if len(spaces) > 1:
+        raise ValidationError(
+            "A client class can deliver only one vendor option space through Option 43, but the "
+            "selected option data use " + ", ".join(spaces) + ". Use a separate client class for each."
+        )
+
+
+def redirect_servers_to_ha_primary(servers):
+    """
+    Replace non-primary HA members with their relationship's primary.
+
+    HA members take their client classes from the primary, so that is where an assignment
+    has to land. A member of a relationship with no primary is kept: with nothing to inherit
+    from, the configuration generator uses the server's own classes.
+
+    Args:
+        servers: Iterable of DHCPServer instances
+
+    Returns:
+        tuple: (servers to assign, names of the servers that were replaced, names of the primaries used)
+    """
+    actual_servers = []
+    redirected_names = []
+    primary_names = []
+
+    for server in servers:
+        primary = None
+        if server.ha_relationship and not server.is_ha_primary():
+            primary = server.get_ha_primary()
+
+        target = primary or server
+        if target not in actual_servers:
+            actual_servers.append(target)
+
+        if primary:
+            redirected_names.append(server.name)
+            if primary.name not in primary_names:
+                primary_names.append(primary.name)
+
+    return actual_servers, redirected_names, primary_names
+
+
 # Import Forms
 class VendorOptionSpaceImportForm(NetBoxModelImportForm):
     manufacturer = CSVModelChoiceField(
@@ -439,6 +504,14 @@ class SubnetImportForm(NetBoxModelImportForm):
             "reservations_only",
             "tags",
         )
+
+    def clean_server(self):
+        """Assign to the HA primary, as the edit form does: HA members serve the primary's subnets."""
+        server = self.cleaned_data.get("server")
+        if not server:
+            return server
+        servers, _redirected_names, _primary_names = redirect_servers_to_ha_primary([server])
+        return servers[0]
 
     def clean(self):
         super().clean()
@@ -1289,6 +1362,7 @@ class ClientClassForm(NetBoxModelForm):
         """Validate that no two option data entries have the same space and code."""
         option_data = self.cleaned_data.get("option_data")
         validate_unique_option_data_space_code(option_data)
+        validate_single_option43_space(option_data)
         return option_data
 
     def clean_servers(self):
@@ -1298,27 +1372,8 @@ class ClientClassForm(NetBoxModelForm):
         if not selected_servers:
             return selected_servers
 
-        # Track redirects for messaging
-        redirected_servers = []
-        primary_servers = []
-
-        # Replace non-primary HA servers with their primaries
-        actual_servers = []
-        for server in selected_servers:
-            if server.ha_relationship and not server.is_ha_primary():
-                # Server is in HA but not primary - redirect to primary
-                primary_server = server.ha_relationship.servers.filter(ha_role="primary").first()
-                if primary_server:
-                    # Only add if not already in the list
-                    if primary_server not in actual_servers:
-                        actual_servers.append(primary_server)
-                    redirected_servers.append(server.name)
-                    if primary_server.name not in primary_servers:
-                        primary_servers.append(primary_server.name)
-            else:
-                # Server is primary or standalone - use as-is
-                if server not in actual_servers:
-                    actual_servers.append(server)
+        # Replace non-primary HA servers with their primaries, tracking redirects for messaging
+        actual_servers, redirected_servers, primary_servers = redirect_servers_to_ha_primary(selected_servers)
 
         # Set flags for messaging if any redirects occurred
         if redirected_servers:

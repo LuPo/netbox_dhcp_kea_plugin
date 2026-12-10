@@ -46,10 +46,10 @@ GET /api/ipam/prefixes/{id}/
 
 ```bash
 # Global VRF
-GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.100.0/24
+GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.100.0/24
 
 # Specific VRF
-GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.100.0/24&vrf=CustomerA
+GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.100.0/24&vrf=CustomerA
 ```
 
 ```json
@@ -67,7 +67,7 @@ GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.100.0/24&vrf=C
 ### Method 3 — from a Subnet
 
 ```bash
-GET /api/plugins/netbox-dhcp-kea-plugin/subnets/{id}/relay-config/
+GET /api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/
 ```
 
 ### Using relay targets in network configs
@@ -104,7 +104,7 @@ The `relay_targets` array contains every DHCP server IP that should receive rela
 Generate a Kea-compatible configuration for a DHCP server:
 
 ```bash
-GET /api/plugins/netbox-dhcp-kea-plugin/dhcp-servers/{id}/kea-config/
+GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/
 ```
 
 The endpoint returns a complete `Dhcp4` dictionary including:
@@ -508,7 +508,7 @@ When Stork integration is enabled ([`enable_stork: True`](configuration.md#core-
 ### Stork server env file
 
 ```bash
-GET /api/plugins/netbox-dhcp-kea-plugin/stork-servers/{id}/config/
+GET /api/plugins/netbox_dhcp_kea_plugin/stork-servers/{id}/config/
 ```
 
 Returns plain text (`text/plain`) with environment variables suitable for `/etc/stork/server.env` — database connection, REST API, and metrics settings.
@@ -517,10 +517,10 @@ Returns plain text (`text/plain`) with environment variables suitable for `/etc/
 
 ```bash
 # Generic template with placeholder for STORK_AGENT_HOST
-GET /api/plugins/netbox-dhcp-kea-plugin/stork-agent-groups/{id}/config/
+GET /api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/
 
 # Resolved for a specific DHCP server (placeholder replaced with that server's IP)
-GET /api/plugins/netbox-dhcp-kea-plugin/stork-agent-groups/{id}/config/?server={dhcp_server_id}
+GET /api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/?server={dhcp_server_id}
 ```
 
 Returns plain text for `/etc/stork/agent.env` — server connection, Prometheus exporter, and logging settings.
@@ -532,7 +532,7 @@ The config endpoints respond with `text/plain`, so Ansible's `ansible.builtin.ur
 ```yaml
 - name: Fetch Stork agent env file
   ansible.builtin.uri:
-    url: "https://netbox.example.com/api/plugins/netbox-dhcp-kea-plugin/stork-agent-groups/1/config/?server=5"
+    url: "https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/1/config/?server=5"
     headers:
       Accept: "text/plain"
       Authorization: "Token {{ netbox_token }}"
@@ -553,7 +553,7 @@ out-of-pool address, creates the `IPAddress`, and writes the reservation — ato
 per-prefix lock (see [Features — Allocate-and-reserve provisioning](features.md#allocate-and-reserve-provisioning)).
 
 ```bash
-curl -s https://netbox.example.com/api/plugins/netbox-dhcp-kea-plugin/static-reservations/provision/ \
+curl -s https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/ \
   -H "Authorization: Token $NETBOX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -589,7 +589,7 @@ Responses:
 ```json
 {
   "id": 87,
-  "url": "https://netbox.example.com/api/plugins/netbox-dhcp-kea-plugin/static-reservations/87/",
+  "url": "https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/static-reservations/87/",
   "display": "192.0.2.2/24 → 00:53:00:11:22:33",
   "subnet": { "id": 12, "prefix": "192.0.2.0/24" },
   "ip_address": { "id": 904, "address": "192.0.2.2/24" },
@@ -608,23 +608,23 @@ Responses:
 
 | Endpoint | Description |
 |---|---|
-| `/api/plugins/netbox-dhcp-kea-plugin/dhcp-servers/` | DHCP server management |
-| `/api/plugins/netbox-dhcp-kea-plugin/dhcp-servers/{id}/kea-config/` | Generate Kea config for a DHCP server |
-| `/api/plugins/netbox-dhcp-kea-plugin/vendor-option-spaces/` | Vendor option spaces |
-| `/api/plugins/netbox-dhcp-kea-plugin/option-definitions/` | Option definitions |
-| `/api/plugins/netbox-dhcp-kea-plugin/option-data/` | Option data / values |
-| `/api/plugins/netbox-dhcp-kea-plugin/client-classes/` | Client classifications |
-| `/api/plugins/netbox-dhcp-kea-plugin/subnets/` | Subnet configurations |
-| `/api/plugins/netbox-dhcp-kea-plugin/subnets/{id}/relay-config/` | Relay config for a subnet |
-| `/api/plugins/netbox-dhcp-kea-plugin/subnet-pools/` | Subnet-pool configurations |
-| `/api/plugins/netbox-dhcp-kea-plugin/static-reservations/` | Explicit host reservations (CRUD) |
-| `/api/plugins/netbox-dhcp-kea-plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |
-| `/api/plugins/netbox-dhcp-kea-plugin/ha-relationships/` | HA relationships |
-| `/api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=…` | Lookup relay config by prefix |
-| `/api/plugins/netbox-dhcp-kea-plugin/stork-servers/` | Stork server management *(if `enable_stork`)* |
-| `/api/plugins/netbox-dhcp-kea-plugin/stork-servers/{id}/config/` | Stork server env file *(if `enable_stork`)* |
-| `/api/plugins/netbox-dhcp-kea-plugin/stork-agent-groups/` | Stork agent group management *(if `enable_stork`)* |
-| `/api/plugins/netbox-dhcp-kea-plugin/stork-agent-groups/{id}/config/` | Stork agent env file *(if `enable_stork`)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/` | DHCP server management |
+| `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/` | Generate Kea config for a DHCP server |
+| `/api/plugins/netbox_dhcp_kea_plugin/vendor-option-spaces/` | Vendor option spaces |
+| `/api/plugins/netbox_dhcp_kea_plugin/option-definitions/` | Option definitions |
+| `/api/plugins/netbox_dhcp_kea_plugin/option-data/` | Option data / values |
+| `/api/plugins/netbox_dhcp_kea_plugin/client-classes/` | Client classifications |
+| `/api/plugins/netbox_dhcp_kea_plugin/subnets/` | Subnet configurations |
+| `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/` | Relay config for a subnet |
+| `/api/plugins/netbox_dhcp_kea_plugin/subnet-pools/` | Subnet-pool configurations |
+| `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/` | Explicit host reservations (CRUD) |
+| `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |
+| `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/` | HA relationships |
+| `/api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=…` | Lookup relay config by prefix |
+| `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/` | Stork server management *(if `enable_stork`)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/{id}/config/` | Stork server env file *(if `enable_stork`)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/` | Stork agent group management *(if `enable_stork`)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/` | Stork agent env file *(if `enable_stork`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/` | D2 daemon management *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/kea-config/` | Generate `kea-dhcp-ddns.conf` for a remote D2 daemon *(if `enable_ddns`; local daemons are served per server)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/tsig-keys/` | TSIG keys *(if `enable_ddns`)* |
@@ -633,6 +633,40 @@ Responses:
 
 !!! note
     Stork API endpoints are only available when `enable_stork: True` in plugin settings; DDNS API endpoints only when `enable_ddns: True`.
+
+### Writing related objects
+
+Client classes, subnets and subnet pools take their related objects as IDs and return them as objects:
+
+| Endpoint | Field | Write | Read |
+|---|---|---|---|
+| `client-classes/` | `option_data` | list of option data IDs | full objects |
+| `client-classes/` | `servers` | list of DHCP server IDs | brief objects |
+| `subnets/` | `server` | DHCP server ID | brief object |
+| `subnets/`, `subnet-pools/` | `client_class` | client class ID, or `null` to clear | brief object |
+| `subnets/`, `subnet-pools/` | `evaluate_additional_classes` | list of client class IDs | brief objects |
+| `subnets/`, `subnet-pools/` | `option_data` | list of option data IDs | full objects |
+| `subnet-pools/` | `ip_range` | IP range ID | brief object |
+
+A list replaces the stored one: send `[]` to clear it, leave the field out to keep it.
+
+The rules of the forms apply, and a refused write answers `400` with the reason on the field:
+
+- **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
+- **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
+- **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.
+- **HA** — a `server` (on a subnet) or an entry of `servers` (on a client class) that is a non-primary member of an HA relationship is replaced by that relationship's primary. The response shows the server actually assigned.
+
+For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)):
+
+```bash
+curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/subnets/12/ \
+  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "evaluate_additional_classes": [7]
+      }'
+```
 
 ## Demo data
 

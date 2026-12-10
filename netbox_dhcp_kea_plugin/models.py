@@ -60,6 +60,33 @@ def validate_user_context(value, field_name="user_context"):
         )
 
 
+def validate_restricting_class_not_additional(instance):
+    """A subnet's or pool's restricting client class must not also be an additional class.
+
+    NetBox's forms and serializers leave the submitted many-to-many values on the
+    instance as ``_m2m_values`` before calling ``full_clean()``. Those are the classes
+    the object will have once saved, so they are checked in preference to the stored
+    ones; otherwise swapping a class from one field to the other in a single save
+    would be refused.
+    """
+    if not instance.client_class_id:
+        return
+
+    submitted = getattr(instance, "_m2m_values", {}).get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    if instance.client_class_id in additional_ids:
+        raise ValidationError(
+            {"client_class": "The restricting client class should not also appear in evaluate-additional-classes."}
+        )
+
+
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -1674,7 +1701,8 @@ class DHCPServer(NetBoxModel):
                         seen_definitions.add(def_key)
                         option_defs.append(definition.to_kea_dict())
 
-        # From client classes - add their option definitions (Option 43 and VIVSO)
+        # From client classes - add their suboption definitions (Option 43 and VIVSO spaces).
+        # The option 43 definition itself lives in the class: see ClientClass.get_kea_option43_def().
         for cc in all_client_classes:
             for opt_def_dict in cc.get_kea_option_defs():
                 # Track by (code, space) to avoid duplicates
@@ -2452,6 +2480,9 @@ class ClientClass(NetBoxModel):
                 }
             )
 
+    # KEA's own option 43 definition encapsulates this space, so a class using it needs none.
+    BUILTIN_OPTION43_SPACE = "vendor-encapsulated-options-space"
+
     def has_option43_data(self):
         """Check if this class has any option data with option43 delivery type"""
         return self.option_data.filter(delivery_type="option43").exists()
@@ -2484,11 +2515,14 @@ class ClientClass(NetBoxModel):
 
     def get_kea_option_defs(self, ascii_format=False):
         """
-        Get option-def list for KEA configuration.
+        Get the suboption definitions this class needs in the global Dhcp4.option-def.
 
         Returns list of option definition dicts when:
-        - has_option43_data(): includes vendor-encapsulated-options definition and custom option definitions in vendor space
+        - has_option43_data(): includes custom option definitions in the vendor space
         - has_vivso_data(): includes custom option definitions in vendor-{enterprise_id} space
+
+        The option 43 definition itself is not here: it goes in the class, see
+        get_kea_option43_def().
 
         Args:
             ascii_format: Not used here, but kept for consistency with get_kea_option_data
@@ -2498,19 +2532,9 @@ class ClientClass(NetBoxModel):
         """
         option_defs = []
 
-        # Add vendor-encapsulated-options and custom definitions when we have option43 data
+        # Add custom definitions when we have option43 data
         if self.has_option43_data():
             for vendor_space in self.get_option43_vendor_spaces():
-                # Add vendor-encapsulated-options definition
-                option_defs.append(
-                    {
-                        "name": "vendor-encapsulated-options",
-                        "code": 43,
-                        "type": "empty",
-                        "encapsulate": vendor_space.name,
-                    }
-                )
-
                 # Add custom option definitions in vendor space
                 option43_definitions = OptionDefinition.objects.filter(
                     option_data_instances__client_classes=self,
@@ -2550,6 +2574,33 @@ class ClientClass(NetBoxModel):
                         )
 
         return option_defs
+
+    def get_kea_option43_def(self):
+        """
+        Get this class's own option 43 definition, or None when it needs none.
+
+        KEA accepts an option-def inside a client class for option 43 only. Putting the
+        definition there lets each class encapsulate its own vendor space; a global one
+        could name a single space for the whole server.
+
+        Returns:
+            The option-def dictionary, or None when the class has no option 43 data or
+            uses KEA's built-in space, which KEA's own definition already encapsulates.
+        """
+        if not self.has_option43_data():
+            return None
+
+        # One definition encapsulates one space; the form refuses a class with two.
+        vendor_spaces = sorted(self.get_option43_vendor_spaces(), key=lambda space: space.name)
+        if not vendor_spaces or vendor_spaces[0].name == self.BUILTIN_OPTION43_SPACE:
+            return None
+
+        return {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": vendor_spaces[0].name,
+        }
 
     def get_kea_option_data(self, ascii_format=False):
         """
@@ -2647,8 +2698,11 @@ class ClientClass(NetBoxModel):
         if self.only_in_additional_list:
             result["only-in-additional-list"] = True
 
-        # Note: option-def is now added to global Dhcp4.option-def array by DHCPServer.to_kea_dict()
-        # This is required because KEA needs all option definitions in the global scope
+        # Only the option 43 definition goes here; KEA refuses any other option-def in a class.
+        # Suboption definitions are added to the global Dhcp4.option-def by DHCPServer.to_kea_dict().
+        option43_def = self.get_kea_option43_def()
+        if option43_def:
+            result["option-def"] = [option43_def]
 
         # Add option-data if any
         option_data = self.get_kea_option_data(ascii_format=ascii_format)
@@ -2920,16 +2974,7 @@ class Subnet(NetBoxModel):
                     }
                 )
 
-        # Validate that client_class is not also in evaluate_additional_classes
-        # (can only check after save for M2M, so this is a best-effort check)
-        if self.pk and self.client_class_id:  # type: ignore[attr-defined]
-            if self.evaluate_additional_classes.filter(pk=self.client_class_id).exists():  # type: ignore[attr-defined]
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
+        validate_restricting_class_not_additional(self)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -3679,16 +3724,7 @@ class SubnetPool(NetBoxModel):
                         }
                     )
 
-        # Validate that client_class is not also in evaluate_additional_classes
-        # (can only check after save for M2M, so this is a best-effort check)
-        if self.pk and self.client_class_id:
-            if self.evaluate_additional_classes.filter(pk=self.client_class_id).exists():
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
+        validate_restricting_class_not_additional(self)
 
     def apply_to_pool_dict(self, pool_dict):
         """Merge this SubnetPool's configuration into a KEA pool dictionary.
