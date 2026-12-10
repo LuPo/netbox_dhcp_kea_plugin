@@ -11,7 +11,7 @@ Many DHCP options are only meaningful to one kind of device — wireless access 
 2. Deliver a **specific option** only to the matched clients.
 3. Sometimes the *value* of that option depends on **where** the client lands — controller-per-site, TFTP-server-per-floor, broker-per-region.
 
-This page describes the three patterns the plugin supports for this, when to use each, and the legacy ISC `dhcpd` idiom that should **not** be carried over verbatim.
+This page describes the three patterns the plugin supports for this, when to use each, and how the ISC `dhcpd` option-space-per-vendor idiom for option 43 maps onto them.
 
 !!! info "Terminology used in this guide"
 
@@ -27,6 +27,10 @@ This page describes the three patterns the plugin supports for this, when to use
     - **`Subnet.evaluate_additional_classes`** (M2M) → Kea's `evaluate-additional-classes` on subnet. **Triggers class evaluation** for clients already being served by this subnet. The classes listed here are evaluated; their `option_data` is delivered only if their tests pass. It does **not** restrict who can get a lease.
 
     All option-gating in this guide uses `evaluate_additional_classes` (delivery gating). Use `client_class` only when you actually want to refuse leases to non-matching clients — e.g. a VLAN dedicated to wireless APs.
+
+!!! important "Vendor suboptions (option 43) are attached to a client class"
+
+    The three patterns below are described for options with **Standard** delivery. Option data with **Option 43** delivery has to sit on a client class: only there does the plugin write the option 43 container and its definition. Attached to a subnet, a pool or a server, the suboption is rendered without the option that carries it. See [Vendor suboptions through option 43](#vendor-suboptions-through-option-43) for how the patterns apply.
 
 ---
 
@@ -86,7 +90,7 @@ Use when the option's value is the same wherever the matching client class lands
 
 ## Pattern B — Per-subnet value: attach to the subnet
 
-Use when every matched device gets the same value *within* a subnet, but different subnets carry different values. Example: a wireless access-point fleet where each building's APs register to that building's controller FQDN.
+Use when every matched device gets the same value *within* a subnet, but different subnets carry different values. Example: a wireless access-point fleet where each building's APs register to that building's controller FQDN, sent as an option of its own. When the controller travels as a suboption of option 43 instead, follow [Vendor suboptions through option 43](#vendor-suboptions-through-option-43).
 
 ### Model objects
 
@@ -120,11 +124,11 @@ Use when every matched device gets the same value *within* a subnet, but differe
 
 The option is now on the subnet, so technically it's offered to every client in the subnet — but Kea only puts an option on the wire if the client requested it in the parameter-request-list (PRL) **or** the option-data carries `always-send=true`.
 
-For typical class-specific options (option 43, option 66/67 for PXE, option 150 for VoIP TFTP servers), the targeted devices request the option and other devices do not. PRL filtering achieves the gating without further configuration.
+For typical class-specific options (option 66/67 for PXE, option 150 for VoIP TFTP servers), the targeted devices request the option and other devices do not. PRL filtering achieves the gating without further configuration.
 
 !!! warning "When PRL filtering is not enough"
 
-    If your option might be requested by clients that *shouldn't* receive it (a misbehaving phone asking for option 43, a sloppy PXE stack…), you can gate **option delivery** without restricting subnet access:
+    If your option might be requested by clients that *shouldn't* receive it (a misbehaving phone asking for option 66, a sloppy PXE stack…), you can gate **option delivery** without restricting subnet access:
 
     1. Create an **umbrella class** with `only_in_additional_list=True` and a test chaining `member('VendorA') or member('VendorB') or …`.
     2. Move the `OptionData` from the subnet onto that umbrella class (`ClientClass.option_data` M2M).
@@ -192,13 +196,13 @@ Subnet `10.0.71.0/25`'s `evaluate_additional_classes` lists both `delivery-subne
     {
       "name": "delivery-subnet71-cx",
       "test": "member('VendorA-AP')",
-      "only-if-required": true,
+      "only-in-additional-list": true,
       "option-data": [{ "name": "controller-host", "data": "controller-x.example.com" }]
     },
     {
       "name": "delivery-subnet71-cy",
       "test": "member('VendorB-AP')",
-      "only-if-required": true,
+      "only-in-additional-list": true,
       "option-data": [{ "name": "controller-host", "data": "controller-y.example.com" }]
     }
   ],
@@ -212,13 +216,21 @@ Subnet `10.0.71.0/25`'s `evaluate_additional_classes` lists both `delivery-subne
 }
 ```
 
+!!! warning "Class order and `member()`"
+
+    Kea requires a class to be defined before any class whose test refers to it through `member()`. The plugin does not sort the generated `client-classes` list by these dependencies, so a delivery class can be written ahead of its matcher. Check the order in the generated configuration when a test uses `member()`. A delivery class that tests option 60 itself has no such dependency.
+
 !!! note "Collapsing same-value lines within a subnet"
 
     If several vendor classes share the *same* value in the same subnet, OR-chain their `member()` calls into a single delivery class rather than creating one per vendor. For example, if Vendor A, Vendor C and Vendor D APs all use controller X in subnet 71, a single delivery class with test `member('VendorA-AP') or member('VendorC-AP') or member('VendorD-AP')` suffices.
 
 ---
 
-## Anti-pattern: replicating the ISC `dhcpd` option-space-per-vendor idiom
+## Vendor suboptions through option 43
+
+Option 43 (vendor-encapsulated options) usually does not carry a bare value. It carries a list of **suboptions**, each with its own code and length, and the device reads the ones it knows. In the plugin that is a `VendorOptionSpace` holding the suboption definitions, and option data whose delivery is **Option 43**.
+
+### What the ISC `dhcpd` idiom sends
 
 If you're migrating from ISC `dhcpd`, you'll commonly see this shape:
 
@@ -245,23 +257,101 @@ subnet 10.0.71.0/25 {
 }
 ```
 
-In `dhcpd`, the *only* way to give option 43 a friendly per-vendor label (`VendorA.foo`, `VendorB.foo`, …) was to declare a separate option space for each vendor and put an identically-typed suboption inside it. That declaration block is a **labeling workaround** for `dhcpd`'s option-space resolution rules, not a wire-level requirement: every `option <Vendor>.foo "value"` assignment produces the same bytes on the wire — option code 43, length N, payload = the string. The vendor name in the option-space label never leaves the server.
+`vendor-option-space` tells `dhcpd` to build option 43 from the options of that space, so each `option <Vendor>.foo "value"` line reaches the client as **one suboption inside option 43**. For `option VendorA.foo "value-X"` a packet capture of the reply shows:
 
-In Kea (and therefore in this plugin), you do not need:
+```text
+2b 09 2b 07 76 61 6c 75 65 2d 58
+│  │  │  │  └─ "value-X"
+│  │  │  └──── suboption length 7
+│  │  └─────── suboption code 43
+│  └────────── option length 9
+└───────────── option code 43
+```
 
-- A separate `VendorOptionSpace` row per vendor.
-- A separate `OptionDefinition` row per vendor.
-- Repeated assignments of the same logical value under different "space" labels.
+The suboption code is the `code 43` of the `option VendorA.foo code 43 = string` line; it only happens to equal the code of the option around it. A plain option 43 holding just the string puts different bytes on the wire, so translate the idiom as a suboption.
 
-A single `OptionDefinition` with the option code, type and `option_space='dhcp4'` covers all vendors. The class matching happens via `ClientClass.test_expression`; the value gating happens via attachment (Patterns A/B) or delivery classes (Pattern C).
+!!! tip "Capture before you migrate"
+    Capture a reply from the old server for one device of each kind. The suboption code and length sit in front of the value, and they are what the new definition has to reproduce.
 
-!!! danger "When `VendorOptionSpace` *is* appropriate"
+### What to carry over
 
-    `VendorOptionSpace` in this plugin is for **true vendor-encapsulated suboption stacks** — typically option 125 (Vendor-Identifying Vendor-Specific Option, VIVSO) with an IANA enterprise number, or option 43 sub-options that nest multiple typed values inside a single vendor space. If you have one logical option carrying one logical value, you don't need it.
+- **The suboption** — one `OptionDefinition` with the suboption's code and type, in a `VendorOptionSpace`.
+- **Not one space per vendor, when the suboptions are identical** — `dhcpd` needs a space per class because `vendor-option-space` is how a class picks its options. When several vendors use the same suboption code and type, one shared space and one definition serve all of them.
+- **Separate spaces when the layouts differ** — each client class carries its own option 43 definition (`option-def` inside the class), so classes for different vendors can sit on one server, each encapsulating its own space. A client class can deliver one vendor option space through option 43.
+- **The option data goes on a client class** — not on the subnet, where `dhcpd` has it. The plugin writes the option 43 container only for a class.
+
+### Uniform value
+
+When every matched device gets the same value, attach the option data to the vendor matcher class, as in [Pattern A](#pattern-a-uniform-value-attach-to-the-class).
+
+### Per-subnet value
+
+`dhcpd` sets the value in the subnet block. Here the value sits on a **delivery class**, one per distinct value, and each subnet lists the class that carries its value.
+
+- **1 `VendorOptionSpace`** — e.g. `wlan-ap`.
+- **1 `OptionDefinition`** in that space — e.g. `controller-host`, code 43, type `string`.
+- **K `OptionData` rows** with Option 43 delivery, one per distinct value.
+- **K delivery classes**, one per value:
+    - `test`: matches the devices by option 60
+    - `option_data` M2M: the `OptionData` for that value
+    - `only_in_additional_list = True`
+- For each subnet: list the class for its value in `evaluate_additional_classes`.
+
+The number of classes follows the number of values, not the number of subnets: a hundred subnets sharing six controllers need six classes.
+
+### Rendered Kea (illustrative)
+
+```json
+{
+  "option-def": [
+    { "name": "controller-host", "code": 43, "type": "string", "space": "wlan-ap" }
+  ],
+  "client-classes": [
+    {
+      "name": "controller-a",
+      "test": "substring(option[60].hex,0,13) == 'Access Point '",
+      "only-in-additional-list": true,
+      "option-def": [
+        { "name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "wlan-ap" }
+      ],
+      "option-data": [
+        { "name": "vendor-encapsulated-options", "code": 43 },
+        { "name": "controller-host", "space": "wlan-ap", "code": 43, "data": "controller-a.example.com" }
+      ]
+    },
+    {
+      "name": "controller-b",
+      "test": "substring(option[60].hex,0,13) == 'Access Point '",
+      "only-in-additional-list": true,
+      "option-def": [
+        { "name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "wlan-ap" }
+      ],
+      "option-data": [
+        { "name": "vendor-encapsulated-options", "code": 43 },
+        { "name": "controller-host", "space": "wlan-ap", "code": 43, "data": "controller-b.example.com" }
+      ]
+    }
+  ],
+  "subnet4": [
+    { "subnet": "10.0.71.0/25", "evaluate-additional-classes": ["controller-a"] },
+    { "subnet": "10.0.72.0/25", "evaluate-additional-classes": ["controller-b"] }
+  ]
+}
+```
+
+Both classes have the same test. They do not collide, because Kea evaluates an `only-in-additional-list` class only where a subnet or pool lists it.
+
+!!! note "Different values for different vendors in one subnet"
+    Give each delivery class a narrower test and list both in the subnet, as in [Pattern C](#pattern-c-per-subnet-and-per-class-delivery-classes). With separate vendor spaces, each class encapsulates its own.
+
+!!! note "Kea's built-in space"
+    A class whose option data use Kea's built-in `vendor-encapsulated-options-space` gets no option 43 definition of its own; Kea's covers it.
 
 ---
 
 ## Decision matrix (quick reference)
+
+The matrix is for options with Standard delivery. Option data with Option 43 delivery always sits on a client class: the matcher class when the value is uniform, a delivery class per value otherwise — see [Vendor suboptions through option 43](#vendor-suboptions-through-option-43).
 
 ```text
                   ┌─────────────────────────────────────────────┐

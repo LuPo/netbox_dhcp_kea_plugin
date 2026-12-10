@@ -10,7 +10,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 ## Core models
 
 - **DHCP Servers** — ISC Kea DHCP server instances linked to NetBox `IPAddress` objects, with HA peer details and control socket configuration.
-- **Vendor Option Spaces** — Vendor-specific option spaces identified by an IANA enterprise number; used for true vendor-encapsulated suboption stacks (option 125 / VIVSO).
+- **Vendor Option Spaces** — Named option spaces holding a vendor's suboptions, delivered through option 43 (vendor-encapsulated options) or option 125 (VIVSO, which needs the IANA enterprise number). See [Vendor options](#vendor-options).
 - **Option Definitions** — Custom DHCP option definitions (Kea `option-def`).
 - **Option Data** — DHCP option values (Kea `option-data`); attachable to servers, client classes, subnets, and subnet pools.
 - **Client Classes** — Client classification rules expressed as Kea test expressions.
@@ -27,6 +27,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - Per-server roles: `primary`, `secondary`, `standby`, `backup`.
 - HA peer connection is split into discrete fields (address, port, TLS toggle); the full URL is reconstructed automatically for Kea config output.
 - Automatic configuration sync from the primary to all HA peers.
+- Subnets and client classes assigned to a non-primary member land on the relationship's primary — in the forms, the REST API and, for subnets, the CSV import. A member of a relationship that has no primary keeps them.
 - HA-aware config generation guarantees consistent output across peers.
 - **PKI identity for peer pinning** — each server carries a `pki_fqdn`, the DNS name its certificate is issued for. The reverse-proxy plan publishes it per peer so each Envoy pins exactly the peers in its own relationship by SAN, which is what keeps one HA cluster from accepting another's members. Chosen from a netbox-plugin-dns record when that plugin is installed, typed otherwise.
 - **Relationship-level reverse proxy** — one toggle turns on the local Envoy sidecar pattern for every member (KEA binds loopback and dials local egress ports; the proxy owns TLS in both directions, so KEA never holds a certificate). It is deliberately all-or-nothing: a partly-proxied cluster cannot form an HA channel. Each server still sets its own **HA egress base port**, since loopback port availability is per host.
@@ -139,6 +140,25 @@ When `reservations-global` is effective for a subnet (either set explicitly or i
 - The subnet's own `reservations` key is omitted.
 
 When `reservations-global` is not active, reservations sit at the subnet level with full `ip-address`, `hw-address`, and `hostname`.
+
+## Vendor options
+
+A vendor's suboptions are defined in a **Vendor Option Space** and reach the client inside a carrier option. Which carrier is chosen on each Option Data row, through its **delivery**:
+
+| Delivery | Carrier | What the plugin writes |
+|---|---|---|
+| Standard | none — the option is sent as itself | The option data, in its own option space. |
+| Option 43 | `vendor-encapsulated-options` | The option 43 container and its definition, inside the client class. |
+| Option 125 (VIVSO) | `vivso-suboptions` | The container with the space's enterprise number, inside the client class; suboptions in `vendor-<enterprise id>`. |
+
+### Option 43
+
+- **Attached to a client class** — the option 43 container and its definition are written only for option data on a client class. On a subnet, a pool or a server the suboption is rendered without them.
+- **One definition per class** — each class carries its own `vendor-encapsulated-options` definition (`option-def` inside the class, which Kea accepts for option 43 only), encapsulating the class's vendor space. Classes for different vendors therefore coexist on one server. The suboption definitions stay in the global `option-def`.
+- **One vendor space per class** — a client class can deliver a single vendor option space through option 43. The form and the REST API refuse option data from two.
+- **Kea's built-in space** — a class whose option data use `vendor-encapsulated-options-space` gets no definition of its own; Kea's covers it.
+
+For a value that differs per subnet, and for translating the ISC `dhcpd` `vendor-option-space` idiom, see [Guides — Vendor suboptions through option 43](guides/class-conditional-option-delivery.md#vendor-suboptions-through-option-43).
 
 ## Option data validation & IP source linking
 

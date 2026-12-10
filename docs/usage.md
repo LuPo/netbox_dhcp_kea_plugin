@@ -634,6 +634,40 @@ Responses:
 !!! note
     Stork API endpoints are only available when `enable_stork: True` in plugin settings; DDNS API endpoints only when `enable_ddns: True`.
 
+### Writing related objects
+
+Client classes, subnets and subnet pools take their related objects as IDs and return them as objects:
+
+| Endpoint | Field | Write | Read |
+|---|---|---|---|
+| `client-classes/` | `option_data` | list of option data IDs | full objects |
+| `client-classes/` | `servers` | list of DHCP server IDs | brief objects |
+| `subnets/` | `server` | DHCP server ID | brief object |
+| `subnets/`, `subnet-pools/` | `client_class` | client class ID, or `null` to clear | brief object |
+| `subnets/`, `subnet-pools/` | `evaluate_additional_classes` | list of client class IDs | brief objects |
+| `subnets/`, `subnet-pools/` | `option_data` | list of option data IDs | full objects |
+| `subnet-pools/` | `ip_range` | IP range ID | brief object |
+
+A list replaces the stored one: send `[]` to clear it, leave the field out to keep it.
+
+The rules of the forms apply, and a refused write answers `400` with the reason on the field:
+
+- **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
+- **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
+- **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.
+- **HA** — a `server` (on a subnet) or an entry of `servers` (on a client class) that is a non-primary member of an HA relationship is replaced by that relationship's primary. The response shows the server actually assigned.
+
+For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)):
+
+```bash
+curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/subnets/12/ \
+  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "evaluate_additional_classes": [7]
+      }'
+```
+
 ## Demo data
 
 The plugin ships a management command to generate demo data for testing:
