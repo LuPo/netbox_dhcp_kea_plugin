@@ -655,6 +655,15 @@ class NestedDHCPHARelationshipSerializer(WritableNestedSerializer):
         fields = ["id", "url", "display", "name", "mode"]
 
 
+class HAChangePrimarySerializer(serializers.Serializer):
+    """Input of the HA relationship's change-primary action."""
+
+    new_primary = serializers.PrimaryKeyRelatedField(
+        queryset=DHCPServer.objects.all(),
+        help_text="The member DHCP server that takes over as primary",
+    )
+
+
 class DHCPHARelationshipSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(
         view_name="plugins-api:netbox_dhcp_kea_plugin-api:dhcpharelationship-detail"

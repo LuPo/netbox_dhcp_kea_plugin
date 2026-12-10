@@ -136,6 +136,40 @@ When creating or updating DHCP servers via the API, HA peer connection details a
 - `ha_address` and `ctrl_socket_http_address` must be valid IP addresses when provided.
 - `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled.
 
+### Changing the primary
+
+The members of an HA relationship are all configured from the primary's subnets, client classes and global options. That is why a primary cannot simply be given another role while it holds any, why another member cannot be made primary beside it, and why nothing can be assigned to a standby in advance.
+
+To hand the role over, open the HA relationship and use **Change primary** in the *HA Servers* panel. Pick the member that takes over; the page lists what will move. On confirmation:
+
+- every subnet, client class and global option data of the primary moves to the new primary;
+- the two servers swap roles — the former primary takes the role the new one had (standby, secondary or backup).
+
+It is done as a whole or not at all: if either server fails validation, nothing changes. The button appears once the relationship has a primary and at least one other member, and needs the `change` permission on the HA relationship and on DHCP servers.
+
+The same through the API:
+
+```bash
+curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/3/change-primary/ \
+  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "new_primary": 8
+      }'
+```
+
+The answer is the relationship, with `moved` counting what changed hands:
+
+```json
+{
+  "moved": { "prefixes": 42, "client_classes": 5, "options": 3 },
+  "relationship": { "id": 3, "name": "site-a", "…": "…" }
+}
+```
+
+!!! note "Deploy both members afterwards"
+    The change is made in NetBox only. Both servers' generated configurations change — each names the other's role — so deploy both.
+
 ### HA reverse proxy
 
 `ha_proxy_enabled` is a field on **`DHCPHARelationship`**, not on the individual servers. When it is on, every member's rendered peer list is all-loopback: its own entry binds `127.0.0.1:<ha_port>`, and each peer entry points at a local egress port the proxy forwards from. No `trust-anchor` / `cert-file` / `key-file` is ever emitted, because KEA speaks plain HTTP in both directions and the proxy owns TLS.
@@ -620,6 +654,7 @@ Responses:
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/` | Explicit host reservations (CRUD) |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |
 | `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/` | HA relationships |
+| `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/{id}/change-primary/` | Hand the primary role to another member (`PATCH`) |
 | `/api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=…` | Lookup relay config by prefix |
 | `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/` | Stork server management *(if `enable_stork`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/{id}/config/` | Stork server env file *(if `enable_stork`)* |

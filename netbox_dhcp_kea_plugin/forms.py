@@ -14,6 +14,7 @@ from netbox.forms import (
     NetBoxModelImportForm,
 )
 from netbox.plugins.utils import get_plugin_config
+from utilities.forms import ConfirmationForm
 from utilities.forms.constants import BOOLEAN_WITH_BLANK_CHOICES
 from utilities.forms.fields import (
     CSVChoiceField,
@@ -1984,6 +1985,24 @@ def _secret_password_input():
 
 
 # DHCPHARelationship Forms
+class HAChangePrimaryForm(ConfirmationForm):
+    """Confirm handing an HA relationship's primary role to another member."""
+
+    new_primary = forms.ModelChoiceField(
+        queryset=DHCPServer.objects.none(),
+        label="New primary",
+        help_text="The member that takes over as primary. The current primary takes this member's role.",
+    )
+
+    def __init__(self, *args, relationship, **kwargs):
+        super().__init__(*args, **kwargs)
+        candidates = relationship.primary_candidates()
+        self.fields["new_primary"].queryset = candidates
+        # A two-member relationship leaves one choice
+        if candidates.count() == 1:
+            self.fields["new_primary"].initial = candidates.first()
+
+
 class DHCPHARelationshipForm(NetBoxModelForm):
     d2_daemon = DynamicModelChoiceField(
         queryset=D2Daemon.objects.all(),

@@ -1,9 +1,10 @@
 import json
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from django.http import Http404
-from django.shortcuts import redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.ui import layout
@@ -1033,6 +1034,7 @@ class DHCPHARelationshipView(generic.ObjectView):
                     _("To add an existing server, edit the server and set its HA Relationship field."),
                 ),
                 actions=[
+                    ui_panels.ChangePrimaryAction(),
                     AddObject(
                         "netbox_dhcp_kea_plugin.DHCPServer",
                         url_params={"ha_relationship": lambda ctx: ctx["object"].pk},
@@ -1066,6 +1068,71 @@ class DHCPHARelationshipListView(generic.ObjectListView):
 class DHCPHARelationshipEditView(generic.ObjectEditView):
     queryset = models.DHCPHARelationship.objects.all()
     form = forms.DHCPHARelationshipForm
+
+
+@register_model_view(models.DHCPHARelationship, "change_primary", path="change-primary")
+class DHCPHARelationshipChangePrimaryView(generic.ObjectEditView):
+    """Hand the primary role to another member, along with everything the primary holds.
+
+    The only way to change the primary once it holds subnets, client classes or
+    global options: it cannot give up its role while it has any, and nothing can be
+    assigned to a non-primary member.
+    """
+
+    queryset = models.DHCPHARelationship.objects.all()
+    additional_permissions = ["netbox_dhcp_kea_plugin.change_dhcpserver"]
+    template_name = "netbox_dhcp_kea_plugin/dhcpharelationship_change_primary.html"
+
+    def _render(self, request, relationship, form):
+        primary = relationship.get_primary_server()
+        return render(
+            request,
+            self.template_name,
+            {
+                "object": relationship,
+                "primary": primary,
+                "form": form,
+                "subnet_count": relationship.get_synced_subnet_count(),
+                "client_class_count": relationship.get_synced_client_class_count(),
+                "option_data_count": relationship.get_synced_option_data_count(),
+                "button_class": "primary",
+                "return_url": self.get_return_url(request, relationship),
+            },
+        )
+
+    def get(self, request, pk):
+        relationship = get_object_or_404(self.queryset, pk=pk)
+        return self._render(request, relationship, forms.HAChangePrimaryForm(relationship=relationship))
+
+    def post(self, request, pk):
+        relationship = get_object_or_404(self.queryset, pk=pk)
+        form = forms.HAChangePrimaryForm(request.POST, relationship=relationship)
+
+        if form.is_valid():
+            former_primary = relationship.get_primary_server()
+            new_primary = form.cleaned_data["new_primary"]
+            try:
+                moved = relationship.change_primary(new_primary)
+            except ValidationError as error:
+                form.add_error(None, error.messages)
+            else:
+                messages.success(
+                    request,
+                    _(
+                        "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data."
+                    ).format(
+                        new_primary=new_primary.name,
+                        relationship=relationship.name,
+                        former_primary=former_primary.name,
+                        subnets=moved["prefixes"],
+                        classes=moved["client_classes"],
+                        options=moved["options"],
+                    ),
+                )
+                return redirect(self.get_return_url(request, relationship))
+
+        return self._render(request, relationship, form)
 
 
 @register_model_view(models.DHCPHARelationship, "delete")

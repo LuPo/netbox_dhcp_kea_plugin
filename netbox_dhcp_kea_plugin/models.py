@@ -982,24 +982,101 @@ class DHCPServer(NetBoxModel):
         if self.stork_agent_group:
             self._validate_stork_port_conflicts()
 
-        # If changing from primary to another role, check for orphaned configs
-        if self.pk:
-            try:
-                old_server = DHCPServer.objects.get(pk=self.pk)
-                if old_server.ha_role == "primary" and self.ha_role != "primary":
-                    subnet_count = self.subnet_items.count()
-                    class_count = self.client_classes.count()
-                    option_count = self.option_data.count()
+        self._validate_ha_change_keeps_objects_served()
 
-                    if subnet_count > 0 or class_count > 0 or option_count > 0:
-                        raise ValidationError(
-                            f"Cannot change role from Primary: server '{self.name}' has "
-                            f"{subnet_count} Subnet(s), {class_count} client class(es), and "
-                            f"{option_count} option data assigned. Use 'Migrate Configs to New Primary' "
-                            f"on the HA Relationship to transfer these to the new primary first."
-                        )
-            except DHCPServer.DoesNotExist:
-                pass
+    def _held_objects_summary(self):
+        """What this server holds itself, as text for a message; empty when it holds nothing."""
+        subnet_count = self.subnet_items.count()
+        class_count = self.client_classes.count()
+        option_count = self.option_data.count()
+        if not (subnet_count or class_count or option_count):
+            return ""
+        return f"{subnet_count} Subnet(s), {class_count} client class(es), and {option_count} option data"
+
+    def _validate_ha_change_keeps_objects_served(self):
+        """Refuse an HA change that would stop a server's own objects from being served.
+
+        The members of a relationship that has a primary are all configured from the
+        primary's subnets, client classes and global options; whatever another member
+        holds itself is left out of every configuration. Without a primary, each member
+        is configured from what it holds. Three changes can therefore drop objects:
+
+        1. a primary giving up its role while it holds any;
+        2. a server that holds any joining a relationship that has a primary, as
+           anything but primary;
+        3. a server becoming primary while the member configurations are built from
+           someone else's objects: the current primary's, or, when there is none, every
+           other member's.
+        """
+        old_server = DHCPServer.objects.filter(pk=self.pk).first() if self.pk else None
+        was_primary = old_server is not None and old_server.ha_role == "primary"
+        was_in_this_relationship = old_server is not None and old_server.ha_relationship_id == self.ha_relationship_id
+
+        current_primary = None
+        if self.ha_relationship_id:
+            current_primary = self.ha_relationship.servers.filter(ha_role="primary").exclude(pk=self.pk).first()
+
+        # 1 and 2: this server's own objects
+        demoted = was_primary and self.ha_role != "primary"
+        joins_under_a_primary = (
+            bool(self.ha_relationship_id)
+            and not was_in_this_relationship
+            and self.ha_role != "primary"
+            and current_primary is not None
+        )
+        if self.pk and (demoted or joins_under_a_primary):
+            held = self._held_objects_summary()
+            if held and demoted:
+                raise ValidationError(
+                    f"Cannot change role from Primary: server '{self.name}' has {held} assigned. "
+                    "Use 'Change primary' on the HA relationship, which moves these to the new primary "
+                    "and swaps the two roles."
+                )
+            if held:
+                raise ValidationError(
+                    f"Cannot join HA relationship '{self.ha_relationship}' as {self.get_ha_role_display()}: "
+                    f"server '{self.name}' has {held} assigned, and a non-primary member is configured from "
+                    f"the primary's instead of its own. Assign them to the primary '{current_primary.name}' first."
+                )
+
+        # 3: the other members' objects
+        becomes_primary = (
+            bool(self.ha_relationship_id)
+            and self.ha_role == "primary"
+            and not (was_in_this_relationship and was_primary)
+        )
+        if not becomes_primary:
+            return
+
+        if current_primary is not None:
+            held = current_primary._held_objects_summary()
+            if held:
+                if was_in_this_relationship:
+                    remedy = "Use 'Change primary' on the HA relationship"
+                else:
+                    remedy = f"Add '{self.name}' in another role, then use 'Change primary' on the HA relationship"
+                raise ValidationError(
+                    f"Cannot make '{self.name}' the primary of HA relationship '{self.ha_relationship}': "
+                    f"'{current_primary.name}' is its primary and has {held} assigned. "
+                    f"{remedy}, which moves these and swaps the two roles."
+                )
+            return
+
+        holders = []
+        for member in self.ha_relationship.servers.exclude(pk=self.pk).order_by("name"):
+            held = member._held_objects_summary()
+            if held:
+                holders.append(f"'{member.name}' ({held})")
+        if holders:
+            if self.pk:
+                remedy = f"Assign these to '{self.name}' first."
+            else:
+                remedy = f"Add '{self.name}' in another role, assign these to it, then make it primary."
+            raise ValidationError(
+                f"Cannot make '{self.name}' the primary of HA relationship '{self.ha_relationship}': "
+                "it has no primary yet, so each member is configured from what it holds itself, and "
+                f"{', '.join(holders)} would no longer be. {remedy}"
+            )
 
     def _validate_ddns_sender(self):
         """Refuse a DDNS sender endpoint kea-dhcp4 would refuse to load.
@@ -4328,6 +4405,7 @@ class DHCPHARelationship(NetBoxModel):
         # Migrate Subnets
         subnet_items = list(current_primary.subnet_items.all())
         for config in subnet_items:
+            config.snapshot()
             config.server = new_primary_server
             config.save()
             migrated["prefixes"] += 1
@@ -4345,6 +4423,68 @@ class DHCPHARelationship(NetBoxModel):
             current_primary.option_data.remove(opt)
             new_primary_server.option_data.add(opt)
             migrated["options"] += 1
+
+        return migrated
+
+    def primary_candidates(self):
+        """The members that can take over as primary: every member but the current primary.
+
+        Empty when the relationship has no primary; there is nothing to hand over then,
+        and a member is made primary by setting its role.
+        """
+        primary = self.get_primary_server()
+        if primary is None:
+            return self.servers.none()
+        return self.servers.exclude(pk=primary.pk)
+
+    def change_primary(self, new_primary):
+        """Make ``new_primary`` the primary of this relationship, in one step.
+
+        The current primary's subnets, client classes and global option data move to
+        the new one, and the two servers swap roles: the former primary takes the role
+        the new primary had. Done as a whole or not at all, since a primary cannot give
+        up its role while it holds anything, and nothing can be assigned to a
+        non-primary member.
+
+        Args:
+            new_primary: The member DHCPServer that becomes the primary.
+
+        Returns:
+            dict: What moved, as from migrate_configs_to_new_primary().
+
+        Raises:
+            ValidationError: If the relationship has no primary, the server is not a
+                member or already is the primary, or either server fails validation.
+        """
+        current_primary = self.get_primary_server()
+        if current_primary is None:
+            raise ValidationError(
+                f"HA relationship '{self.name}' has no primary to change. Set a member's role to Primary instead."
+            )
+        if new_primary.ha_relationship_id != self.pk:
+            raise ValidationError(f"Server '{new_primary.name}' is not a member of HA relationship '{self.name}'.")
+        if new_primary.pk == current_primary.pk:
+            raise ValidationError(f"Server '{new_primary.name}' already is the primary of '{self.name}'.")
+
+        with transaction.atomic():
+            migrated = self.migrate_configs_to_new_primary(new_primary)
+
+            # Reload both: the caller's instances may be stale, and the role each takes depends on the other's
+            former_primary = DHCPServer.objects.get(pk=current_primary.pk)
+            promoted = DHCPServer.objects.get(pk=new_primary.pk)
+            former_role = promoted.ha_role
+
+            # The new primary first, so the relationship is never without one in between.
+            # The former primary holds nothing by now, which lets both changes through.
+            promoted.snapshot()
+            promoted.ha_role = "primary"
+            promoted.full_clean()
+            promoted.save()
+
+            former_primary.snapshot()
+            former_primary.ha_role = former_role
+            former_primary.full_clean()
+            former_primary.save()
 
         return migrated
 

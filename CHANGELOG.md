@@ -17,6 +17,19 @@ A class created through the API could only get its options and its servers in th
 - **`ip_range`** on `subnet-pools/` takes an IP range ID. The range has to be a child of the subnet's prefix, and a range that already has a pool is refused.
 - The checks on the restricting class are the ones the forms run: it cannot also be among the additional classes, and one with "only in additional list" enabled has to be reachable.
 
+### Added — an HA relationship's primary can be changed in one step
+A primary cannot give up its role while it holds subnets, client classes or global options, and nothing can be assigned to a non-primary member, so there was no way to change the primary once it held anything. The refusal pointed to a "Migrate Configs to New Primary" action that did not exist.
+
+- **Change primary** on the HA relationship's page (in the *HA Servers* panel) picks another member. Everything the primary holds moves to it, and the two servers swap roles: the former primary takes the role the new one had. It is done as a whole or not at all.
+- **REST API:** `PATCH ha-relationships/{id}/change-primary/` with `{"new_primary": <server id>}` does the same and returns the relationship with a count of what moved.
+- Both need the `change` permission on the HA relationship and on DHCP servers.
+
+### Fixed — HA changes could silently drop a server's subnets from every configuration
+The members of a relationship that has a primary are configured from the primary's subnets, client classes and global options; without a primary, each member is configured from its own. Only a primary giving up its role was checked against that. Two more changes are now refused when they would stop objects from being served, with a message that says what to move where:
+
+- **Joining under a primary:** a server that holds any cannot join a relationship that has a primary as standby, secondary or backup. A relationship with no primary yet still takes it.
+- **Becoming primary:** a server cannot be made primary while the relationship's primary holds any (use *Change primary*), or, in a relationship with no primary, while another member still does.
+
 ### Fixed — a class could not move between "client class" and "evaluate additional classes" in one save
 Making a class the restricting class of a subnet or pool while removing it from the additional classes was refused, because the check looked at the additional classes stored before the save. It took two saves. The check now uses the classes being saved, in the forms and in the REST API.
 
