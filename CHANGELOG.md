@@ -20,6 +20,9 @@ A class created through the API could only get its options and its servers in th
 ### Fixed — a class could not move between "client class" and "evaluate additional classes" in one save
 Making a class the restricting class of a subnet or pool while removing it from the additional classes was refused, because the check looked at the additional classes stored before the save. It took two saves. The check now uses the classes being saved, in the forms and in the REST API.
 
+### Fixed — a subnet given to a non-primary HA member through the API or CSV import was never served
+HA members serve the subnets of their relationship's primary, so the subnet form moves a subnet assigned to a standby, secondary or backup onto the primary. The REST API and the CSV import did not: the subnet stayed on the member, where no server's configuration picked it up. Both now assign it to the primary, and the API response shows the server actually assigned. A member of a relationship with no primary keeps the subnet, as in the form.
+
 ### Fixed — a client class lost a server whose HA relationship has no primary
 Selecting a non-primary member of an HA relationship that has no primary dropped that server from the client class on save, without a message. The configuration generator already falls back to such a server's own classes, so the assignment would have taken effect. The form now keeps the server, and so does the REST API.
 

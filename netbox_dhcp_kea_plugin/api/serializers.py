@@ -502,6 +502,11 @@ class SubnetSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"):
             self.fields.pop("ddns_policy", None)
 
+    def validate_server(self, value):
+        """Assign to the HA primary, as the form does: HA members serve the primary's subnets."""
+        servers, _redirected_names, _primary_names = redirect_servers_to_ha_primary([value])
+        return servers[0]
+
     def get_router_ip(self, obj):
         """Return the calculated router IP address."""
         return obj.get_router_ip()

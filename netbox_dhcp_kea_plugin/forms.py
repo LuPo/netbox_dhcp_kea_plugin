@@ -505,6 +505,14 @@ class SubnetImportForm(NetBoxModelImportForm):
             "tags",
         )
 
+    def clean_server(self):
+        """Assign to the HA primary, as the edit form does: HA members serve the primary's subnets."""
+        server = self.cleaned_data.get("server")
+        if not server:
+            return server
+        servers, _redirected_names, _primary_names = redirect_servers_to_ha_primary([server])
+        return servers[0]
+
     def clean(self):
         super().clean()
         # Handle VRF lookup for prefix disambiguation

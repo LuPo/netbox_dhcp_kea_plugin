@@ -447,3 +447,120 @@ def test_pool_update_keeps_its_own_ip_range(api_client, pool):
     )
 
     assert resp.status_code == 200, resp.content
+
+
+# --- A subnet given to a non-primary HA member lands on the primary ---
+
+
+@pytest.fixture
+def ha_pair(dhcp_server_factory):
+    """The primary and the standby of one HA relationship."""
+    from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+    relationship = DHCPHARelationship.objects.create(name="subnet-ha", mode="hot-standby")
+    primary = dhcp_server_factory(name="ha-primary", ha_relationship=relationship, ha_role="primary")
+    standby = dhcp_server_factory(name="ha-standby", ha_relationship=relationship, ha_role="standby")
+    return primary, standby
+
+
+@pytest.fixture
+def lonely_standby(dhcp_server_factory):
+    """A standby whose HA relationship has no primary."""
+    from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+    relationship = DHCPHARelationship.objects.create(name="subnet-ha-no-primary", mode="hot-standby")
+    return dhcp_server_factory(name="lonely-standby", ha_relationship=relationship, ha_role="standby")
+
+
+def test_subnet_create_on_standby_lands_on_primary(api_client, ha_pair, prefix_factory):
+    from netbox_dhcp_kea_plugin.models import Subnet
+
+    primary, standby = ha_pair
+
+    resp = api_client.post(
+        reverse(SUBNET_LIST_URL), {"prefix": prefix_factory().pk, "server": standby.pk}, format="json"
+    )
+
+    assert resp.status_code == 201, resp.content
+    # The response names the server actually assigned
+    assert resp.json()["server"]["name"] == "ha-primary"
+    created = Subnet.objects.get(pk=resp.json()["id"])
+    assert created.server == primary
+    assert created in standby.get_effective_subnet_items()
+
+
+def test_subnet_update_to_standby_lands_on_primary(api_client, subnet, ha_pair):
+    primary, standby = ha_pair
+
+    resp = api_client.patch(reverse(SUBNET_DETAIL_URL, args=[subnet.pk]), {"server": standby.pk}, format="json")
+
+    assert resp.status_code == 200, resp.content
+    subnet.refresh_from_db()
+    assert subnet.server == primary
+
+
+def test_subnet_on_primary_or_standalone_server_is_left_alone(api_client, subnet, ha_pair, dhcp_server_factory):
+    primary, _standby = ha_pair
+    standalone = dhcp_server_factory(name="standalone")
+    url = reverse(SUBNET_DETAIL_URL, args=[subnet.pk])
+
+    resp = api_client.patch(url, {"server": primary.pk}, format="json")
+    assert resp.status_code == 200, resp.content
+    subnet.refresh_from_db()
+    assert subnet.server == primary
+
+    resp = api_client.patch(url, {"server": standalone.pk}, format="json")
+    assert resp.status_code == 200, resp.content
+    subnet.refresh_from_db()
+    assert subnet.server == standalone
+
+
+def test_subnet_on_standby_without_primary_is_kept(api_client, subnet, lonely_standby):
+    """With no primary to take it, the generator uses the standby's own subnets."""
+    resp = api_client.patch(reverse(SUBNET_DETAIL_URL, args=[subnet.pk]), {"server": lonely_standby.pk}, format="json")
+
+    assert resp.status_code == 200, resp.content
+    subnet.refresh_from_db()
+    assert subnet.server == lonely_standby
+    assert subnet in lonely_standby.get_effective_subnet_items()
+
+
+def test_subnet_csv_import_on_standby_lands_on_primary(ha_pair, prefix_factory):
+    from netbox_dhcp_kea_plugin.forms import SubnetImportForm
+
+    primary, standby = ha_pair
+    prefix = prefix_factory()
+
+    form = SubnetImportForm(
+        data={
+            "prefix": str(prefix.prefix),
+            "server": standby.name,
+            "valid_lifetime": 3600,
+            "max_lifetime": 7200,
+            "routers_option_offset": 1,
+        }
+    )
+
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["server"] == primary
+    assert form.save().server == primary
+
+
+def test_subnet_form_on_standby_lands_on_primary(ha_pair, prefix_factory):
+    """The edit form's own redirect, which the API and the CSV import now follow."""
+    from netbox_dhcp_kea_plugin.forms import SubnetForm
+
+    primary, standby = ha_pair
+
+    form = SubnetForm(
+        data={
+            "prefix": prefix_factory().pk,
+            "server": standby.pk,
+            "valid_lifetime": 3600,
+            "max_lifetime": 7200,
+            "routers_option_offset": 1,
+        }
+    )
+
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["server"] == primary
