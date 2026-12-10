@@ -8,6 +8,18 @@ A class created through the API could only get its options and its servers in th
 - **`option_data`** takes a list of option data IDs on create and update, and still returns the full objects. The rules of the form apply: no two option data with the same space and code, and one vendor option space through option 43.
 - **`servers`** is new. It takes a list of DHCP server IDs and returns brief server objects. As in the form, a server that is a non-primary member of an HA relationship is replaced by that relationship's primary, which is where HA members take their classes from; the response shows the server actually assigned.
 
+### Added — the REST API can set a subnet's and a pool's client classes and option data, and create pools
+`client_class`, `evaluate_additional_classes` and `option_data` on `subnets/` and `subnet-pools/` were read-only, and so was a pool's `ip_range`, which made it impossible to create a pool through the API at all.
+
+- **`client_class`** takes a client class ID, or `null` to clear it, and still returns a brief object.
+- **`evaluate_additional_classes`** takes a list of client class IDs and still returns brief objects.
+- **`option_data`** takes a list of option data IDs and still returns the full objects. As in the forms, no two option data may have the same space and code.
+- **`ip_range`** on `subnet-pools/` takes an IP range ID. The range has to be a child of the subnet's prefix, and a range that already has a pool is refused.
+- The checks on the restricting class are the ones the forms run: it cannot also be among the additional classes, and one with "only in additional list" enabled has to be reachable.
+
+### Fixed — a class could not move between "client class" and "evaluate additional classes" in one save
+Making a class the restricting class of a subnet or pool while removing it from the additional classes was refused, because the check looked at the additional classes stored before the save. It took two saves. The check now uses the classes being saved, in the forms and in the REST API.
+
 ### Fixed — a client class lost a server whose HA relationship has no primary
 Selecting a non-primary member of an HA relationship that has no primary dropped that server from the client class on save, without a message. The configuration generator already falls back to such a server's own classes, so the assignment would have taken effect. The form now keeps the server, and so does the REST API.
 

@@ -434,13 +434,37 @@ class ClientClassSerializer(NetBoxModelSerializer):
         )
 
 
-class SubnetSerializer(NetBoxModelSerializer):
+class UniqueOptionDataMixin:
+    """Hold API writes of a subnet's or pool's option data to the form's rule."""
+
+    def validate_option_data(self, value):
+        try:
+            validate_unique_option_data_space_code(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
+        return value
+
+
+class SubnetSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:subnet-detail")
     prefix = NestedPrefixSerializer()
     server = NestedDHCPServerSerializer()
-    option_data = OptionDataSerializer(many=True, read_only=True)
-    client_class = NestedClientClassSerializer(read_only=True)
-    evaluate_additional_classes = NestedClientClassSerializer(many=True, read_only=True)
+    # Written as a list of option data IDs, read back as the full objects.
+    option_data = SerializedPKRelatedField(
+        queryset=OptionData.objects.all(),
+        serializer=OptionDataSerializer,
+        required=False,
+        many=True,
+    )
+    # Written as a client class ID (or null to clear), read back as a brief object.
+    client_class = NestedClientClassSerializer(required=False, allow_null=True)
+    # Written as a list of client class IDs, read back as brief objects.
+    evaluate_additional_classes = SerializedPKRelatedField(
+        queryset=ClientClass.objects.all(),
+        serializer=NestedClientClassSerializer,
+        required=False,
+        many=True,
+    )
     router_ip = serializers.SerializerMethodField()
     ddns_policy = serializers.SerializerMethodField()
 
@@ -488,13 +512,26 @@ class SubnetSerializer(NetBoxModelSerializer):
         return {"id": obj.ddns_policy.id, "name": obj.ddns_policy.name}
 
 
-class SubnetPoolSerializer(NetBoxModelSerializer):
+class SubnetPoolSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:subnetpool-detail")
     subnet = NestedSubnetSerializer()
-    ip_range = IPRangeSerializer(nested=True, read_only=True)
-    client_class = NestedClientClassSerializer(read_only=True)
-    evaluate_additional_classes = NestedClientClassSerializer(many=True, read_only=True)
-    option_data = OptionDataSerializer(many=True, read_only=True)
+    ip_range = IPRangeSerializer(nested=True)
+    # Written as a client class ID (or null to clear), read back as a brief object.
+    client_class = NestedClientClassSerializer(required=False, allow_null=True)
+    # Written as a list of client class IDs, read back as brief objects.
+    evaluate_additional_classes = SerializedPKRelatedField(
+        queryset=ClientClass.objects.all(),
+        serializer=NestedClientClassSerializer,
+        required=False,
+        many=True,
+    )
+    # Written as a list of option data IDs, read back as the full objects.
+    option_data = SerializedPKRelatedField(
+        queryset=OptionData.objects.all(),
+        serializer=OptionDataSerializer,
+        required=False,
+        many=True,
+    )
     ddns_policy = serializers.SerializerMethodField()
 
     class Meta:
@@ -520,6 +557,15 @@ class SubnetPoolSerializer(NetBoxModelSerializer):
         super().__init__(*args, **kwargs)
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"):
             self.fields.pop("ddns_policy", None)
+
+    def validate_ip_range(self, value):
+        """One pool per IP range. NetBox leaves uniqueness to the serializer."""
+        taken = SubnetPool.objects.filter(ip_range=value)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError("This IP range already has a pool configuration.")
+        return value
 
     def get_ddns_policy(self, obj):
         if obj.ddns_policy is None:

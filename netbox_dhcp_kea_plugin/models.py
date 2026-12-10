@@ -60,6 +60,33 @@ def validate_user_context(value, field_name="user_context"):
         )
 
 
+def validate_restricting_class_not_additional(instance):
+    """A subnet's or pool's restricting client class must not also be an additional class.
+
+    NetBox's forms and serializers leave the submitted many-to-many values on the
+    instance as ``_m2m_values`` before calling ``full_clean()``. Those are the classes
+    the object will have once saved, so they are checked in preference to the stored
+    ones; otherwise swapping a class from one field to the other in a single save
+    would be refused.
+    """
+    if not instance.client_class_id:
+        return
+
+    submitted = getattr(instance, "_m2m_values", {}).get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    if instance.client_class_id in additional_ids:
+        raise ValidationError(
+            {"client_class": "The restricting client class should not also appear in evaluate-additional-classes."}
+        )
+
+
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -2947,16 +2974,7 @@ class Subnet(NetBoxModel):
                     }
                 )
 
-        # Validate that client_class is not also in evaluate_additional_classes
-        # (can only check after save for M2M, so this is a best-effort check)
-        if self.pk and self.client_class_id:  # type: ignore[attr-defined]
-            if self.evaluate_additional_classes.filter(pk=self.client_class_id).exists():  # type: ignore[attr-defined]
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
+        validate_restricting_class_not_additional(self)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -3706,16 +3724,7 @@ class SubnetPool(NetBoxModel):
                         }
                     )
 
-        # Validate that client_class is not also in evaluate_additional_classes
-        # (can only check after save for M2M, so this is a best-effort check)
-        if self.pk and self.client_class_id:
-            if self.evaluate_additional_classes.filter(pk=self.client_class_id).exists():
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
+        validate_restricting_class_not_additional(self)
 
     def apply_to_pool_dict(self, pool_dict):
         """Merge this SubnetPool's configuration into a KEA pool dictionary.
