@@ -13,7 +13,7 @@ to find the Kea subnets for a given prefix role and read their server and pools 
 ## Endpoint and authentication
 
 - **Endpoint:** `POST /graphql/`
-- **Auth:** a DRF **API token** (`Authorization: Token <token>`) or an authenticated session.
+- **Auth:** a NetBox **API token** (`Authorization: Bearer nbt_<key>.<token>`; a legacy v1 token is sent as `Token <token>`) or an authenticated session.
 - **Field naming:** NetBox runs strawberry with `auto_camel_case=False`, so all field and query
   names are **snake_case** exactly as shown below.
 
@@ -38,9 +38,9 @@ Each exposed model provides a single-object lookup and a `_list` field (the list
 !!! note "Scope"
     The query roots above cover the models needed to discover and inspect DHCP subnets and their
     explicit host reservations, plus DDNS. The DDNS roots exist only with
-    [`enable_ddns`](configuration.md#core-settings) on, like the DDNS REST routes. Remaining
-    types (Stork, option data) will be added
-    incrementally using the same pattern.
+    [`enable_ddns`](configuration.md#core-settings) on, like the DDNS REST routes. The remaining
+    types (HA relationships, option definitions and data, vendor option spaces, hooks, Stork) will
+    be added incrementally using the same pattern.
 
 ## Types and traversals
 
@@ -231,7 +231,7 @@ Example call with a token (one inline fragment on the scope union):
 
 ```bash
 curl -s https://netbox.example.com/graphql/ \
-  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"query": "{ netbox_dhcp_kea_subnet_list { prefix { prefix scope { ... on SiteType { name } } } available_out_of_pool_count } }"}'
 ```

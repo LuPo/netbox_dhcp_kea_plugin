@@ -16,8 +16,10 @@ PLUGINS_CONFIG = {
         "enable_netbox_dns": False,
         "enable_ddns": False,
         "pki_allowed_zone_suffixes": [],
+        "ddns_secret_backend": "plaintext",
         "ddns_secret_reference_template": "${BAO:{ref}}",
         "ddns_secret_reference_pattern": r"(?!kv[/#])[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*#[A-Za-z0-9._-]+",
+        "d2_default_control_socket_path": "/var/run/kea/kea-ddns-ctrl-socket",
         "model_defaults": {
             "DHCPServer": {
                 "valid_lifetime": 3600,
@@ -27,30 +29,17 @@ PLUGINS_CONFIG = {
             "Subnet": {
                 "valid_lifetime": 3600,
                 "max_lifetime": 7200,
+                "reservations_global": False,
+                "reservations_in_subnet": True,
+                "reservations_out_of_pool": True,
+                "reservations_only": False,
             },
         },
     },
 }
 ```
 
-### Lease defaults, per scope
-
-`model_defaults` seeds **new** objects; it never rewrites existing ones, and any value can
-still be overridden per object in the UI. The two scopes are separate keys because Kea
-treats them as separate scopes — a subnet's lifetime overrides the global one, and the two
-often want different starting points:
-
-| Key | Applies to | Notes |
-|---|---|---|
-| `DHCPServer.valid_lifetime` / `max_valid_lifetime` | the global `Dhcp4` block | Rendered on every server. |
-| `DHCPServer.decline_probation_period` | the global `Dhcp4` block | `None` omits the key, leaving Kea's 86400 — a full day per declined address. Set a shorter window here to have every new server start with it. Global-only in Kea; there is no subnet form of it. |
-| `Subnet.valid_lifetime` / `max_lifetime` | each subnet | Overrides the global values above. |
-
-`renew_timer` and `rebind_timer` are deliberately not seeded: they are optional at every
-level, and a default would start sending options 58/59 to clients that were previously
-choosing their own T1/T2.
-
-Every setting is optional; omitted keys fall back to their default.
+Every setting is optional; omitted keys fall back to their default. The values above are the defaults.
 
 ## Core settings
 
@@ -70,26 +59,40 @@ Every setting is optional; omitted keys fall back to their default.
 
 ## Model defaults
 
-Default values for new `DHCPServer` and `Subnet` rows can be overridden:
+`model_defaults` seeds **new** objects; it never rewrites existing ones, and any value can
+still be overridden per object in the UI. It is keyed by model, `DHCPServer` for the global
+scope and `Subnet` for the local one, and a key left out keeps its default.
+
+### Lease defaults, per scope
+
+The two scopes are separate keys because Kea treats them as separate scopes — a subnet's
+lifetime overrides the global one, and the two often want different starting points:
+
+| Key | Applies to | Notes |
+|---|---|---|
+| `DHCPServer.valid_lifetime` / `max_valid_lifetime` | the global `Dhcp4` block | Rendered on every server. |
+| `DHCPServer.decline_probation_period` | the global `Dhcp4` block | `None` omits the key, leaving Kea's 86400 — a full day per declined address. Set a shorter window here to have every new server start with it. Global-only in Kea; there is no subnet form of it. |
+| `Subnet.valid_lifetime` / `max_lifetime` | each subnet | Overrides the global values above. |
+
+`renew_timer` and `rebind_timer` are deliberately not seeded: they are optional at every
+level, and a default would start sending options 58/59 to clients that were previously
+choosing their own T1/T2.
+
+### Reservation defaults
 
 ```python
 PLUGINS_CONFIG = {
     "netbox_dhcp_kea_plugin": {
         "model_defaults": {
             "Subnet": {
-                "valid_lifetime": 3600,
-                "max_lifetime": 7200,
-                "reservations_global": False,
-                "reservations_in_subnet": True,
-                "reservations_out_of_pool": True,
-                "reservations_only": False,
+                "reservations_out_of_pool": False,
             },
         },
     },
 }
 ```
 
-The `reservations_*` keys under `model_defaults.Subnet` control the **server-level defaults** applied to new DHCP servers. Individual subnets inherit from their server and may override per-subnet — see [Features — Reservation modes](features.md#reservation-modes) for the inheritance rules.
+`reservations_global`, `reservations_in_subnet` and `reservations_out_of_pool` under `model_defaults.Subnet` are the **server-level defaults**: the flags a new DHCP server starts with. Individual subnets inherit from their server and may override per-subnet — see [Features — Reservation modes](features.md#reservation-modes) for the inheritance rules. `reservations_only` is the value a new subnet starts with.
 
 ## Disabling optional features
 
@@ -120,7 +123,7 @@ PLUGINS_CONFIG = {
             "client_classes": 5,
             "dhcp_servers": 3,
             "ha_relationships": 1,
-            "subnets": 5,
+            "dhcp_subnets": 5,
         },
     },
 }

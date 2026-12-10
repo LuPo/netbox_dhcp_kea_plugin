@@ -277,8 +277,8 @@ class PrefixRelayConfigView(APIView):
     """
     Lookup DHCP relay configuration by prefix.
 
-    GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.0.0/24
-    GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.0.0/24&vrf=CustomerA
+    GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.0.0/24
+    GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.0.0/24&vrf=CustomerA
 
     Query Parameters:
         prefix (required): The prefix in CIDR notation (e.g., 10.0.0.0/24)
