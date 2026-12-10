@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-10)
 
 ### Added — the REST API can attach option data and servers to a client class
 A class created through the API could only get its options and its servers in the UI: `option_data` on `client-classes/` was read-only and `servers` was missing.
