@@ -49,6 +49,12 @@ A server's configuration had one global `vendor-encapsulated-options` definition
 ### Fixed — an empty user context turned into "null" and could not be saved
 The JSON fields in the forms (a server's DDNS user context, the user context of client classes, subnets and DDNS domains, and hook parameters) used Django's plain JSON field. It showed an empty value as the text `null`, and when the DHCP server form re-rendered itself — after changing the control socket type — it fed that text back and quoted it into the JSON string `"null"`. Saving then failed with "User context must be a JSON object, not JSONString". They now use NetBox's JSON field: empty shows blank, and a value survives a re-render unchanged.
 
+### Development — dependencies updated
+- CI runs the tests against NetBox 4.7.7.
+- The `test` extra asks for pytest 9 and pytest-cov 7, the versions the suite runs on.
+- `pre-commit` is pinned to 4.7.0 and `check-manifest` to 0.51; the ruff hook is at v0.17.7.
+- `uv.lock` is refreshed, and the docs workflow uses the same action releases as the other two.
+
 ## 0.12.0 (2026-11-25)
 
 ### Added — the HA basic-auth password can come from OpenBao
