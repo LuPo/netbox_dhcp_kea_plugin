@@ -162,12 +162,14 @@ class TestClientClass:
         assert "option-data" not in kea_dict
 
     def test_to_kea_dict_with_option43(self, client_class, option_data):
-        """Test ClientClass.to_kea_dict() includes option-data for option43 (option-def moved to server level)."""
+        """Test ClientClass.to_kea_dict() carries its option 43 definition and the option-data."""
         client_class.option_data.add(option_data)
         kea_dict = client_class.to_kea_dict()
 
-        # Client class should NOT have option-def (moved to server level per KEA 2.3+ architecture)
-        assert "option-def" not in kea_dict
+        # The class defines option 43 itself, so each class can encapsulate its own vendor space
+        assert kea_dict["option-def"] == [
+            {"name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "TestVendor"}
+        ]
 
         # Should have option-data with vendor-encapsulated-options entry
         assert "option-data" in kea_dict
@@ -182,16 +184,12 @@ class TestClientClass:
         assert actual_data["space"] == "TestVendor"
 
     def test_get_kea_option_defs_with_option43(self, client_class, option_data):
-        """Test ClientClass.get_kea_option_defs() returns option definitions for option43."""
+        """Test ClientClass.get_kea_option_defs() returns the suboption definitions for option43."""
         client_class.option_data.add(option_data)
         option_defs = client_class.get_kea_option_defs()
 
-        # Should have vendor-encapsulated-options definition
-        veo_def = next((d for d in option_defs if d["name"] == "vendor-encapsulated-options"), None)
-        assert veo_def is not None
-        assert veo_def["code"] == 43
-        assert veo_def["type"] == "empty"
-        assert veo_def["encapsulate"] == "TestVendor"
+        # The option 43 definition itself belongs to the class, not to the global list
+        assert not [d for d in option_defs if d["name"] == "vendor-encapsulated-options"]
 
         # Should have the custom option definition in vendor space
         custom_def = next((d for d in option_defs if d.get("name") == "test-option"), None)

@@ -1,11 +1,18 @@
 from dcim.api.serializers_.manufacturers import ManufacturerSerializer
 from dcim.models import MACAddress
+from django.core.exceptions import ValidationError as DjangoValidationError
 from ipam.api.serializers import IPAddressSerializer, IPRangeSerializer, ServiceSerializer, ServiceTemplateSerializer
 from ipam.models import IPAddress, Prefix
+from netbox.api.fields import SerializedPKRelatedField
 from netbox.api.serializers import NetBoxModelSerializer, WritableNestedSerializer
 from netbox.plugins.utils import get_plugin_config
 from rest_framework import serializers
 
+from ..forms import (
+    redirect_servers_to_ha_primary,
+    validate_single_option43_space,
+    validate_unique_option_data_space_code,
+)
 from ..models import (
     ClientClass,
     D2Daemon,
@@ -370,7 +377,35 @@ class DHCPServerSerializer(NetBoxModelSerializer):
 
 class ClientClassSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:clientclass-detail")
-    option_data = OptionDataSerializer(many=True, read_only=True)
+    # Written as a list of option data IDs, read back as the full objects.
+    option_data = SerializedPKRelatedField(
+        queryset=OptionData.objects.all(),
+        serializer=OptionDataSerializer,
+        required=False,
+        many=True,
+    )
+
+    # Written as a list of DHCP server IDs, read back as brief server objects.
+    servers = SerializedPKRelatedField(
+        queryset=DHCPServer.objects.all(),
+        serializer=NestedDHCPServerSerializer,
+        required=False,
+        many=True,
+    )
+
+    def validate_option_data(self, value):
+        """Hold API writes to the same option data rules as the client class form."""
+        try:
+            validate_unique_option_data_space_code(value)
+            validate_single_option43_space(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
+        return value
+
+    def validate_servers(self, value):
+        """Assign to the HA primary, as the form does: HA members take their classes from it."""
+        servers, _redirected_names, _primary_names = redirect_servers_to_ha_primary(value)
+        return servers
 
     class Meta:
         model = ClientClass
@@ -386,6 +421,7 @@ class ClientClassSerializer(NetBoxModelSerializer):
             "rebind_timer",
             "user_context",
             "description",
+            "servers",
             "option_data",
             "only_in_additional_list",
             "next_server",

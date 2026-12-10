@@ -40,8 +40,8 @@ class TestClientClassKeaOutput:
 
         assert result == []
 
-    def test_get_kea_option_defs_includes_vendor_encapsulated_options(self):
-        """Test get_kea_option_defs includes vendor-encapsulated-options when has option43."""
+    def test_get_kea_option_defs_leaves_option43_to_the_class(self):
+        """Test get_kea_option_defs no longer returns the option 43 definition itself."""
         from netbox_dhcp_kea_plugin.models import ClientClass, OptionDefinition, VendorOptionSpace
 
         vendor_space = MagicMock(spec=VendorOptionSpace)
@@ -60,11 +60,49 @@ class TestClientClassKeaOutput:
                     with patch.object(OptionDefinition.objects, "filter", return_value=mock_queryset):
                         result = client_class.get_kea_option_defs()
 
-        assert len(result) == 1
-        assert result[0]["name"] == "vendor-encapsulated-options"
-        assert result[0]["code"] == 43
-        assert result[0]["type"] == "empty"
-        assert result[0]["encapsulate"] == "MSUCClient"
+        assert result == []
+
+    def test_get_kea_option43_def_encapsulates_the_class_space(self):
+        """Test get_kea_option43_def names the vendor space of the class's option 43 data."""
+        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
+
+        vendor_space = MagicMock(spec=VendorOptionSpace)
+        vendor_space.name = "MSUCClient"
+
+        client_class = ClientClass(name="test", test_expression="test")
+
+        with patch.object(client_class, "has_option43_data", return_value=True):
+            with patch.object(client_class, "get_option43_vendor_spaces", return_value=[vendor_space]):
+                result = client_class.get_kea_option43_def()
+
+        assert result == {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": "MSUCClient",
+        }
+
+    def test_get_kea_option43_def_none_for_builtin_space(self):
+        """Test get_kea_option43_def adds nothing when KEA's own definition covers the space."""
+        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
+
+        vendor_space = MagicMock(spec=VendorOptionSpace)
+        vendor_space.name = "vendor-encapsulated-options-space"
+
+        client_class = ClientClass(name="test", test_expression="test")
+
+        with patch.object(client_class, "has_option43_data", return_value=True):
+            with patch.object(client_class, "get_option43_vendor_spaces", return_value=[vendor_space]):
+                assert client_class.get_kea_option43_def() is None
+
+    def test_get_kea_option43_def_none_without_option43(self):
+        """Test get_kea_option43_def returns None when the class has no option 43 data."""
+        from netbox_dhcp_kea_plugin.models import ClientClass
+
+        client_class = ClientClass(name="test", test_expression="test")
+
+        with patch.object(client_class, "has_option43_data", return_value=False):
+            assert client_class.get_kea_option43_def() is None
 
     def test_to_kea_dict_basic_structure(self):
         """Test to_kea_dict returns correct basic structure."""
@@ -72,7 +110,7 @@ class TestClientClassKeaOutput:
 
         client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
 
-        with patch.object(client_class, "get_kea_option_defs", return_value=[]):
+        with patch.object(client_class, "get_kea_option43_def", return_value=None):
             with patch.object(client_class, "get_kea_option_data", return_value=[]):
                 result = client_class.to_kea_dict()
 
@@ -81,22 +119,24 @@ class TestClientClassKeaOutput:
         assert "option-def" not in result
         assert "option-data" not in result
 
-    def test_to_kea_dict_excludes_option_def(self):
-        """Test to_kea_dict does NOT include option-def (now in global scope)."""
+    def test_to_kea_dict_includes_option43_def(self):
+        """Test to_kea_dict carries the class's own option 43 definition."""
         from netbox_dhcp_kea_plugin.models import ClientClass
 
-        option_defs = [
-            {"name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "MSUCClient"}
-        ]
+        option43_def = {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": "MSUCClient",
+        }
 
         client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
 
-        with patch.object(client_class, "get_kea_option_defs", return_value=option_defs):
+        with patch.object(client_class, "get_kea_option43_def", return_value=option43_def):
             with patch.object(client_class, "get_kea_option_data", return_value=[]):
                 result = client_class.to_kea_dict()
 
-        # option-def should NOT be in client class output - it's in global Dhcp4.option-def
-        assert "option-def" not in result
+        assert result["option-def"] == [option43_def]
 
     def test_to_kea_dict_includes_option_data(self):
         """Test to_kea_dict includes option-data when present."""
@@ -106,7 +146,7 @@ class TestClientClassKeaOutput:
 
         client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
 
-        with patch.object(client_class, "get_kea_option_defs", return_value=[]):
+        with patch.object(client_class, "get_kea_option43_def", return_value=None):
             with patch.object(client_class, "get_kea_option_data", return_value=option_data):
                 result = client_class.to_kea_dict()
 
@@ -125,7 +165,7 @@ class TestClientClassKeaOutput:
             boot_file_name="pxelinux.0",
         )
 
-        with patch.object(client_class, "get_kea_option_defs", return_value=[]):
+        with patch.object(client_class, "get_kea_option43_def", return_value=None):
             with patch.object(client_class, "get_kea_option_data", return_value=[]):
                 result = client_class.to_kea_dict()
 
@@ -326,7 +366,7 @@ class TestClientClassKeaOutput:
 
         client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
 
-        with patch.object(client_class, "get_kea_option_defs", return_value=[]):
+        with patch.object(client_class, "get_kea_option43_def", return_value=None):
             with patch.object(client_class, "get_kea_option_data", return_value=[]):
                 result = client_class.to_kea_json()
 
@@ -1116,3 +1156,35 @@ class TestModelDefaults:
         assert existing.server.name in message
         assert f"subnet ID {existing.pk}" in message
         assert "<a" not in message
+
+
+class TestSingleOption43SpaceValidation:
+    """A client class's option 43 definition can encapsulate one vendor space only."""
+
+    @staticmethod
+    def _option(space, delivery_type="option43"):
+        from types import SimpleNamespace
+
+        vendor_space = SimpleNamespace(name=space) if space else None
+        return SimpleNamespace(vendor_option_space=vendor_space, delivery_type=delivery_type)
+
+    def test_one_space_is_accepted(self):
+        from netbox_dhcp_kea_plugin.forms import validate_single_option43_space
+
+        validate_single_option43_space([self._option("vendor-a"), self._option("vendor-a")])
+
+    def test_two_spaces_are_refused(self):
+        import pytest
+        from django.core.exceptions import ValidationError
+
+        from netbox_dhcp_kea_plugin.forms import validate_single_option43_space
+
+        with pytest.raises(ValidationError, match="vendor-a, vendor-b"):
+            validate_single_option43_space([self._option("vendor-b"), self._option("vendor-a")])
+
+    def test_other_delivery_types_do_not_count(self):
+        from netbox_dhcp_kea_plugin.forms import validate_single_option43_space
+
+        validate_single_option43_space(
+            [self._option("vendor-a"), self._option("vendor-b", delivery_type="vivso"), self._option(None, "standard")]
+        )
