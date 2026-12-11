@@ -11,6 +11,7 @@ from netbox.plugins.utils import get_plugin_config
 from rest_framework import serializers
 
 from ..forms import (
+    ip_source_family_errors,
     redirect_servers_to_ha_primary,
     standard_option_using_code,
     validate_single_option43_space,
@@ -303,6 +304,8 @@ class OptionDataIPSourceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"object_id": f"DNS record {source} is of type {source.type}; use an A, AAAA or CNAME record."}
             )
+        # Kept for the option data's checks, which need the object itself.
+        data["ip_source"] = source
         return data
 
     def get_resolved_ip(self, obj):
@@ -392,6 +395,13 @@ class OptionDataSerializer(NetBoxModelSerializer):
             raise serializers.ValidationError(
                 {"ip_sources": f"Option definition '{definition.name}' is not an array: it takes one IP source."}
             )
+        if "ip_sources" in data:
+            sources = [source["ip_source"] for source in data["ip_sources"]]
+        else:
+            sources = [source.ip_source for source in self.instance.ip_sources.all()]
+        family_errors = ip_source_family_errors(definition, sources)
+        if family_errors:
+            raise serializers.ValidationError({"ip_sources": family_errors})
 
     def _validate_value(self, data):
         """Refuse a value that would be ignored: IP sources and record fields take precedence."""

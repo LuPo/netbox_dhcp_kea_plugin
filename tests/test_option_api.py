@@ -660,3 +660,115 @@ def test_record_ip_sources_need_record_fields_from_the_ui(api_client, addresses)
     resp = api_client.patch(reverse(DATA_DETAIL_URL, args=[option_data.pk]), payload, format="json")
     assert resp.status_code == 200, resp.content
     assert resp.json()["data"] == "5, 192.0.2.21"
+
+
+# --- IP sources have to be of the option's address family ---------------------------------
+
+
+@pytest.fixture
+def ipv6_definition(db):
+    from netbox_dhcp_kea_plugin.models import OptionDefinition
+
+    return OptionDefinition.objects.create(
+        name="test-v6-servers", code=243, option_type="ipv6-address", option_space="dhcp6", is_array=True
+    )
+
+
+def test_ipv6_address_in_an_ipv4_option_is_refused(api_client, ipv4_definition, addresses):
+    from ipam.models import IPAddress
+
+    v6 = IPAddress.objects.create(address="2001:db8::21/64")
+
+    resp = api_client.post(
+        reverse(DATA_LIST_URL),
+        {"distinctive_name": "mixed", "definition": ipv4_definition.pk, "ip_sources": [_ipam(addresses[0]), _ipam(v6)]},
+        format="json",
+    )
+
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["ip_sources"] == [
+        "2001:db8::21/64 resolves to 2001:db8::21, but 'test-servers' takes IPv4 addresses."
+    ]
+
+
+def test_ipv4_address_in_an_ipv6_option_is_refused(api_client, ipv6_definition, addresses):
+    from ipam.models import IPAddress
+
+    v6 = IPAddress.objects.create(address="2001:db8::22/64")
+    payload = {"distinctive_name": "v6-servers", "definition": ipv6_definition.pk, "option_space": "dhcp6"}
+
+    resp = api_client.post(reverse(DATA_LIST_URL), {**payload, "ip_sources": [_ipam(addresses[0])]}, format="json")
+    assert resp.status_code == 400, resp.content
+    assert "takes IPv6 addresses" in resp.json()["ip_sources"][0]
+
+    resp = api_client.post(reverse(DATA_LIST_URL), {**payload, "ip_sources": [_ipam(v6)]}, format="json")
+    assert resp.status_code == 201, resp.content
+    assert resp.json()["data"] == "2001:db8::22"
+
+
+def test_dns_record_family_is_checked(api_client, ipv4_definition):
+    aaaa = _dns_record("v6-host", "AAAA", "2001:db8::53")
+    a = _dns_record("v4-host", "A", "192.0.2.53")
+    cname_to_v6 = _dns_record("alias-v6", "CNAME", "v6-host.sources.example.net.")
+    cname_to_v4 = _dns_record("alias-v4", "CNAME", "v4-host.sources.example.net.")
+    payload = {"definition": ipv4_definition.pk}
+
+    for name, record in (("aaaa", aaaa), ("cname-v6", cname_to_v6)):
+        resp = api_client.post(
+            reverse(DATA_LIST_URL),
+            {
+                **payload,
+                "distinctive_name": name,
+                "ip_sources": [{"object_type": "netbox_dns.record", "object_id": record.pk}],
+            },
+            format="json",
+        )
+        assert resp.status_code == 400, (name, resp.content)
+        assert "2001:db8::53" in resp.json()["ip_sources"][0]
+
+    resp = api_client.post(
+        reverse(DATA_LIST_URL),
+        {
+            **payload,
+            "distinctive_name": "v4-sources",
+            "ip_sources": [
+                {"object_type": "netbox_dns.record", "object_id": a.pk},
+                {"object_type": "netbox_dns.record", "object_id": cname_to_v4.pk},
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == 201, resp.content
+
+
+def test_definition_change_to_the_other_family_is_refused(api_client, ipv4_definition, ipv6_definition, addresses):
+    from netbox_dhcp_kea_plugin.models import OptionData
+
+    option_data = OptionData.objects.create(distinctive_name="family-move", definition=ipv4_definition)
+    url = reverse(DATA_DETAIL_URL, args=[option_data.pk])
+    resp = api_client.patch(url, {"ip_sources": [_ipam(addresses[0])]}, format="json")
+    assert resp.status_code == 200, resp.content
+
+    resp = api_client.patch(url, {"definition": ipv6_definition.pk, "option_space": "dhcp6"}, format="json")
+
+    assert resp.status_code == 400, resp.content
+    assert "takes IPv6 addresses" in resp.json()["ip_sources"][0]
+
+
+def test_record_address_field_family_is_checked(api_client):
+    from ipam.models import IPAddress
+
+    from netbox_dhcp_kea_plugin.models import OptionData, OptionDefinition
+
+    definition = OptionDefinition.objects.create(
+        name="test-v4-record", code=244, option_type="record", record_types="uint8, ipv4-address"
+    )
+    option_data = OptionData.objects.create(
+        distinctive_name="record-family", definition=definition, record_manual_fields={"0": "5"}
+    )
+    v6 = IPAddress.objects.create(address="2001:db8::44/64")
+
+    resp = api_client.patch(reverse(DATA_DETAIL_URL, args=[option_data.pk]), {"ip_sources": [_ipam(v6)]}, format="json")
+
+    assert resp.status_code == 400, resp.content
+    assert "takes IPv4 addresses" in resp.json()["ip_sources"][0]

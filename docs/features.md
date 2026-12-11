@@ -193,6 +193,7 @@ When IP sources are linked:
 - IPs are resolved from the linked objects at Kea config-generation time.
 - Changes to the linked address propagate automatically (no Django signals — the relationship is read at render time).
 - Array-type options support multiple sources ordered by `ordinal`.
+- Every source has to give addresses of the option's family: an IPv6 address in an `ipv4-address` option, or the reverse, is refused, as KEA would refuse the whole configuration. A CNAME is checked by what it resolves to when the option data is saved.
 - If every linked source is deleted, the option falls back to the manual Data field.
 
 Enable netbox-dns integration:

@@ -17,6 +17,9 @@ An option data that takes its addresses from IPAM or DNS could only be set up in
 - The rules of the form apply: the definition has to be an IP address type, or a record with an address field whose other fields are already set in the UI, and a definition that is not an array takes one source. A definition change that leaves sources the new definition cannot take is refused until they are dropped.
 - Each source now also shows `object_type`. `content_type`, the numeric ID, is still there.
 
+### Fixed — an option could take an address of the wrong family from its IP sources
+Nothing checked that an IP source gives addresses of the option's family, so an IPv6 address could be linked to an `ipv4-address` option, or the reverse, and KEA would refuse the whole configuration. The option data form and the REST API now refuse such a source, naming it and the address it gives. The address field of a record counts too, and a CNAME is checked by the addresses it resolves to when it is saved.
+
 ### Fixed — standard option definitions could be changed and deleted through the REST API
 The UI refuses both for the RFC options the plugin ships, but `option-definitions/` did not. A change or delete of a standard definition, single or bulk, is now refused with `400`. `is_standard` is now in the response, read-only.
 

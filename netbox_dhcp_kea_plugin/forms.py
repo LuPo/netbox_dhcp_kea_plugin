@@ -1,3 +1,5 @@
+import ipaddress
+
 from dcim.choices import DeviceStatusChoices
 from dcim.models import MACAddress, Manufacturer
 from django import forms
@@ -102,6 +104,34 @@ def standard_option_using_code(code, option_space, exclude_pk=None):
         .exclude(pk=exclude_pk)
         .first()
     )
+
+
+def ip_source_family_errors(definition, sources):
+    """
+    Return a message for each IP source whose addresses are not of the definition's family.
+
+    One IPv6 address in an ipv4-address option, or the reverse, makes KEA refuse the whole
+    configuration. A source is checked by the addresses it resolves to now, as the
+    configuration would get them, so a CNAME is checked by its A and AAAA records.
+    """
+    family = definition.ip_family() if definition is not None else None
+    if family is None:
+        return []
+    errors = []
+    for source in sources:
+        resolved = OptionData._resolve_ip(source) or ""
+        wrong = []
+        for address in filter(None, resolved.split(", ")):
+            try:
+                if ipaddress.ip_address(address).version != family:
+                    wrong.append(address)
+            except ValueError:
+                wrong.append(address)
+        if wrong:
+            errors.append(
+                f"{source} resolves to {', '.join(wrong)}, but '{definition.name}' takes IPv{family} addresses."
+            )
+    return errors
 
 
 def validate_unique_option_data_space_code(option_data):
@@ -872,6 +902,21 @@ class OptionDataForm(NetBoxModelForm):
         if csv_format is None or csv_format == "":
             return True
         return csv_format
+
+    def clean(self):
+        super().clean()
+        # The selected IP sources have to give addresses of the option's family.
+        sources = []
+        for field_name in ("ipam_ip_sources", "dns_record_sources"):
+            selection = self.cleaned_data.get(field_name)
+            if not selection:
+                continue
+            # A single select gives one object, a multiple select a queryset
+            sources.extend(selection if hasattr(selection, "__iter__") else [selection])
+        errors = ip_source_family_errors(self.cleaned_data.get("definition"), sources)
+        if errors:
+            raise forms.ValidationError(errors)
+        return self.cleaned_data
 
     def save(self, *args, **kwargs):
         # Collect record manual fields into JSON before saving

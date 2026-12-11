@@ -569,3 +569,47 @@ class TestOptionDataSerializerData:
 
         serializer = OptionDataSerializer(opt, context={"request": None})
         assert serializer.data["data"] == "true, FPSLP, Unscoped"
+
+
+class TestOptionDataFormAddressFamily:
+    """The form refuses IP sources of the other address family, as the REST API does."""
+
+    @staticmethod
+    def _form(definition, **sources):
+        from netbox_dhcp_kea_plugin.forms import OptionDataForm
+
+        data = {
+            "distinctive_name": "family-check",
+            "delivery_type": "standard",
+            "option_space": "dhcp4",
+            "definition": definition.pk,
+            "csv_format": True,
+        }
+        data.update(sources)
+        return OptionDataForm(data=data)
+
+    def test_ipv6_ipam_address_in_ipv4_option_is_refused(self, ipv4_array_definition, ip_address_factory):
+        v4 = ip_address_factory("192.0.2.31/24")
+        v6 = ip_address_factory("2001:db8::31/64")
+
+        form = self._form(ipv4_array_definition, ipam_ip_sources=[v4.pk, v6.pk])
+
+        assert not form.is_valid()
+        assert "2001:db8::31/64 resolves to 2001:db8::31, but 'ntp-servers' takes IPv4 addresses." in (
+            form.non_field_errors()
+        )
+
+    def test_ipv4_ipam_addresses_are_accepted(self, ipv4_array_definition, ip_address_factory):
+        v4 = ip_address_factory("192.0.2.32/24")
+
+        form = self._form(ipv4_array_definition, ipam_ip_sources=[v4.pk])
+
+        assert form.is_valid(), form.errors
+
+    def test_ipv6_address_in_single_ipv4_option_is_refused(self, ipv4_definition, ip_address_factory):
+        v6 = ip_address_factory("2001:db8::33/64")
+
+        form = self._form(ipv4_definition, ipam_ip_sources=v6.pk)
+
+        assert not form.is_valid()
+        assert "takes IPv4 addresses" in form.non_field_errors()[0]

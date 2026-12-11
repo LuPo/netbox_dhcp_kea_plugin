@@ -2015,6 +2015,15 @@ class OptionDefinition(NetBoxModel):
                 return i
         return None
 
+    IP_FAMILIES = {"ipv4-address": 4, "ipv6-address": 6}
+
+    def ip_family(self):
+        """Return 4 or 6 for the addresses this option carries (in a record, its address field), else None."""
+        if self.option_type == "record":
+            index = self.record_ip_field_index()
+            return None if index is None else self.IP_FAMILIES[self.parsed_record_types()[index]]
+        return self.IP_FAMILIES.get(self.option_type)
+
     def to_kea_dict(self):
         """Return a dictionary representation for KEA option-def configuration.
 
