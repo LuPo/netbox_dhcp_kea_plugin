@@ -29,6 +29,15 @@ The command now runs in one transaction, so a run that stops on an error saves n
 ### Fixed — a dry run of the demo data command saved some objects
 `--dry-run` still created the demo tag, a manufacturer, a cluster type and a cluster, the management prefix and a service template. A dry run is now rolled back, so it saves nothing.
 
+### Fixed — NetBox's global search did not find the plugin's objects
+The plugin registered no search indexes, so searching for a DHCP server or an HA relationship by name found nothing of the plugin's. These are now in the global search, under *DHCP KEA*:
+
+- DHCP servers, by name, PKI FQDN and HA address;
+- HA relationships, client classes, option definitions, vendor option spaces, hooks, hook groups, Stork servers and agent groups, TSIG keys, D2 daemons and DDNS policies, by name;
+- option data by name and value, client classes also by test expression, boot file and server host name, static reservations by host name and external ID.
+
+Secrets (TSIG key secrets, the HA basic-auth credentials, the Stork database settings) are not indexed. Objects saved before the upgrade are found after one `python manage.py reindex netbox_dhcp_kea_plugin`, run after NetBox has been restarted on the new version: an old process has no index for the new entries, and its search page fails on them.
+
 ### Fixed — a client class with renew or rebind timers made Kea refuse the configuration
 Kea does not take `renew-timer` or `rebind-timer` in a client class, only `valid-lifetime`, `min-valid-lifetime`, `max-valid-lifetime` and `offer-lifetime`, so a class with either timer set failed `kea-dhcp4 -t` with `got unexpected keyword "renew-timer" in client-classes map`. 0.10.2 added them on the claim that Kea had taken them since 1.9.5, which was wrong. `renew_timer` and `rebind_timer` are removed from client classes: the model, the form, the REST API and the detail page. Their values are dropped. The server's and the subnet's timers stay.
 
