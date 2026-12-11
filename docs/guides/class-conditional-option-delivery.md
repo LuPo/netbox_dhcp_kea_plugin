@@ -393,8 +393,8 @@ A future enhancement under consideration is a through-model:
 
 ```python
 class SubnetOptionData(NetBoxModel):
-    subnet         = ForeignKey(Subnet, on_delete=CASCADE)
-    option_data    = ForeignKey(OptionData, on_delete=PROTECT)
+    subnet = ForeignKey(Subnet, on_delete=CASCADE)
+    option_data = ForeignKey(OptionData, on_delete=PROTECT)
     only_for_class = ForeignKey(ClientClass, null=True, blank=True)
 ```
 

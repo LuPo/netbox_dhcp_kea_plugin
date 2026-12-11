@@ -127,6 +127,18 @@ $ make docs          # live preview at http://localhost:8000
 $ make docs-check    # strict build that fails on broken links, as CI does
 ```
 
+## Formatting and lint
+
+The code is formatted and linted with [ruff](https://docs.astral.sh/ruff/), at the release `.pre-commit-config.yaml` pins. CI runs those hooks on every file and fails on any change they would make. Install them once to have them run on each commit:
+
+```
+$ pip install pre-commit
+$ pre-commit install
+$ pre-commit run --all-files   # what CI runs
+```
+
+Migrations are left as `makemigrations` writes them. `.git-blame-ignore-revs` lists commits that only reformat; `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip them, as GitHub does.
+
 ## Pull Request Guidelines
 
 Before you submit a pull request, check that it meets these guidelines:

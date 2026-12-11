@@ -12,6 +12,11 @@ A subnet's or pool's restricting class rendered as `client-class`, and a D2 daem
 
 Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
 
+### Development — formatted and linted, and CI checks it
+- The code is formatted with `ruff format` and passes `ruff check`. The formatting is one commit, listed in `.git-blame-ignore-revs`.
+- A *Lint* job runs the pre-commit hooks on every file, so ruff's release is pinned in one place, `.pre-commit-config.yaml`.
+- Migrations are excluded from ruff and stay as `makemigrations` writes them.
+
 ### Development — faster tests
 - CI spent about five of its seven minutes building the test database, which runs every NetBox migration. It now caches a dump of the migrated database, keyed on NetBox's tag, the netbox-plugin-dns release and the plugin's migrations, and loads it in seconds. A change to any of them builds it once again.
 - CI runs the suite on four workers with `pytest-xdist`, now in the `test` extra. `make test N=<workers>` does the same locally; each worker builds its own test database on its first run.

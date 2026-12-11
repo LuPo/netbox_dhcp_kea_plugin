@@ -13,6 +13,27 @@ permissions:
   contents: read
 
 jobs:
+  # The hooks of .pre-commit-config.yaml, which pins the ruff release:
+  # ruff check and ruff format, on every file
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install pre-commit
+        run: pip install "pre-commit==4.7.0"
+
+      - name: Run the pre-commit hooks
+        run: >-
+          pre-commit run
+          --all-files
+          --show-diff-on-failure
+
   test:
     name: NetBox ${{ matrix.netbox }}, ${{ matrix.kea }}
     runs-on: ubuntu-latest
