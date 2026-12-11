@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   test:
-    name: NetBox ${{ matrix.netbox }}
+    name: NetBox ${{ matrix.netbox }}, ${{ matrix.kea }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -22,9 +22,30 @@ jobs:
       matrix:
         include:
           # netbox-plugin-dns tracks NetBox minor versions: 1.7 for 4.7.
+          # The whole suite. Its Kea check runs on Kea 3.0, the LTS, with every check on.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
+            kea: kea-3-0
+            kea-flags: ""
+            tests: tests
+          # Only the Kea check, on newer Kea. Kea 3.2 and later refuse an HTTP
+          # control socket without TLS or authentication, and a TSIG secret
+          # written into the configuration, which the plugin cannot render
+          # otherwise yet. -X turns those security checks off; the grammar and
+          # everything else is still checked.
+          - netbox: v4.7.7
+            netbox-dns: "~=1.7.0"
+            python: "3.14"
+            kea: kea-3-2
+            kea-flags: "-X"
+            tests: tests/test_kea_config_check.py
+          - netbox: v4.7.7
+            netbox-dns: "~=1.7.0"
+            python: "3.14"
+            kea: kea-dev
+            kea-flags: "-X"
+            tests: tests/test_kea_config_check.py
 
     services:
       postgres:
@@ -74,12 +95,25 @@ jobs:
       - name: Install the plugin with its test extra
         run: pip install -e ".[test]"
 
+      - name: Install Kea from ISC's ${{ matrix.kea }} repository
+        run: sudo .github/scripts/install-kea.sh ${{ matrix.kea }}
+
+      # ISC's packages let only root and the _kea group run the daemons. The
+      # check runs them as the runner's user, and opens no sockets.
+      - name: Let the tests run Kea's configuration check
+        run: >-
+          sudo chmod o+rx
+          /usr/sbin/kea-dhcp4
+          /usr/sbin/kea-dhcp-ddns
+
       - name: Run tests
         env:
           # NetBox's source tree for `netbox.settings`, this repo for the configuration
           PYTHONPATH: ${{ github.workspace }}/netbox-src/netbox:${{ github.workspace }}
+          # tests/test_kea_config_check.py passes these to kea-dhcp4 and kea-dhcp-ddns
+          KEA_CHECK_FLAGS: ${{ matrix.kea-flags }}
         run: >-
-          python -m pytest tests
+          python -m pytest ${{ matrix.tests }}
           --create-db
           --no-header
           -q

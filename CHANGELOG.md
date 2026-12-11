@@ -12,6 +12,11 @@ A subnet's or pool's restricting class rendered as `client-class`, and a D2 daem
 
 Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
 
+### Development — CI checks the rendered configuration with Kea
+`tests/test_kea_config_check.py` renders every server of the demo data and checks it with `kea-dhcp4 -T`, which also loads the hook libraries and parses their parameters, and every D2 configuration with `kea-dhcp-ddns -t`. It is skipped where Kea is not installed. CI installs Kea from ISC's packages (`.github/scripts/install-kea.sh`): the whole suite runs with Kea 3.0, and the check alone with Kea 3.2 and Kea's development version.
+
+Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, and a TSIG secret written into the configuration. The plugin cannot render either otherwise yet, so those two jobs run Kea with `-X`, which turns the security checks off; the configuration is still checked against the newer grammar. The features page says so under *Control sockets*.
+
 ### Fixed — a standard hook could be changed or deleted outside its edit form
 The edit form locks a standard hook's name, library, description and processes, but the REST API, the CSV import and the delete views did not. A standard hook can now change only its parameters and tags, on every path, and cannot be deleted: the REST API answers `400`, and a bulk delete that includes one deletes nothing. `is_standard` is read-only in the REST API, and a CSV import can no longer mark a hook as standard.
 

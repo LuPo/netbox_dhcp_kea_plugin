@@ -109,6 +109,8 @@ $ export NETBOX_REDIS_PASSWORD=...
 $ make test-ci
 ```
 
+`tests/test_kea_config_check.py` checks the demo data's rendered configurations with Kea itself, and is skipped unless `kea-dhcp4` and `kea-dhcp-ddns` are on `PATH`. `KEA_DHCP4` and `KEA_DHCP_DDNS` point it at other binaries, such as wrappers that run Kea in a container, and `KEA_CHECK_FLAGS` adds flags (CI passes `-X` to Kea 3.2 and later). `.github/scripts/install-kea.sh` installs Kea from ISC's packages on Ubuntu or Debian, as CI does.
+
 `make help` lists every target and variable.
 
 ## Building the docs
