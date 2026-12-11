@@ -1,9 +1,11 @@
 from dcim.api.serializers_.manufacturers import ManufacturerSerializer
 from dcim.models import MACAddress
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from ipam.api.serializers import IPAddressSerializer, IPRangeSerializer, ServiceSerializer, ServiceTemplateSerializer
 from ipam.models import IPAddress, Prefix
-from netbox.api.fields import SerializedPKRelatedField
+from netbox.api.fields import ContentTypeField, SerializedPKRelatedField
 from netbox.api.serializers import NetBoxModelSerializer, WritableNestedSerializer
 from netbox.plugins.utils import get_plugin_config
 from rest_framework import serializers
@@ -247,21 +249,86 @@ class OptionDefinitionSerializer(NetBoxModelSerializer):
         )
 
 
+# The objects an option data can take its addresses from.
+IP_SOURCE_TYPES = Q(app_label="ipam", model="ipaddress") | Q(app_label="netbox_dns", model="record")
+DNS_RECORD_SOURCE_TYPES = ("A", "AAAA", "CNAME")
+
+
 class OptionDataIPSourceSerializer(serializers.ModelSerializer):
+    """
+    One object an option data takes an address from.
+
+    Written as an object_type ('ipam.ipaddress' or 'netbox_dns.record') and an object_id, as
+    NetBox writes its own generic relations. The position in the list sets the order.
+    """
+
+    object_type = ContentTypeField(source="content_type", queryset=ContentType.objects.filter(IP_SOURCE_TYPES))
+    object_id = serializers.IntegerField(min_value=1)
     resolved_ip = serializers.SerializerMethodField()
 
     class Meta:
         model = OptionDataIPSource
         fields = (
             "id",
-            "content_type",
+            "object_type",
             "object_id",
+            "content_type",
             "ordinal",
             "resolved_ip",
         )
+        # content_type is the numeric ID that was here before object_type; kept for readers.
+        read_only_fields = ("id", "content_type", "ordinal")
+
+    def validate(self, data):
+        content_type = data["content_type"]
+        is_dns_record = content_type.app_label == "netbox_dns"
+        if is_dns_record and not get_plugin_config("netbox_dhcp_kea_plugin", "enable_netbox_dns"):
+            raise serializers.ValidationError(
+                {"object_type": "DNS records can be IP sources only when enable_netbox_dns is on."}
+            )
+
+        model = content_type.model_class()
+        if model is None:
+            raise serializers.ValidationError({"object_type": f"{content_type.app_label} is not installed."})
+        queryset = model.objects.all()
+        request = self.context.get("request")
+        if request is not None and hasattr(queryset, "restrict"):
+            queryset = queryset.restrict(request.user, "view")
+        source = queryset.filter(pk=data["object_id"]).first()
+        if source is None:
+            raise serializers.ValidationError(
+                {"object_id": f"No {model._meta.verbose_name} with ID {data['object_id']}."}
+            )
+        if is_dns_record and source.type not in DNS_RECORD_SOURCE_TYPES:
+            raise serializers.ValidationError(
+                {"object_id": f"DNS record {source} is of type {source.type}; use an A, AAAA or CNAME record."}
+            )
+        return data
 
     def get_resolved_ip(self, obj):
         return OptionData._resolve_ip(obj.ip_source)
+
+
+def ip_sources_accepted(definition, option_data=None):
+    """
+    Return how many IP sources an option data of this definition takes (None for any), or why none.
+
+    Follows the form: IP address options take sources, and so does a record with an address
+    field, whose other fields are set in the UI. A non-array option takes one.
+    """
+    if definition.option_type in OptionDefinition.IP_TYPES:
+        return (None if definition.is_array else 1), None
+    ip_index = definition.record_ip_field_index() if definition.option_type == "record" else None
+    if ip_index is None:
+        return 0, f"Option definition '{definition.name}' ({definition.option_type}) takes no IP sources."
+    if option_data is None or not option_data.record_manual_fields:
+        return 0, (
+            f"Option definition '{definition.name}' is a record: set its fields in the UI first, "
+            "then its IP sources can be written here."
+        )
+    # KEA allows only the last field of a record to be an array.
+    is_last = ip_index == len(definition.parsed_record_types()) - 1
+    return (None if definition.is_array and is_last else 1), None
 
 
 def resolved_option_value(option_data):
@@ -291,22 +358,64 @@ class OptionDataSerializer(NetBoxModelSerializer):
     definition = NestedOptionDefinitionSerializer()
     # Written as a vendor option space ID (or null); left out, it follows the definition.
     vendor_option_space = NestedVendorOptionSpaceSerializer(required=False, allow_null=True)
-    ip_sources = OptionDataIPSourceSerializer(many=True, read_only=True)
+    # Written as a list of {"object_type", "object_id"} pairs, in order; replaces the stored list.
+    ip_sources = OptionDataIPSourceSerializer(many=True, required=False)
     data = OptionValueField(required=False, allow_blank=True)
 
-    def validate_data(self, value):
+    def validate(self, data):
+        """Hold API writes to the rules of the form."""
+        self._validate_ip_sources(data)
+        self._validate_value(data)
+        self._follow_definition_space(data)
+        return super().validate(data)
+
+    def _validate_ip_sources(self, data):
+        """The definition has to take IP sources, and a non-array option takes one."""
+        if "ip_sources" in data:
+            count = len(data["ip_sources"])
+            pairs = [(source["content_type"].pk, source["object_id"]) for source in data["ip_sources"]]
+            if len(set(pairs)) != len(pairs):
+                raise serializers.ValidationError({"ip_sources": "An IP source is listed more than once."})
+        elif self.instance is not None and "definition" in data:
+            count = self.instance.ip_sources.count()
+        else:
+            return
+        definition = value_being_saved(self, data, "definition")
+        if not count or definition is None:
+            return
+        limit, refusal = ip_sources_accepted(definition, self.instance)
+        if refusal:
+            if "ip_sources" not in data:
+                refusal += " Send an empty ip_sources list to drop the stored ones."
+            raise serializers.ValidationError({"ip_sources": refusal})
+        if limit is not None and count > limit:
+            raise serializers.ValidationError(
+                {"ip_sources": f"Option definition '{definition.name}' is not an array: it takes one IP source."}
+            )
+
+    def _validate_value(self, data):
         """Refuse a value that would be ignored: IP sources and record fields take precedence."""
+        if "data" not in data:
+            return
         option_data = self.instance
-        if option_data is None or not (option_data.record_manual_fields or option_data.ip_sources.exists()):
-            return value
+        if "ip_sources" in data:
+            has_sources = bool(data["ip_sources"])
+        else:
+            has_sources = option_data is not None and option_data.ip_sources.exists()
+        has_record_fields = option_data is not None and bool(option_data.record_manual_fields)
+        if not (has_sources or has_record_fields):
+            return
         # A client sending back what it read changes nothing.
-        if value in (option_data.data, resolved_option_value(option_data)):
-            return option_data.data
+        if option_data is not None and data["data"] in (option_data.data, resolved_option_value(option_data)):
+            data["data"] = option_data.data
+            return
+        if not data["data"] and option_data is None:
+            return
         raise serializers.ValidationError(
-            "This option data takes its value from IP sources or record fields, which are set in the UI."
+            {"data": "This option data takes its value from IP sources or record fields, not from data."}
         )
 
-    def validate(self, data):
+    def _follow_definition_space(self, data):
         """Keep the vendor option space in step with the definition, as the form's selector does."""
         if "definition" in data or "vendor_option_space" in data:
             definition = value_being_saved(self, data, "definition")
@@ -321,7 +430,32 @@ class OptionDataSerializer(NetBoxModelSerializer):
                     raise serializers.ValidationError(
                         {"vendor_option_space": f"Option definition '{definition.name}' belongs to {belongs_to}."}
                     )
-        return super().validate(data)
+
+    def create(self, validated_data):
+        ip_sources = validated_data.pop("ip_sources", None)
+        instance = super().create(validated_data)
+        if ip_sources is not None:
+            self._save_ip_sources(instance, ip_sources)
+        return instance
+
+    def update(self, instance, validated_data):
+        ip_sources = validated_data.pop("ip_sources", None)
+        instance = super().update(instance, validated_data)
+        if ip_sources is not None:
+            self._save_ip_sources(instance, ip_sources)
+        return instance
+
+    @staticmethod
+    def _save_ip_sources(instance, ip_sources):
+        """Replace the stored IP sources, numbered in the order given, as the form does."""
+        instance.ip_sources.all().delete()
+        for ordinal, source in enumerate(ip_sources):
+            OptionDataIPSource.objects.create(
+                option_data=instance,
+                content_type=source["content_type"],
+                object_id=source["object_id"],
+                ordinal=ordinal,
+            )
 
     class Meta:
         model = OptionData

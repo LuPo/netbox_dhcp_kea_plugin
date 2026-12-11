@@ -8,7 +8,14 @@ Vendor options could only be entered in the UI or by CSV import: `vendor_option_
 - **`vendor_option_space`** on `option-definitions/` takes a vendor option space ID, or `null` for none, and still returns a brief object. A code can be used once in a vendor option space, and outside one it cannot be the code of a standard option, as in the form.
 - **`definition`** on `option-data/` takes an option definition ID and still returns a brief object. It is required on create, as in the form.
 - **`vendor_option_space`** on `option-data/` can be left out: it follows the definition. One that is not the definition's is refused.
-- **`data`** on `option-data/` takes the value. It is still read back as it goes into the Kea configuration, so option data with IP sources or record fields shows the value assembled from those. Those are set in the UI, and a write that would change such a value is refused instead of being ignored.
+- **`data`** on `option-data/` takes the value. It is still read back as it goes into the Kea configuration, so option data with IP sources or record fields shows the value assembled from those, and a write that would change such a value is refused instead of being ignored.
+
+### Added — the REST API can set the IP sources of option data
+An option data that takes its addresses from IPAM or DNS could only be set up in the UI: `ip_sources` on `option-data/` was read-only.
+
+- **`ip_sources`** takes a list of `{"object_type": ..., "object_id": ...}` pairs, the way NetBox writes its own generic relations: `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The order of the list is the order of the addresses in the option. A list replaces the stored one; `[]` clears it.
+- The rules of the form apply: the definition has to be an IP address type, or a record with an address field whose other fields are already set in the UI, and a definition that is not an array takes one source. A definition change that leaves sources the new definition cannot take is refused until they are dropped.
+- Each source now also shows `object_type`. `content_type`, the numeric ID, is still there.
 
 ### Fixed — standard option definitions could be changed and deleted through the REST API
 The UI refuses both for the RFC options the plugin ships, but `option-definitions/` did not. A change or delete of a standard definition, single or bulk, is now refused with `400`. `is_standard` is now in the response, read-only.
