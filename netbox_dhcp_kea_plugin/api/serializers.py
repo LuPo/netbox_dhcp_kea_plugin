@@ -12,6 +12,7 @@ from rest_framework import serializers
 
 from ..forms import (
     ip_source_family_errors,
+    ip_source_limit,
     redirect_servers_to_ha_primary,
     standard_option_using_code,
     validate_single_option43_space,
@@ -316,22 +317,18 @@ def ip_sources_accepted(definition, option_data=None):
     """
     Return how many IP sources an option data of this definition takes (None for any), or why none.
 
-    Follows the form: IP address options take sources, and so does a record with an address
-    field, whose other fields are set in the UI. A non-array option takes one.
+    Follows the form, see ip_source_limit(). A record's other fields are set in the UI, so
+    its IP sources can be written here only once those are there.
     """
-    if definition.option_type in OptionDefinition.IP_TYPES:
-        return (None if definition.is_array else 1), None
-    ip_index = definition.record_ip_field_index() if definition.option_type == "record" else None
-    if ip_index is None:
+    limit = ip_source_limit(definition)
+    if limit == 0:
         return 0, f"Option definition '{definition.name}' ({definition.option_type}) takes no IP sources."
-    if option_data is None or not option_data.record_manual_fields:
+    if definition.option_type == "record" and (option_data is None or not option_data.record_manual_fields):
         return 0, (
             f"Option definition '{definition.name}' is a record: set its fields in the UI first, "
             "then its IP sources can be written here."
         )
-    # KEA allows only the last field of a record to be an array.
-    is_last = ip_index == len(definition.parsed_record_types()) - 1
-    return (None if definition.is_array and is_last else 1), None
+    return limit, None
 
 
 def resolved_option_value(option_data):

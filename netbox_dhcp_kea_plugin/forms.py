@@ -106,6 +106,22 @@ def standard_option_using_code(code, option_space, exclude_pk=None):
     )
 
 
+def ip_source_limit(definition):
+    """
+    Return how many IP sources an option data of this definition takes: None for any number, else 1 or 0.
+
+    IP address options take sources, and so does a record with an address field. An option
+    that is not an array takes one; in a record only the last field can be an array (KEA's rule).
+    """
+    if definition.option_type in OptionDefinition.IP_TYPES:
+        return None if definition.is_array else 1
+    ip_index = definition.record_ip_field_index() if definition.option_type == "record" else None
+    if ip_index is None:
+        return 0
+    is_last = ip_index == len(definition.parsed_record_types()) - 1
+    return None if definition.is_array and is_last else 1
+
+
 def ip_source_family_errors(definition, sources):
     """
     Return a message for each IP source whose addresses are not of the definition's family.
@@ -913,7 +929,14 @@ class OptionDataForm(NetBoxModelForm):
                 continue
             # A single select gives one object, a multiple select a queryset
             sources.extend(selection if hasattr(selection, "__iter__") else [selection])
-        errors = ip_source_family_errors(self.cleaned_data.get("definition"), sources)
+        definition = self.cleaned_data.get("definition")
+        # Each selector takes one object for a non-array option, but both can be filled.
+        if definition is not None and len(sources) > 1 and ip_source_limit(definition) == 1:
+            raise forms.ValidationError(
+                f"Option definition '{definition.name}' is not an array: choose an IPAM address or a DNS record, "
+                "not both."
+            )
+        errors = ip_source_family_errors(definition, sources)
         if errors:
             raise forms.ValidationError(errors)
         return self.cleaned_data
