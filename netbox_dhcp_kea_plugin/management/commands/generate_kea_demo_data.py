@@ -6,6 +6,7 @@ PLUGINS_CONFIG settings in NetBox's configuration.py.
 
 Usage:
     python manage.py generate_kea_demo_data
+    python manage.py generate_kea_demo_data --destination <server or HA relationship name>
 
 Configuration in configuration.py:
     PLUGINS_CONFIG = {
@@ -24,12 +25,16 @@ Configuration in configuration.py:
     }
 """
 
+import importlib.util
 import random
 
-from dcim.models import Manufacturer
+import netaddr
+from dcim.models import MACAddress, Manufacturer
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from extras.models import Tag
+from django.db import transaction
+from extras.models import CustomField, Tag
 from ipam.models import IPAddress, IPRange, Prefix, ServiceTemplate
 from netbox.plugins.utils import get_plugin_config
 from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
@@ -38,20 +43,47 @@ from netbox_dhcp_kea_plugin import DHCPKEAConfig
 from netbox_dhcp_kea_plugin.compat import service_port_fields
 from netbox_dhcp_kea_plugin.models import (
     ClientClass,
+    D2Daemon,
+    DDNSDomain,
+    DDNSPolicy,
     DHCPHARelationship,
     DHCPServer,
     Hook,
     HookGroup,
     OptionData,
+    OptionDataIPSource,
     OptionDefinition,
+    StaticReservation,
+    StorkAgentGroup,
+    StorkServer,
     Subnet,
     SubnetPool,
+    TSIGKey,
     VendorOptionSpace,
 )
 
 # Tag name used to identify demo-generated data
 DEMO_TAG_NAME = "dhcp-kea-demo-data"
 DEMO_TAG_SLUG = "dhcp-kea-demo-data"
+
+# Addresses in the demo management network (198.51.100.0/24, TEST-NET-2)
+DEMO_DNS_SERVER_IPS = ("198.51.100.53/24", "198.51.100.54/24")
+DEMO_NTP_SERVER_IP = "198.51.100.123/24"
+DEMO_STORK_SERVER_IP = "198.51.100.20/24"
+
+# Demo subnets: /26 blocks of the other two IPv4 documentation networks (RFC 5737)
+DEMO_SUBNET_NETWORKS = tuple(
+    str(block) for network in ("192.0.2.0/24", "203.0.113.0/24") for block in netaddr.IPNetwork(network).subnet(26)
+)
+
+# MAC addresses for static reservations come from the documentation range (RFC 7042)
+DEMO_MAC_PREFIX = "00:00:5E:00:53"
+
+# Host offsets inside a subnet for static reservations: below the pools, which start at +10
+DEMO_RESERVATION_OFFSETS = (5, 6)
+
+# netbox-dns zone the DDNS demo updates
+DEMO_DDNS_ZONE = "ddns-demo.example.com"
 
 
 class Command(BaseCommand):
@@ -77,6 +109,15 @@ class Command(BaseCommand):
             "--purge-demo-data",
             action="store_true",
             help="Only delete demo-tagged data without generating new data",
+        )
+        parser.add_argument(
+            "--destination",
+            metavar="NAME",
+            help=(
+                "Put the demo data on an existing DHCP server or HA relationship, by name, instead of "
+                "creating servers and HA relationships. An HA relationship takes it on its primary. "
+                "The destination itself is not changed or tagged, so --purge-demo-data leaves it in place."
+            ),
         )
 
     def get_config(self):
@@ -128,6 +169,16 @@ class Command(BaseCommand):
 
         # Delete in order to respect foreign key constraints
 
+        # Static reservations hold IP and MAC addresses and belong to subnets
+        count = StaticReservation.objects.filter(tags=demo_tag).count()
+        StaticReservation.objects.filter(tags=demo_tag).delete()
+        self.stdout.write(f"  - Deleted {count} StaticReservation objects")
+
+        # DDNS domains protect their netbox-dns zone
+        count = DDNSDomain.objects.filter(tags=demo_tag).count()
+        DDNSDomain.objects.filter(tags=demo_tag).delete()
+        self.stdout.write(f"  - Deleted {count} DDNSDomain objects")
+
         # Delete demo SubnetPools
         demo_subnets = Subnet.objects.filter(tags=demo_tag)
         count = SubnetPool.objects.filter(tags=demo_tag).count()
@@ -168,6 +219,12 @@ class Command(BaseCommand):
         count = DHCPHARelationship.objects.filter(tags=demo_tag).count()
         DHCPHARelationship.objects.filter(tags=demo_tag).delete()
         self.stdout.write(f"  - Deleted {count} DHCPHARelationship objects")
+
+        # What demo servers and subnets pointed at; both are gone by now
+        for model in (DDNSPolicy, D2Daemon, TSIGKey, StorkAgentGroup, StorkServer):
+            count = model.objects.filter(tags=demo_tag).count()
+            model.objects.filter(tags=demo_tag).delete()
+            self.stdout.write(f"  - Deleted {count} {model.__name__} objects")
 
         # Clear M2M relations on ClientClass before deleting
         demo_client_classes = ClientClass.objects.filter(tags=demo_tag)
@@ -220,9 +277,28 @@ class Command(BaseCommand):
         ClusterType.objects.filter(tags=demo_tag).delete()
         self.stdout.write(f"  - Deleted {count} ClusterType objects")
 
+        # Delete demo MAC addresses (their reservations are gone)
+        count = MACAddress.objects.filter(tags=demo_tag).count()
+        MACAddress.objects.filter(tags=demo_tag).delete()
+        self.stdout.write(f"  - Deleted {count} MACAddress objects")
+
+        self.clear_demo_dns_objects(demo_tag)
+
         self.stdout.write(self.style.SUCCESS("Demo-generated data cleared."))
 
-    def get_or_create_prerequisites(self):
+    def clear_demo_dns_objects(self, demo_tag):
+        """Delete the netbox-dns zone and name server of the DDNS demo, when netbox-dns is installed."""
+        try:
+            from netbox_dns.models import NameServer, Record, Zone
+        except ImportError:
+            return
+        # Records go with their zone; the name server is protected while a zone names it
+        for model in (Record, Zone, NameServer):
+            count = model.objects.filter(tags=demo_tag).count()
+            model.objects.filter(tags=demo_tag).delete()
+            self.stdout.write(f"  - Deleted {count} netbox-dns {model.__name__} objects")
+
+    def get_or_create_prerequisites(self, subnet_count):
         """Ensure required NetBox objects exist for demo data."""
         prerequisites = {}
 
@@ -273,41 +349,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  Created management Prefix: {mgmt_prefix.prefix}")
         prerequisites["mgmt_prefix"] = mgmt_prefix
 
-        # Get available prefixes (IPv4 only for DHCPv4, /22 to /28 range)
-        candidate_prefixes = Prefix.objects.filter(
-            prefix__family=4,  # IPv4 only
-            dhcp_config__isnull=True,  # Not already configured
-        )
-
-        # Filter to /22-/28 range and exclude overlapping prefixes
-        prefixes = []
-        for prefix in candidate_prefixes:
-            prefix_len = prefix.prefix.prefixlen
-            # Only include prefixes between /22 and /28
-            if prefix_len < 22 or prefix_len > 28:
-                continue
-
-            # Check if this prefix overlaps with any already selected prefix
-            is_overlapping = False
-            for selected in prefixes:
-                # Check if one contains the other
-                if prefix.prefix in selected.prefix or selected.prefix in prefix.prefix:
-                    is_overlapping = True
-                    break
-
-            if not is_overlapping:
-                prefixes.append(prefix)
-
-            # Stop if we have enough
-            if len(prefixes) >= 20:
-                break
-
-        prerequisites["prefixes"] = prefixes
-
-        if not prefixes:
-            self.stdout.write(
-                self.style.WARNING("  No available IPv4 prefixes found for DHCP configuration (/22-/28 range).")
-            )
+        prerequisites["prefixes"] = self.get_or_create_demo_prefixes(subnet_count, demo_tag)
 
         # Get or create a service template for DHCP
         service_template, created = ServiceTemplate.objects.get_or_create(
@@ -322,6 +364,35 @@ class Command(BaseCommand):
             self.stdout.write(f"  Created ServiceTemplate: {service_template.name}")
 
         return prerequisites
+
+    def get_or_create_demo_prefixes(self, count, demo_tag):
+        """Return the prefixes for the demo subnets, from the documentation networks.
+
+        Creates and tags the ones IPAM doesn't have yet. A prefix that already is a DHCP
+        subnet that is not demo data is skipped, so the demo data never changes a real one.
+        """
+        if count > len(DEMO_SUBNET_NETWORKS):
+            self.stdout.write(
+                self.style.WARNING(
+                    f"  {count} subnets asked for, but there are {len(DEMO_SUBNET_NETWORKS)} demo subnet "
+                    f"prefixes; creating {len(DEMO_SUBNET_NETWORKS)}"
+                )
+            )
+        prefixes = []
+        for network in DEMO_SUBNET_NETWORKS:
+            if len(prefixes) >= count:
+                break
+            prefix = Prefix.objects.filter(prefix=network, vrf__isnull=True).first()
+            if prefix is None:
+                prefix = Prefix.objects.create(prefix=network, description="Demo DHCP subnet (documentation range)")
+                self.tag_object(prefix, demo_tag)
+            else:
+                subnet = Subnet.objects.filter(prefix=prefix).first()
+                if subnet is not None and not subnet.tags.filter(slug=DEMO_TAG_SLUG).exists():
+                    self.stdout.write(f"  Skipping {network}: already a DHCP subnet of {subnet.server}")
+                    continue
+            prefixes.append(prefix)
+        return prefixes
 
     def create_vendor_option_spaces(self, count, manufacturer, demo_tag, dry_run=False):
         """Create vendor option spaces."""
@@ -618,7 +689,7 @@ class Command(BaseCommand):
             {
                 "distinctive_name": "demo-log-servers",
                 "definition_name": "log-servers",
-                "data": "192.168.1.50",
+                "data": "198.51.100.50",
                 "description": "Syslog server for network devices",
             },
             {
@@ -630,13 +701,13 @@ class Command(BaseCommand):
             {
                 "distinctive_name": "demo-domain-name-servers",
                 "definition_name": "domain-name-servers",
-                "data": "192.168.1.10,192.168.1.11",
+                "data": "198.51.100.53,198.51.100.54",
                 "description": "DNS servers",
             },
             {
                 "distinctive_name": "demo-ntp-servers",
                 "definition_name": "ntp-servers",
-                "data": "192.168.1.1",
+                "data": "198.51.100.123",
                 "description": "NTP server for time synchronization",
             },
             {
@@ -652,62 +723,62 @@ class Command(BaseCommand):
             "microsoft-uc": {
                 "UCIdentifier": "MS-UC-Client",
                 "URLScheme": "https",
-                "WebServerFqdn": "lyncpool.contoso.com",
+                "WebServerFqdn": "lyncpool.example.com",
                 "WebServerPort": "443",
                 "CertProvRelPath": "/CertProv/CertProvisioningService.svc",
             },
             "cisco-ucm": {
-                "tftp-server": "10.1.1.10",
-                "call-manager": "10.1.1.20",
+                "tftp-server": "198.51.100.69",
+                "call-manager": "198.51.100.70",
                 "firmware-path": "/firmware/sip78xx.12-5-1SR3-1.loads",
                 "vlan-id": "100",
                 "locale": "en_US",
             },
             "fortinet-fortigate": {
-                "fortigate-ip": "192.168.1.1",
-                "fortimanager-ip": "192.168.1.5",
+                "fortigate-ip": "198.51.100.254",
+                "fortimanager-ip": "198.51.100.99",
                 "config-url": "https://fmg.example.com/config",
                 "firmware-url": "https://fmg.example.com/firmware/fortigate.bin",
                 "registration-key": "FGT-REG-KEY-2024",
             },
             "aruba-iap": {
-                "aruba-controller": "10.10.10.1",
-                "aruba-master": "10.10.10.2",
+                "aruba-controller": "198.51.100.80",
+                "aruba-master": "198.51.100.81",
                 "ap-name": "AP-%m",
                 "ap-group": "default",
                 "organization": "Example-Corp",
             },
             "polycom-phones": {
-                "provisioning-server": "172.16.1.100",
+                "provisioning-server": "198.51.100.100",
                 "config-path": "/polycom/config/",
-                "app-server": "172.16.1.101",
-                "log-server": "172.16.1.50",
+                "app-server": "198.51.100.101",
+                "log-server": "198.51.100.50",
                 "vlan-id": "200",
             },
             "yealink-phones": {
                 "autoprov-server": "http://prov.example.com/yealink/",
-                "config-server": "192.168.10.100",
-                "firmware-server": "192.168.10.101",
-                "ntp-server": "192.168.10.1",
-                "syslog-server": "192.168.10.50",
+                "config-server": "198.51.100.102",
+                "firmware-server": "198.51.100.103",
+                "ntp-server": "198.51.100.123",
+                "syslog-server": "198.51.100.50",
             },
             "ubiquiti-unifi": {
-                "unifi-controller": "192.168.1.10",
-                "inform-url": "http://192.168.1.10:8080/inform",
+                "unifi-controller": "198.51.100.110",
+                "inform-url": "http://198.51.100.110:8080/inform",
                 "ssh-keys": "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ...",
                 "site-name": "default",
                 "firmware-url": "https://dl.ui.com/unifi/firmware/",
             },
             "hp-procurve": {
-                "tftp-server": "10.0.0.100",
+                "tftp-server": "198.51.100.69",
                 "config-file": "procurve-config.cfg",
                 "image-file": "K_16_10_0011.swi",
-                "manager-ip": "10.0.0.50",
-                "snmp-server": "10.0.0.51",
+                "manager-ip": "198.51.100.120",
+                "snmp-server": "198.51.100.121",
             },
             "hp-printers": {
                 "printer-name": "HP-LaserJet-Office",
-                "print-server": "192.168.100.10",
+                "print-server": "198.51.100.130",
                 "config-url": "http://printserver.example.com/config",
                 "firmware-url": "http://printserver.example.com/firmware",
                 "snmp-community": "public",
@@ -729,7 +800,7 @@ class Command(BaseCommand):
             if not data:
                 # Fallback if no specific value defined
                 if definition.option_type == "ipv4-address":
-                    data = "192.168.1.1"
+                    data = "198.51.100.200"
                 elif definition.option_type in ("uint8", "uint16", "uint32"):
                     data = "1"
                 else:
@@ -869,7 +940,7 @@ class Command(BaseCommand):
                 "name": "PXE-Boot-Clients",
                 "test_expression": "option[60].text == 'PXEClient'",
                 "description": "PXE boot clients for network installation",
-                "next_server": "192.168.1.10",
+                "next_server": "198.51.100.69",
                 "boot_file_name": "pxelinux.0",
                 "vendor_space": None,
                 "standard_options": ["demo-tftp-server-name", "demo-domain-name"],
@@ -1121,6 +1192,10 @@ class Command(BaseCommand):
                         "service_template": service_template,
                         "description": template["description"],
                         "status": "active",
+                        # HTTP command channel on loopback, apart from the HA port (8080)
+                        "ctrl_socket_type": "http",
+                        "ctrl_socket_http_address": "127.0.0.1",
+                        "ctrl_socket_http_port": 8000,
                     },
                 )
 
@@ -1285,8 +1360,9 @@ class Command(BaseCommand):
         # Extract just the servers from tuples
         servers = [s for s, _ in servers_with_roles]
 
-        # Filter to only primary servers (ha_role='primary' or not in HA relationship)
-        primary_servers = [s for s in servers if s.is_ha_primary()]
+        # Only servers configured from their own subnets: not in HA, the primary, or a
+        # member of a relationship that has no primary
+        primary_servers = [s for s in servers if s.get_ha_primary() is None]
         if not primary_servers:
             self.stdout.write(self.style.WARNING("  Skipping DHCP Subnet creation - no primary DHCP servers available"))
             return []
@@ -1303,13 +1379,15 @@ class Command(BaseCommand):
 
             try:
                 server = primary_servers[i % len(primary_servers)]
+                valid_lifetime = random.choice([3600, 7200, 14400])
 
                 config, created = Subnet.objects.get_or_create(
                     prefix=prefix,
                     defaults={
                         "server": server,
-                        "valid_lifetime": random.choice([3600, 7200, 14400]),
-                        "max_lifetime": random.choice([7200, 14400, 28800]),
+                        "valid_lifetime": valid_lifetime,
+                        # A subnet refuses a max lifetime below its valid lifetime
+                        "max_lifetime": random.choice([m for m in (7200, 14400, 28800) if m >= valid_lifetime]),
                         "routers_option_offset": 1,
                     },
                 )
@@ -1328,7 +1406,7 @@ class Command(BaseCommand):
 
                 created_configs.append(config)
                 status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {prefix} -> {server.name}")
+                self.stdout.write(f"  {status}: {prefix} -> {config.server.name}")
             except Exception as e:
                 self.stdout.write(self.style.WARNING(f"  Failed to create config for {prefix}: {e}"))
 
@@ -1536,12 +1614,569 @@ class Command(BaseCommand):
 
         return created_pools
 
+    # --- Destination -----------------------------------------------------------------------
+
+    def resolve_destination(self, name):
+        """Return the existing DHCP server that --destination puts the demo data on.
+
+        An HA relationship, or a non-primary member of one, resolves to its primary: the
+        members of a relationship with a primary are configured from the primary's subnets,
+        classes and global options.
+        """
+        server = DHCPServer.objects.filter(name=name).first()
+        relationship = DHCPHARelationship.objects.filter(name=name).first()
+        if server and relationship:
+            raise CommandError(f"'{name}' is both a DHCP server and an HA relationship. Rename one of them.")
+
+        if relationship:
+            primary = relationship.servers.filter(ha_role="primary").first()
+            if primary is None:
+                members = ", ".join(relationship.servers.order_by("name").values_list("name", flat=True))
+                raise CommandError(
+                    f"HA relationship '{name}' has no primary, so each member is configured from its own "
+                    f"subnets. Name one of its servers instead (members: {members or 'none'})."
+                )
+            self.stdout.write(f"  Destination: HA relationship '{name}', through its primary '{primary.name}'")
+            return primary
+
+        if server:
+            primary = server.get_ha_primary()
+            if primary is not None:
+                self.stdout.write(
+                    f"  Destination: '{name}' is the {server.ha_role} of HA relationship "
+                    f"'{server.ha_relationship}', so the data goes to its primary '{primary.name}'"
+                )
+                return primary
+            self.stdout.write(f"  Destination: DHCP server '{name}'")
+            return server
+
+        raise CommandError(f"No DHCP server or HA relationship is named '{name}'.")
+
+    @staticmethod
+    def serving_servers(servers_with_roles):
+        """The servers configured from their own subnets, classes and global options."""
+        return [server for server, _role in servers_with_roles if server.get_ha_primary() is None]
+
+    def assign_classes(self, servers, classes, dry_run=False):
+        """Make client classes server-level (global) classes of the given servers."""
+        for server in servers:
+            if dry_run:
+                self.stdout.write(f"  [DRY-RUN] Would add {len(classes)} client classes to {server.name}")
+                continue
+            for client_class in classes:
+                client_class.servers.add(server)
+            if classes:
+                names = ", ".join(c.name for c in classes)
+                self.stdout.write(f"  Added client classes to {server.name}: {names}")
+
+    # --- Helpers -----------------------------------------------------------------------------
+
+    def get_or_create_demo_ip(self, address, description, demo_tag):
+        """Return the IPAM address, creating and tagging it when missing."""
+        ip_address, created = IPAddress.objects.get_or_create(address=address, defaults={"description": description})
+        if created:
+            self.tag_object(ip_address, demo_tag)
+        return ip_address
+
+    @staticmethod
+    def option_space_code(option_data):
+        """The (space, code) pair Kea knows an option by."""
+        if option_data.vendor_option_space:
+            return option_data.vendor_option_space.name, option_data.code
+        return option_data.option_space, option_data.code
+
+    @staticmethod
+    def apply_custom_field_defaults(obj):
+        """Fill in the defaults of custom fields the object has no value for.
+
+        NetBox adds them in save(), after the full_clean() that netbox-dns and some plugin
+        models run first, so a required custom field with a default would still be missing.
+        """
+        if not hasattr(obj, "custom_field_data"):
+            return
+        for name, default in CustomField.objects.get_defaults_for_model(obj).items():
+            obj.custom_field_data.setdefault(name, default)
+
+    def get_or_create_demo_object(self, model, lookup, demo_tag, **defaults):
+        """Return the object matching `lookup`, creating and tagging it when missing.
+
+        Raises ValidationError naming the object when NetBox refuses it.
+        """
+        obj = model.objects.filter(**lookup).first()
+        if obj is not None:
+            return obj, False
+        obj = model(**lookup, **defaults)
+        self.apply_custom_field_defaults(obj)
+        try:
+            obj.save()
+        except ValidationError as error:
+            raise ValidationError(f"{model._meta.verbose_name} {obj}: {'; '.join(error.messages)}") from error
+        self.tag_object(obj, demo_tag)
+        return obj, True
+
+    def save_validated(self, obj, label):
+        """Validate and save an object; report and skip it when the plugin's rules refuse it."""
+        self.apply_custom_field_defaults(obj)
+        try:
+            obj.full_clean()
+        except ValidationError as error:
+            self.stdout.write(self.style.WARNING(f"  Skipped {label}: {'; '.join(error.messages)}"))
+            return False
+        obj.save()
+        return True
+
+    # --- Client class features ------------------------------------------------------------------
+
+    def create_showcase_classes(self, option_data_list, demo_tag, dry_run=False):
+        """Create client classes that show class features: template classes, lifetimes, delivery.
+
+        Created when client_classes is above 0, on top of that count. Returns the classes
+        meant for servers, and the delivery class a subnet lists in its additional classes.
+        """
+        self.stdout.write("\nCreating client classes that show class features...")
+        option_data_by_name = {opt.distinctive_name: opt for opt in option_data_list}
+        templates = [
+            {
+                "name": "Demo-Per-Relay-Circuit",
+                "role": "server",
+                "fields": {
+                    "test_expression": "relay4[1].hex",
+                    "template_test": True,
+                    "description": (
+                        "Template class: Kea spawns one subclass per relay agent circuit ID "
+                        "(SPAWN_Demo-Per-Relay-Circuit_<value>), one class per access port"
+                    ),
+                },
+            },
+            {
+                "name": "Demo-Guest-Short-Lease",
+                "role": "server",
+                "fields": {
+                    "test_expression": "option[77].text == 'guest'",
+                    "valid_lifetime": 900,
+                    "user_context": {"limits": {"rate-limit": "10 packets per second"}},
+                    "description": (
+                        "Guests (user class 'guest'): 15-minute leases, and a rate limit in user-context "
+                        "for libdhcp_limits.so"
+                    ),
+                },
+            },
+            {
+                "name": "Demo-Branch-Office-Options",
+                "role": "delivery",
+                "option_data": ["demo-log-servers"],
+                "fields": {
+                    "test_expression": "",
+                    "only_in_additional_list": True,
+                    "description": (
+                        "Delivery class: no test, evaluated only where a subnet lists it in its "
+                        "additional classes, so its options reach that subnet's clients only"
+                    ),
+                },
+            },
+        ]
+
+        server_classes = []
+        delivery_class = None
+        for template in templates:
+            if dry_run:
+                self.stdout.write(f"  [DRY-RUN] Would create: {template['name']}")
+                continue
+            client_class = ClientClass.objects.filter(name=template["name"]).first()
+            if client_class is None:
+                client_class = ClientClass(name=template["name"], **template["fields"])
+                if not self.save_validated(client_class, template["name"]):
+                    continue
+                self.tag_object(client_class, demo_tag)
+                options = [option_data_by_name[n] for n in template.get("option_data", []) if n in option_data_by_name]
+                if options:
+                    client_class.option_data.set(options)
+                self.stdout.write(f"  Created: {client_class.name}")
+            else:
+                self.stdout.write(f"  Already exists: {client_class.name}")
+            if template["role"] == "server":
+                server_classes.append(client_class)
+            else:
+                delivery_class = client_class
+        return server_classes, delivery_class
+
+    # --- Global option data from IPAM -----------------------------------------------------------
+
+    def create_server_option_data(self, servers, demo_tag, dry_run=False):
+        """Create global option data whose addresses come from IPAM, and add it to the servers.
+
+        Shows IP source linking: the DNS and NTP server addresses are IPAM objects, and the
+        option follows them when they change. A server that already has an option with the
+        same space and code keeps its own.
+        """
+        self.stdout.write("\nCreating global option data from IPAM addresses (IP sources)...")
+        templates = [
+            {
+                "distinctive_name": "demo-dns-servers-from-ipam",
+                "definition_name": "domain-name-servers",
+                "addresses": DEMO_DNS_SERVER_IPS,
+                "description": "DNS servers, taken from IPAM addresses",
+            },
+            {
+                "distinctive_name": "demo-ntp-servers-from-ipam",
+                "definition_name": "ntp-servers",
+                "addresses": (DEMO_NTP_SERVER_IP,),
+                "description": "NTP server, taken from an IPAM address",
+            },
+        ]
+        if dry_run:
+            for template in templates:
+                self.stdout.write(f"  [DRY-RUN] Would create: {template['distinctive_name']}")
+            for server in servers:
+                self.stdout.write(f"  [DRY-RUN] Would add global option data to {server.name}")
+            return []
+
+        ipaddress_type = ContentType.objects.get_for_model(IPAddress)
+        created_option_data = []
+        for template in templates:
+            definition = OptionDefinition.objects.filter(
+                name=template["definition_name"], is_standard=True, vendor_option_space__isnull=True
+            ).first()
+            if definition is None:
+                self.stdout.write(
+                    self.style.WARNING(f"  Standard option '{template['definition_name']}' not found, skipping")
+                )
+                continue
+            option_data, created = OptionData.objects.get_or_create(
+                distinctive_name=template["distinctive_name"],
+                defaults={
+                    "definition": definition,
+                    "delivery_type": "standard",
+                    "data": "",
+                    "description": template["description"],
+                },
+            )
+            if created:
+                self.tag_object(option_data, demo_tag)
+                for ordinal, address in enumerate(template["addresses"]):
+                    ip_address = self.get_or_create_demo_ip(address, f"Demo {definition.name}", demo_tag)
+                    OptionDataIPSource.objects.create(
+                        option_data=option_data,
+                        content_type=ipaddress_type,
+                        object_id=ip_address.pk,
+                        ordinal=ordinal,
+                    )
+            created_option_data.append(option_data)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {option_data.distinctive_name} = {option_data.to_kea_dict()['data']}")
+
+        global_options = list(created_option_data)
+        domain_name = OptionData.objects.filter(distinctive_name="demo-domain-name").first()
+        if domain_name:
+            global_options.append(domain_name)
+
+        for server in servers:
+            taken = {self.option_space_code(opt) for opt in server.option_data.all()}
+            added = []
+            for option_data in global_options:
+                key = self.option_space_code(option_data)
+                if key in taken:
+                    self.stdout.write(
+                        f"  {server.name} already has an option {key[1]} in {key[0]}; "
+                        f"keeping it instead of {option_data.distinctive_name}"
+                    )
+                    continue
+                server.option_data.add(option_data)
+                taken.add(key)
+                added.append(option_data.distinctive_name)
+            if added:
+                self.stdout.write(f"  Added global option data to {server.name}: {', '.join(added)}")
+        return created_option_data
+
+    # --- Subnet features --------------------------------------------------------------------------
+
+    def apply_subnet_features(self, dhcp_subnets, delivery_class, ddns_policy, demo_tag, dry_run=False):
+        """Give the first demo subnets settings that show subnet features.
+
+        - the first: timers, user-context, the delivery class in its additional classes, and
+          the DDNS policy when there is one;
+        - the second: reservation flags set on the subnet instead of inherited from the server.
+        """
+        subnets = [s for s in dhcp_subnets if demo_tag is not None and s.tags.filter(pk=demo_tag.pk).exists()]
+        if dry_run or not subnets:
+            return
+        self.stdout.write("\nSetting subnet features on demo subnets...")
+
+        first = subnets[0]
+        valid = first.valid_lifetime or 3600
+        first.renew_timer = valid // 2
+        first.rebind_timer = valid * 7 // 8
+        first.user_context = {"site": "demo-site-1", "contact": "noc@example.com"}
+        if ddns_policy is not None:
+            first.ddns_policy = ddns_policy
+        if self.save_validated(first, f"settings of {first}"):
+            features = "renew/rebind timers, user-context"
+            if delivery_class is not None:
+                first.evaluate_additional_classes.add(delivery_class)
+                features += f", additional class '{delivery_class.name}'"
+            if ddns_policy is not None:
+                features += f", DDNS policy '{ddns_policy.name}'"
+            self.stdout.write(f"  {first}: {features}")
+
+        if len(subnets) > 1:
+            second = subnets[1]
+            second.reservations_in_subnet = True
+            second.reservations_out_of_pool = False
+            if self.save_validated(second, f"reservation flags of {second}"):
+                self.stdout.write(f"  {second}: reservations in subnet, in-pool reservations allowed (overrides)")
+
+    def assign_subnet_classes_to_servers(self, dhcp_subnets, dry_run=False):
+        """Assign every class a demo subnet or its pools use to the subnet's server.
+
+        The forms and the REST API accept only the server's classes on a subnet or pool, so
+        demo data that lists others could not be edited there.
+        """
+        if dry_run:
+            return
+        for subnet in dhcp_subnets:
+            server = subnet.server.get_ha_primary() or subnet.server
+            used = set(subnet.evaluate_additional_classes.all())
+            if subnet.client_class:
+                used.add(subnet.client_class)
+            for pool in subnet.subnet_pools.all():
+                used.update(pool.evaluate_additional_classes.all())
+                if pool.client_class:
+                    used.add(pool.client_class)
+            for client_class in used:
+                client_class.servers.add(server)
+
+    def create_static_reservations(self, dhcp_subnets, demo_tag, dry_run=False):
+        """Create static reservations in the first two demo subnets, below their pools.
+
+        Each pairs a new IPAM address with a standalone MAC address from the documentation
+        range (00:00:5E:00:53:xx). An address already in IPAM is left alone: it may belong
+        to a device, or to a demo server when the demo management network is a demo subnet.
+        """
+        self.stdout.write("\nCreating StaticReservation objects...")
+        subnets = [s for s in dhcp_subnets if demo_tag is not None and s.tags.filter(pk=demo_tag.pk).exists()][:2]
+        if dry_run:
+            self.stdout.write("  [DRY-RUN] Would create static reservations in the first two demo subnets")
+            return []
+
+        reservations = []
+        counter = 0
+        for subnet in subnets:
+            network = netaddr.IPNetwork(str(subnet.prefix.prefix))
+            for offset in DEMO_RESERVATION_OFFSETS:
+                counter += 1
+                if network.size <= offset + 1:
+                    continue
+                host = network.network + offset
+                vrf = subnet.prefix.vrf
+                existing_ip = IPAddress.objects.filter(address__net_host=str(host), vrf=vrf).first()
+                if existing_ip is not None:
+                    reservation = StaticReservation.objects.filter(ip_address=existing_ip).first()
+                    if reservation is not None:
+                        reservations.append(reservation)
+                        self.stdout.write(f"  Already exists: {host} -> {reservation.mac_address}")
+                    else:
+                        self.stdout.write(f"  Skipping {host}: already in IPAM")
+                    continue
+
+                ip_address = IPAddress.objects.create(
+                    address=f"{host}/{network.prefixlen}", vrf=vrf, description="Demo static reservation"
+                )
+                self.tag_object(ip_address, demo_tag)
+
+                # Reuse only a demo MAC address; NetBox allows several rows with one address
+                mac_string = f"{DEMO_MAC_PREFIX}:{counter:02X}"
+                mac_address = MACAddress.objects.filter(mac_address=mac_string, tags=demo_tag).first()
+                mac_created = mac_address is None
+                if mac_created:
+                    mac_address = MACAddress.objects.create(
+                        mac_address=mac_string, description="Demo static reservation"
+                    )
+                    self.tag_object(mac_address, demo_tag)
+
+                reservation = StaticReservation(
+                    subnet=subnet,
+                    ip_address=ip_address,
+                    mac_address=mac_address,
+                    hostname=f"demo-host-{counter}",
+                    source="demo",
+                    external_id=f"demo-{subnet.pk}-{offset}",
+                    description="Demo static reservation, out of pool",
+                )
+                if self.save_validated(reservation, f"reservation of {host}"):
+                    self.tag_object(reservation, demo_tag)
+                    reservations.append(reservation)
+                    self.stdout.write(f"  Created: {host} -> {mac_address.mac_address} ({reservation.hostname})")
+                    continue
+                # Refused: drop what was created for it
+                ip_address.delete()
+                if mac_created:
+                    mac_address.delete()
+        return reservations
+
+    # --- Stork -------------------------------------------------------------------------------------
+
+    def create_stork_demo(self, servers, demo_tag, dry_run=False):
+        """Create a Stork server and agent group and link the servers. Only with enable_stork."""
+        if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_stork"):
+            return []
+        self.stdout.write("\nCreating Stork objects...")
+        if dry_run:
+            self.stdout.write("  [DRY-RUN] Would create a Stork server and an agent group")
+            return []
+
+        stork_server = StorkServer.objects.filter(name="demo-stork").first()
+        if stork_server is None:
+            stork_server = StorkServer(
+                name="demo-stork",
+                ip_address=self.get_or_create_demo_ip(DEMO_STORK_SERVER_IP, "Demo Stork server", demo_tag),
+                endpoint_type="dns",
+                endpoint_fqdn="stork.demo.example.com",
+                description="Demo Stork monitoring server",
+            )
+            if not self.save_validated(stork_server, "Stork server"):
+                return []
+            self.tag_object(stork_server, demo_tag)
+            self.stdout.write(f"  Created: Stork server {stork_server.name}")
+
+        group = StorkAgentGroup.objects.filter(name="Demo Stork Agents").first()
+        if group is None:
+            group = StorkAgentGroup(
+                name="Demo Stork Agents",
+                stork_server=stork_server,
+                operating_mode="both",
+                # Apart from the HA port (8080) and the control socket (8000) on the same host
+                agent_port=8081,
+                prometheus_exporter_address="0.0.0.0",
+                prometheus_exporter_port=9547,
+                description="Demo Stork agents with the Prometheus exporter",
+            )
+            if not self.save_validated(group, "Stork agent group"):
+                return [stork_server]
+            self.tag_object(group, demo_tag)
+            self.stdout.write(f"  Created: Stork agent group {group.name}")
+
+        for server in servers:
+            server.stork_agent_group = group
+            if self.save_validated(server, f"Stork agent group of {server.name}"):
+                self.stdout.write(f"  Linked {server.name} to {group.name}")
+        return [stork_server, group]
+
+    # --- DDNS ----------------------------------------------------------------------------------
+
+    def create_ddns_demo(self, servers, domain_scope, demo_tag, dry_run=False):
+        """Create a DDNS setup: a netbox-dns zone, a TSIG key, a D2 daemon, a policy and a domain.
+
+        Only with enable_ddns. The domain is limited to `domain_scope` (a DHCP server or an HA
+        relationship) so it never reaches other servers. `servers` get the D2 daemon and DDNS
+        updates turned on. Returns the DDNS policy, for a subnet.
+
+        When NetBox refuses one of the objects, for example for a required custom field without
+        a default, none of them is kept and the rest of the demo data goes ahead.
+        """
+        if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"):
+            return None
+        self.stdout.write("\nCreating DDNS objects...")
+        if dry_run:
+            self.stdout.write(f"  [DRY-RUN] Would create the zone {DEMO_DDNS_ZONE}, a TSIG key, a D2 daemon,")
+            self.stdout.write("            a DDNS policy and a DDNS domain")
+            return None
+        if importlib.util.find_spec("netbox_dns") is None:
+            self.stdout.write(self.style.WARNING("  netbox-dns is not installed, skipping DDNS"))
+            return None
+
+        try:
+            with transaction.atomic():
+                return self.create_ddns_objects(servers, domain_scope, demo_tag)
+        except ValidationError as error:
+            self.stdout.write(
+                self.style.WARNING(f"  Skipped the DDNS demo, none of it was kept: {'; '.join(error.messages)}")
+            )
+            return None
+
+    def create_ddns_objects(self, servers, domain_scope, demo_tag):
+        """The objects of create_ddns_demo(); raises ValidationError naming an object NetBox refuses."""
+        from netbox_dns.models import NameServer, Record, View, Zone
+
+        nameserver, _ = self.get_or_create_demo_object(NameServer, {"name": f"ns1.{DEMO_DDNS_ZONE}"}, demo_tag)
+        view = View.get_default_view()
+        zone, created = self.get_or_create_demo_object(
+            Zone,
+            {"name": DEMO_DDNS_ZONE, "view": view},
+            demo_tag,
+            soa_mname=nameserver,
+            soa_rname=f"hostmaster.{DEMO_DDNS_ZONE}",
+            description="Demo zone for DHCP DDNS updates",
+        )
+        if created:
+            zone.nameservers.add(nameserver)
+            self.stdout.write(f"  Created: zone {zone.name}")
+        # The DDNS domain needs an address for the zone's name server
+        self.get_or_create_demo_object(
+            Record,
+            {"zone": zone, "name": "ns1", "type": "A"},
+            demo_tag,
+            value=DEMO_DNS_SERVER_IPS[0].split("/")[0],
+        )
+
+        tsig_key, created = self.get_or_create_demo_object(
+            TSIGKey,
+            {"name": "demo-ddns-key."},
+            demo_tag,
+            algorithm="HMAC-SHA256",
+            description="Demo TSIG key, secret generated on save",
+        )
+        if created:
+            self.stdout.write(f"  Created: TSIG key {tsig_key.name}")
+
+        d2_daemon, created = self.get_or_create_demo_object(
+            D2Daemon,
+            {"name": "demo-d2"},
+            demo_tag,
+            listener_mode="local",
+            description="Demo D2 daemon, one per DHCP host on 127.0.0.1",
+        )
+        if created:
+            self.stdout.write(f"  Created: D2 daemon {d2_daemon.name}")
+
+        policy, created = self.get_or_create_demo_object(
+            DDNSPolicy,
+            {"name": "Demo DDNS policy"},
+            demo_tag,
+            description=f"Register clients in {DEMO_DDNS_ZONE}",
+            ddns_send_updates=True,
+            ddns_qualifying_suffix=f"{DEMO_DDNS_ZONE}.",
+            ddns_generated_prefix="host",
+            ddns_replace_client_name="when-not-present",
+            ddns_conflict_resolution_mode="check-with-dhcid",
+        )
+        if created:
+            self.stdout.write(f"  Created: DDNS policy {policy.name}")
+
+        scope = {"dhcp_server": None, "ha_relationship": None}
+        if isinstance(domain_scope, DHCPHARelationship):
+            scope["ha_relationship"] = domain_scope
+        elif isinstance(domain_scope, DHCPServer):
+            scope["dhcp_server"] = domain_scope
+        if not DDNSDomain.objects.filter(zone=zone, **scope).exists():
+            domain = DDNSDomain(zone=zone, tsig_key=tsig_key, **scope)
+            if self.save_validated(domain, f"DDNS domain {zone.name}"):
+                self.tag_object(domain, demo_tag)
+                self.stdout.write(f"  Created: DDNS domain {zone.name} for {domain_scope or 'every server'}")
+
+        for server in servers:
+            server.d2_daemon = d2_daemon
+            server.ddns_enable_updates = True
+            if self.save_validated(server, f"DDNS settings of {server.name}"):
+                self.stdout.write(f"  DDNS updates on for {server.name} through {d2_daemon.name}")
+        return policy
+
     def handle(self, *args, **options):
         config = self.get_config()
         force = options["force"]
         clear = options["clear"]
         dry_run = options["dry_run"]
         purge_demo_data = options["purge_demo_data"]
+        destination_name = options.get("destination")
 
         self.stdout.write(self.style.MIGRATE_HEADING("NetBox DHCP KEA Plugin - Demo Data Generator"))
         self.stdout.write("")
@@ -1549,7 +2184,8 @@ class Command(BaseCommand):
         # Handle --purge-demo-data: only delete, don't generate
         if purge_demo_data:
             self.stdout.write("Purging demo-tagged data only (no generation)...\n")
-            self.clear_existing_data()
+            with transaction.atomic():
+                self.clear_existing_data()
             self.stdout.write("")
             self.stdout.write(self.style.SUCCESS("Demo data purge complete!"))
             return
@@ -1561,6 +2197,9 @@ class Command(BaseCommand):
                 "Set 'enabled': True in the 'demo_data' config or use --force."
             )
 
+        # A wrong name stops the run before anything is created
+        destination = self.resolve_destination(destination_name) if destination_name else None
+
         if dry_run:
             self.stdout.write(self.style.WARNING("DRY RUN MODE - No changes will be made\n"))
 
@@ -1570,18 +2209,36 @@ class Command(BaseCommand):
         self.stdout.write(f"  - Option Definitions per Space: {config['option_definitions_per_space']}")
         self.stdout.write(f"  - Option Data: {config['option_data']}")
         self.stdout.write(f"  - Client Classes: {config['client_classes']}")
-        self.stdout.write(f"  - DHCP Servers: {config['dhcp_servers']}")
-        self.stdout.write(f"  - HA Relationships: {config['ha_relationships']}")
+        if destination:
+            self.stdout.write(f"  - Destination: {destination.name} (no servers or HA relationships created)")
+        else:
+            self.stdout.write(f"  - DHCP Servers: {config['dhcp_servers']}")
+            self.stdout.write(f"  - HA Relationships: {config['ha_relationships']}")
         self.stdout.write(f"  - DHCP Subnets: {config['dhcp_subnets']}")
         self.stdout.write("")
 
+        # One transaction: a run that fails half-way leaves nothing behind, and a dry run is
+        # rolled back as a whole (its prerequisites step still creates the demo tag, a cluster
+        # and the management prefix)
+        with transaction.atomic():
+            self.generate(config, destination, clear=clear, dry_run=dry_run)
+            # A database error caught along the way aborts the transaction, and committing
+            # it would then save nothing without a word; a query here raises instead
+            Tag.objects.exists()
+            if dry_run:
+                transaction.set_rollback(True)
+        if dry_run:
+            self.stdout.write("Dry run: nothing was saved.")
+
+    def generate(self, config, destination, clear=False, dry_run=False):
+        """Create the demo data in dependency order, on `destination` when given."""
         # Clear existing data if requested
         if clear and not dry_run:
             self.clear_existing_data()
 
         # Check prerequisites
         self.stdout.write("Checking prerequisites...")
-        prerequisites = self.get_or_create_prerequisites()
+        prerequisites = self.get_or_create_prerequisites(config["dhcp_subnets"])
 
         # Get demo tag from prerequisites (already created there)
         demo_tag = prerequisites.get("demo_tag") if not dry_run else None
@@ -1616,24 +2273,47 @@ class Command(BaseCommand):
             dry_run=dry_run,
         )
 
-        servers = self.create_dhcp_servers(
-            config["dhcp_servers"],
-            prerequisites["cluster"],
-            prerequisites["mgmt_prefix"],
-            prerequisites["service_template"],
-            client_classes,
-            demo_tag,
-            dry_run=dry_run,
-        )
+        server_classes, delivery_class = [], None
+        if config["client_classes"] > 0:
+            server_classes, delivery_class = self.create_showcase_classes(option_data_list, demo_tag, dry_run=dry_run)
 
-        ha_relationships = self.create_ha_relationships(
-            config["ha_relationships"],
-            demo_tag,
-            dry_run=dry_run,
-        )
+        if destination:
+            servers = [(destination, destination.ha_role or None)]
+            ha_relationships = []
+            # Classes with "only in additional list" reach the server through subnets and pools
+            global_classes = [c for c in client_classes if not c.only_in_additional_list] + server_classes
+            if global_classes:
+                self.stdout.write(f"\nAssigning client classes to {destination.name}...")
+                self.assign_classes([destination], global_classes, dry_run=dry_run)
+        else:
+            servers = self.create_dhcp_servers(
+                config["dhcp_servers"],
+                prerequisites["cluster"],
+                prerequisites["mgmt_prefix"],
+                prerequisites["service_template"],
+                client_classes,
+                demo_tag,
+                dry_run=dry_run,
+            )
 
-        # Assign servers to HA relationships
-        self.assign_servers_to_ha(servers, ha_relationships, dry_run=dry_run)
+            ha_relationships = self.create_ha_relationships(
+                config["ha_relationships"],
+                demo_tag,
+                dry_run=dry_run,
+            )
+
+            # Assign servers to HA relationships
+            self.assign_servers_to_ha(servers, ha_relationships, dry_run=dry_run)
+
+        # Servers configured from their own subnets, classes and global options
+        serving = self.serving_servers(servers)
+        if not destination and serving and server_classes:
+            self.stdout.write("\nAssigning feature client classes to servers...")
+            self.assign_classes(serving, server_classes, dry_run=dry_run)
+
+        server_option_data = []
+        if config["option_data"] > 0:
+            server_option_data = self.create_server_option_data(serving, demo_tag, dry_run=dry_run)
 
         dhcp_subnets = self.create_dhcp_subnets(
             config["dhcp_subnets"],
@@ -1654,9 +2334,26 @@ class Command(BaseCommand):
             dry_run=dry_run,
         )
 
-        # Create hook groups and assign to servers
+        # Stork and DDNS change server settings, so the destination is left out of both
+        generated_servers = [] if destination else [server for server, _role in servers]
+        stork_objects = self.create_stork_demo(generated_servers, demo_tag, dry_run=dry_run)
+
+        if destination:
+            # An HA pair shares its DDNS domains, so they go on the relationship
+            domain_scope = destination.ha_relationship or destination
+        elif ha_relationships and ha_relationships[0].servers.exists():
+            domain_scope = ha_relationships[0]
+        else:
+            domain_scope = serving[0] if serving else None
+        ddns_policy = self.create_ddns_demo(generated_servers, domain_scope, demo_tag, dry_run=dry_run)
+
+        self.apply_subnet_features(dhcp_subnets, delivery_class, ddns_policy, demo_tag, dry_run=dry_run)
+        reservations = self.create_static_reservations(dhcp_subnets, demo_tag, dry_run=dry_run)
+        self.assign_subnet_classes_to_servers(dhcp_subnets, dry_run=dry_run)
+
+        # Create hook groups; only generated servers get them, a destination keeps its own hooks
         hook_groups = self.create_hook_groups(
-            servers,
+            [] if destination else servers,
             demo_tag,
             dry_run=dry_run,
         )
@@ -1669,10 +2366,22 @@ class Command(BaseCommand):
             self.stdout.write("Summary:")
             self.stdout.write(f"  - Vendor Option Spaces: {len(vendor_spaces)}")
             self.stdout.write(f"  - Option Definitions: {len(definitions)}")
-            self.stdout.write(f"  - Option Data: {len(option_data_list)}")
-            self.stdout.write(f"  - Client Classes: {len(client_classes)}")
-            self.stdout.write(f"  - DHCP Servers: {len(servers)}")
-            self.stdout.write(f"  - HA Relationships: {len(ha_relationships)}")
+            self.stdout.write(f"  - Option Data: {len(option_data_list) + len(server_option_data)}")
+            self.stdout.write(f"  - Client Classes: {len(client_classes) + len(server_classes) + bool(delivery_class)}")
+            if destination:
+                self.stdout.write(f"  - Destination: {destination.name}")
+            else:
+                self.stdout.write(f"  - DHCP Servers: {len(servers)}")
+                self.stdout.write(f"  - HA Relationships: {len(ha_relationships)}")
             self.stdout.write(f"  - DHCP Subnets: {len(dhcp_subnets)}")
             self.stdout.write(f"  - Subnet Pools: {len(subnet_pools)}")
+            self.stdout.write(f"  - Static Reservations: {len(reservations)}")
             self.stdout.write(f"  - Hook Groups: {len(hook_groups)}")
+            if stork_objects:
+                self.stdout.write(f"  - Stork: {', '.join(str(obj) for obj in stork_objects)}")
+            if ddns_policy is not None:
+                self.stdout.write(f"  - DDNS: zone {DEMO_DDNS_ZONE}, policy '{ddns_policy.name}'")
+            if destination:
+                self.stdout.write(
+                    "  The destination's own settings (hook groups, Stork, DDNS switches) were not changed."
+                )

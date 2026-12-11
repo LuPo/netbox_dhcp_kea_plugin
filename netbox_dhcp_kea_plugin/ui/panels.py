@@ -288,8 +288,6 @@ class ClientClassPanel(AttributesPanel):
         ),
     )
     valid_lifetime = SecondsAttr("valid_lifetime")
-    renew_timer = SecondsAttr("renew_timer", label=_("Renew Timer (T1)"))
-    rebind_timer = SecondsAttr("rebind_timer", label=_("Rebind Timer (T2)"))
     user_context = JSONAttr(
         "user_context",
         label=hinted(

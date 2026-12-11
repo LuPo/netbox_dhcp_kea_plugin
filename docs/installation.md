@@ -57,6 +57,16 @@ PLUGINS = [
 python manage.py migrate
 ```
 
+## Index existing objects for search
+
+NetBox's global search finds the plugin's DHCP servers, HA relationships, client classes, option data and the other named objects. NetBox indexes an object when it is saved, so objects that were saved before the plugin had search indexes need one reindex after an upgrade:
+
+```bash
+python manage.py reindex netbox_dhcp_kea_plugin
+```
+
+Run it after NetBox has been restarted on the new version. A NetBox process still running the old version has no index for these entries, and its search page fails with `'NoneType' object has no attribute 'display_attrs'` when a result is one of them.
+
 ## Configure
 
 Plugin behaviour is controlled through `PLUGINS_CONFIG`. See **[Configuration](configuration.md)** for the complete list of settings, defaults, and per-feature toggles (Stork, netbox-dns linking, DDNS, model defaults, demo data).

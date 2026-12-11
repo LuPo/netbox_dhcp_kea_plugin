@@ -87,6 +87,49 @@ def validate_restricting_class_not_additional(instance):
         )
 
 
+def validate_classes_assigned_to_server(instance, server):
+    """A subnet's or pool's client classes must be classes of its DHCP server.
+
+    A server's client classes are the ones assigned to it (the class's Servers field); for an
+    HA pair, to its primary. The subnet and pool forms offer only those, and a class used
+    anywhere else would be in the generated configuration without being one of the server's.
+
+    Checked for changes made through a form, CSV import, bulk edit or the REST API, which
+    leave the submitted many-to-many values on the instance as ``_m2m_values``. Saves from
+    code, such as moving subnets to a new HA primary, are not checked.
+    """
+    if not hasattr(instance, "_m2m_values") or server is None:
+        return
+    primary = server.get_ha_primary() or server
+    hint = f"Assign it to {primary} first (the class's Servers field): a subnet or pool uses its server's classes."
+
+    submitted = instance._m2m_values.get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    errors = {}
+    if instance.client_class_id and not primary.client_classes.filter(pk=instance.client_class_id).exists():
+        errors["client_class"] = (
+            f"Client class '{instance.client_class}' is not assigned to DHCP server '{primary}'. {hint}"
+        )
+    missing = primary.client_classes.model.objects.filter(pk__in=additional_ids).exclude(servers=primary)
+    names = sorted(missing.values_list("name", flat=True))
+    if names:
+        listed = ", ".join(f"'{name}'" for name in names)
+        noun = "Client class" if len(names) == 1 else "Client classes"
+        verb = "is" if len(names) == 1 else "are"
+        errors["evaluate_additional_classes"] = (
+            f"{noun} {listed} {verb} not assigned to DHCP server '{primary}'. {hint}"
+        )
+    if errors:
+        raise ValidationError(errors)
+
+
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -2496,12 +2539,7 @@ class ClientClass(NetBoxModel):
             "values. Requires KEA 1.9.5 or later. Leave blank to inherit."
         ),
     )
-    renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
-    )
-    rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
-    )
+    # No renew or rebind timer: KEA refuses renew-timer and rebind-timer in a client class.
     template_test = models.BooleanField(
         default=False,
         verbose_name="Template class",
@@ -2553,7 +2591,6 @@ class ClientClass(NetBoxModel):
     def clean(self):
         super().clean()
         validate_user_context(self.user_context)
-        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
 
         if self.template_test and not self.test_expression:
             raise ValidationError(
@@ -2775,10 +2812,6 @@ class ClientClass(NetBoxModel):
 
         if self.valid_lifetime is not None:
             result["valid-lifetime"] = self.valid_lifetime
-        if self.renew_timer is not None:
-            result["renew-timer"] = self.renew_timer
-        if self.rebind_timer is not None:
-            result["rebind-timer"] = self.rebind_timer
 
         # Add only-in-additional-list flag if set
         if self.only_in_additional_list:
@@ -3061,6 +3094,7 @@ class Subnet(NetBoxModel):
                 )
 
         validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.server if self.server_id else None)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -3811,6 +3845,7 @@ class SubnetPool(NetBoxModel):
                     )
 
         validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.subnet.server if self.subnet_id else None)
 
     def apply_to_pool_dict(self, pool_dict):
         """Merge this SubnetPool's configuration into a KEA pool dictionary.

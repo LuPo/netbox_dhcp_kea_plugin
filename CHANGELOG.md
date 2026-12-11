@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+### Added — demo data on an existing server or HA pair
+`generate_kea_demo_data --destination NAME` puts the demo data on an existing DHCP server or HA relationship instead of creating servers and HA relationships. An HA relationship, or a non-primary member of one, resolves to its primary, which the members take their configuration from; a name that matches no server or relationship, or both, stops the command before anything is created. The destination gets the demo subnets, client classes and global options, keeps a global option it already has with the same space and code, and is not tagged, so `--purge-demo-data` leaves it in place. Its hook groups, Stork agent group and DDNS settings are not changed.
+
+### Added — the demo data covers more of the plugin
+- Global options whose addresses come from IPAM addresses (IP sources).
+- A template client class, a class with its own lease lifetime and a rate limit in `user-context`, and a class evaluated only through a subnet's additional classes.
+- Subnet timers, `user-context` and reservation flags set on the subnet.
+- Static reservations with MAC addresses from the documentation range.
+- An HTTP control socket on the demo servers.
+- With `enable_stork`, a Stork server and agent group; with `enable_ddns`, a netbox-dns zone, a TSIG key, a D2 daemon, a DDNS policy and a DDNS domain.
+
+`--clear` and `--purge-demo-data` remove these as well.
+
+### Changed — the demo data uses documentation addresses
+The demo subnets used to go on existing IPv4 prefixes from /22 to /28 without a DHCP configuration, which in a real IPAM are real networks. They now go on /26 blocks of `192.0.2.0/24` and `203.0.113.0/24` (RFC 5737), which the command creates and removes with the demo data, so `dhcp_subnets` is at most 8. A block that already is a DHCP subnet outside the demo data is skipped.
+
+The addresses in the demo option values and the PXE class's next server moved from private ranges to `198.51.100.0/24`, the demo management network.
+
+### Fixed — the demo data command skipped some subnets
+A subnet's maximum lifetime was picked at random apart from its valid lifetime, so about one subnet in nine got a maximum below the valid lifetime, failed validation and was left out with a warning. The maximum is now at least the valid lifetime.
+
+### Fixed — a demo data run that failed left half of its data behind
+The command now runs in one transaction, so a run that stops on an error saves nothing. `--purge-demo-data` does too.
+
+### Fixed — a dry run of the demo data command saved some objects
+`--dry-run` still created the demo tag, a manufacturer, a cluster type and a cluster, the management prefix and a service template. A dry run is now rolled back, so it saves nothing.
+
+### Fixed — NetBox's global search did not find the plugin's objects
+The plugin registered no search indexes, so searching for a DHCP server or an HA relationship by name found nothing of the plugin's. These are now in the global search, under *DHCP KEA*:
+
+- DHCP servers, by name, PKI FQDN and HA address;
+- HA relationships, client classes, option definitions, vendor option spaces, hooks, hook groups, Stork servers and agent groups, TSIG keys, D2 daemons and DDNS policies, by name;
+- option data by name and value, client classes also by test expression, boot file and server host name, static reservations by host name and external ID.
+
+Secrets (TSIG key secrets, the HA basic-auth credentials, the Stork database settings) are not indexed. Objects saved before the upgrade are found after one `python manage.py reindex netbox_dhcp_kea_plugin`, run after NetBox has been restarted on the new version: an old process has no index for the new entries, and its search page fails on them.
+
+### Fixed — a client class with renew or rebind timers made Kea refuse the configuration
+Kea does not take `renew-timer` or `rebind-timer` in a client class, only `valid-lifetime`, `min-valid-lifetime`, `max-valid-lifetime` and `offer-lifetime`, so a class with either timer set failed `kea-dhcp4 -t` with `got unexpected keyword "renew-timer" in client-classes map`. 0.10.2 added them on the claim that Kea had taken them since 1.9.5, which was wrong. `renew_timer` and `rebind_timer` are removed from client classes: the model, the form, the REST API and the detail page. Their values are dropped. The server's and the subnet's timers stay.
+
+### Fixed — a subnet or pool could use a client class its server doesn't have
+The subnet form offers only the additional classes assigned to the subnet's server, but the REST API, CSV import and bulk edit took any class. The server's configuration then used a class missing from the server's client classes. A subnet's or pool's `client_class` and `evaluate_additional_classes` now have to be classes assigned to the subnet's server (for an HA pair, its primary). Any other is refused, naming the class and the server; the REST API answers `400`.
+
+- The subnet's client class and the pool's classes are now offered from the server's classes too.
+- `client-classes/` takes `subnet_id`, which lists the classes of that subnet's server.
+- Saves from code, such as moving the subnets to a new HA primary, are not checked. A subnet saved before keeps its classes, and its next edit asks for them to be assigned first.
+- The demo data assigns its classes to the servers whose subnets use them.
+
+### Changed — the server's global option data and client classes are tabs
+The server page listed its global option data and client classes in two panels. They are now the *Global Option Data* and *Global Client Classes* tabs, beside *Subnets*, with a count, filters and the usual table controls. The option data tab has a button to the server's edit form, where option data is assigned; the client classes tab has that and *Add Client Class*, which opens the class form with the server already selected. A non-primary HA member has neither tab, as it has no *Subnets* tab.
+
+The warnings on the server page about classes that are never evaluated or that match every client now name those classes. The panel used to mark them with an icon.
+
+*Configuration Summary* and *Reservation Mode Defaults* moved to the right column of the server page, below the warnings and above *Lease Handling*.
+
+### Added — guide: wireless controller per subnet
+A step-by-step guide in the NetBox UI for sending access points their WLAN controller through option 43, a different controller on different subnets, with a `dhcpd.conf` translation.
+
 ### Added — the REST API can create option definitions in a vendor option space, and option data
 Vendor options could only be entered in the UI or by CSV import: `vendor_option_space` on `option-definitions/` was read-only, and on `option-data/` so were `definition`, `vendor_option_space` and `data`, which left nothing to create an option data from.
 

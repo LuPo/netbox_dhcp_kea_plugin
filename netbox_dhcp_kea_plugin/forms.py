@@ -1390,8 +1390,6 @@ class ClientClassForm(NetBoxModelForm):
             "test_expression",
             "template_test",
             "valid_lifetime",
-            "renew_timer",
-            "rebind_timer",
             "user_context",
             "description",
             "servers",
@@ -1411,11 +1409,7 @@ class ClientClassForm(NetBoxModelForm):
 
     fieldsets = (
         FieldSet("name", "test_expression", "template_test", "description", "tags", name="Client Class"),
-        FieldSet(
-            "valid_lifetime",
-            InlineFields("renew_timer", "rebind_timer", label="Timers (T1 / T2)"),
-            name="Lease Timing",
-        ),
+        FieldSet("valid_lifetime", name="Lease Timing"),
         FieldSet("user_context", name="User Context"),
         FieldSet("servers", "option_data", name="Assignments"),
         FieldSet("only_in_additional_list", name="Evaluation"),
@@ -1480,6 +1474,7 @@ class SubnetForm(NetBoxModelForm):
     client_class = DynamicModelChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
+        query_params={"server_id": "$server"},
         help_text="Client class that restricts which clients can use this subnet (KEA client-class)",
     )
     evaluate_additional_classes = DynamicModelMultipleChoiceField(
@@ -1836,12 +1831,14 @@ class SubnetPoolForm(NetBoxModelForm):
     client_class = DynamicModelChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
+        query_params={"subnet_id": "$subnet"},
         help_text="Client class that restricts which clients can use this pool (KEA client-class)",
     )
     evaluate_additional_classes = DynamicModelMultipleChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
         query_params={
+            "subnet_id": "$subnet",
             "only_in_additional_list": "True",
         },
         help_text="Additional client classes to evaluate for clients in this pool (KEA evaluate-additional-classes)",

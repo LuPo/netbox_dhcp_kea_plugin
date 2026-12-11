@@ -13,8 +13,8 @@ description: Task-oriented walkthroughs — quick start, relay configuration, Ke
 4. **Configure Stork** *(optional)* — Set up Stork servers and agent groups for monitoring.
 5. **Define options** — Create option definitions for vendor-specific options, or use standard DHCP options.
 6. **Create option data** — Define option values to apply to servers, client classes, subnets or pools. See [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md) for the right attachment scope.
-7. **Set up client classes** — Configure client classification rules with Kea test expressions.
-8. **Create subnets** — Link NetBox prefixes to DHCP servers, with pools and options.
+7. **Set up client classes** — Configure client classification rules with Kea test expressions, and assign each class to the servers that use it (*Servers*). A subnet or pool can only use classes of its own server.
+8. **Create subnets** — Link NetBox prefixes to DHCP servers, with pools and options. For a worked example, see [Guides — Wireless controller per subnet](guides/wireless-controller-per-subnet.md).
 
 ## Relay configuration
 
@@ -341,18 +341,18 @@ next `DHCPDISCOVER` is answered with a *fresh* address, and so on.
 
 ### Lease timers
 
-`valid-lifetime`, `renew-timer` (T1) and `rebind-timer` (T2) can be set at **three** levels,
-and Kea resolves them in this order: **client class → subnet → global**. All three are
-modelled:
+`valid-lifetime` can be set at **three** levels, and Kea resolves it in this order:
+**client class → subnet → global**. `renew-timer` (T1) and `rebind-timer` (T2) can be set
+globally and per subnet only: Kea refuses them in a client class.
 
 | Level | Fields |
 |---|---|
 | `DHCPServer` (global) | `valid_lifetime` (default 3600), `max_valid_lifetime` (7200), `renew_timer`, `rebind_timer` |
 | `Subnet` | `valid_lifetime`, `max_lifetime`, `renew_timer`, `rebind_timer` |
-| `ClientClass` | `valid_lifetime`, `renew_timer`, `rebind_timer` — needs Kea 1.9.5+ |
+| `ClientClass` | `valid_lifetime` — needs Kea 1.9.5+ |
 
-The timers are optional at every level; left blank, nothing is emitted and the client picks
-its own T1/T2 from the lease time.
+The timers are optional; left blank, nothing is emitted and the client picks its own T1/T2
+from the lease time.
 
 !!! warning "Set the parameters, not the options"
 
@@ -705,10 +705,11 @@ The rules of the forms apply, and a refused write answers `400` with the reason 
 - **IP sources** — `object_type` is `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The definition has to be an IP address type, or a record with an address field whose other fields are set in the UI; one that is not an array takes one source. Every source has to give addresses of the option's family (IPv4 or IPv6), a CNAME by what it resolves to.
 - **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
 - **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
+- **Server's classes** — a subnet's or pool's `client_class` and `evaluate_additional_classes` have to be client classes assigned to the subnet's server (for an HA pair, its primary). Assign the class first, through its `servers`.
 - **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.
 - **HA** — a `server` (on a subnet) or an entry of `servers` (on a client class) that is a non-primary member of an HA relationship is replaced by that relationship's primary. The response shows the server actually assigned.
 
-For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)):
+For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)). Class 7 has to be assigned to the subnet's server:
 
 ```bash
 curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/subnets/12/ \
@@ -773,6 +774,9 @@ The plugin ships a management command to generate demo data for testing:
 # Generate demo data
 python manage.py generate_kea_demo_data --force
 
+# Put the demo data on an existing server or HA relationship
+python manage.py generate_kea_demo_data --force --destination test-pair
+
 # Clear and regenerate
 python manage.py generate_kea_demo_data --clear --force
 
@@ -783,4 +787,32 @@ python manage.py generate_kea_demo_data --dry-run
 python manage.py generate_kea_demo_data --purge-demo-data
 ```
 
-Quantities are configured through `PLUGINS_CONFIG['demo_data']` — see [Configuration — Demo data](configuration.md#demo-data).
+Quantities are configured through `PLUGINS_CONFIG['demo_data']` — see [Configuration — Demo data](configuration.md#demo-data). Every object the command creates is tagged `dhcp-kea-demo-data`; `--clear` and `--purge-demo-data` delete only tagged objects.
+
+### What the demo data contains
+
+- Vendor option spaces, option definitions and option data, sent as standard options, in option 43 and in VIVSO (option 125).
+- Global options whose addresses come from IPAM addresses (IP sources): two DNS servers and an NTP server in `198.51.100.0/24`.
+- Client classes, including:
+    - a template class that spawns one subclass per relay agent circuit ID;
+    - a class with its own lease lifetime, and a rate limit in `user-context`;
+    - a class evaluated only where a subnet lists it in its additional classes.
+- DHCP servers on virtual machines, with an HTTP control socket on `127.0.0.1:8000`, and an HA relationship.
+- Subnets on /26 blocks of the documentation networks `192.0.2.0/24` and `203.0.113.0/24` (RFC 5737), at most 8, with pools, timers, `user-context` and reservation flags set on the subnet. The command creates these prefixes in IPAM and removes them again with the demo data; a block that already is a DHCP subnet outside the demo data is skipped.
+- Static reservations: IPAM addresses paired with MAC addresses from the documentation range `00:00:5E:00:53:xx`, below the pools.
+- Hook groups.
+- With `enable_stork`: a Stork server, and an agent group with the Prometheus exporter, linked to the demo servers.
+- With `enable_ddns`: a netbox-dns zone `ddns-demo.example.com`, a TSIG key, a D2 daemon, a DDNS policy on a subnet, and a DDNS domain.
+
+The feature client classes are created when `client_classes` is above 0, and the IPAM-sourced global options when `option_data` is above 0.
+
+The command runs in one transaction, so a run that stops on an error saves nothing. Custom field defaults are filled in on the objects it creates. When NetBox still refuses a DDNS demo object, for example because netbox-dns name servers have a required custom field without a default, the DDNS demo is skipped with a warning naming the object, and the rest of the demo data is created.
+
+### On an existing server or HA pair
+
+`--destination NAME` puts the demo data on an existing DHCP server or HA relationship, instead of creating servers and HA relationships:
+
+- An HA relationship's demo data goes on its primary, which the other members take their subnets, classes and global options from. Naming a standby or secondary member does the same. A relationship without a primary is refused; name one of its servers instead.
+- The demo subnets, client classes and global options are added to the server. A global option the server already has (same option space and code) is kept, and the demo one is skipped.
+- The server's own settings are not changed: it gets no hook groups, Stork agent group or D2 daemon. With `enable_ddns`, the demo DDNS domain is scoped to the HA relationship, or to the server when it is not in one.
+- The destination is not tagged, so `--purge-demo-data` removes the demo data from it and leaves the server and the relationship in place.

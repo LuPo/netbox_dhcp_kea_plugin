@@ -1,0 +1,13 @@
+{% extends 'generic/object_children.html' %}
+{% comment %}
+The server's global option data as a child table. Option data is assigned to
+a server on the server's edit form, which the button opens.
+{% endcomment %}
+
+{% block extra_controls %}
+{% if perms.netbox_dhcp_kea_plugin.change_dhcpserver %}
+<a href="{% url 'plugins:netbox_dhcp_kea_plugin:dhcpserver_edit' pk=object.pk %}?return_url={{ request.path }}" class="btn btn-primary">
+    <i class="mdi mdi-pencil"></i> Assign Option Data
+</a>
+{% endif %}
+{% endblock %}

@@ -295,9 +295,13 @@ When every matched device gets the same value, attach the option data to the ven
     - `test`: matches the devices by option 60
     - `option_data` M2M: the `OptionData` for that value
     - `only_in_additional_list = True`
+    - `servers` M2M: the server of the subnets that list it, since a subnet can only use its server's classes
 - For each subnet: list the class for its value in `evaluate_additional_classes`.
 
 The number of classes follows the number of values, not the number of subnets: a hundred subnets sharing six controllers need six classes.
+
+!!! tip "Step by step"
+    [Wireless controller per subnet](wireless-controller-per-subnet.md) walks through this setup in the NetBox UI, with a `dhcpd.conf` translation.
 
 ### Rendered Kea (illustrative)
 
