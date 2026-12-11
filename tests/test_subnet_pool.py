@@ -267,7 +267,7 @@ class TestSubnetPoolApplyToPoolDict:
         pool_dict = {"pool": "10.0.0.10 - 10.0.0.50"}
         subnet_pool.apply_to_pool_dict(pool_dict)
 
-        assert pool_dict["client-class"] == "VOIP_phones"
+        assert pool_dict["client-classes"] == ["VOIP_phones"]
 
     def test_with_additional_classes(self, pool_subnet, pool_ip_range, pool_client_class, pool_client_class_extra):
         """Test apply_to_pool_dict adds evaluate-additional-classes."""
@@ -323,7 +323,7 @@ class TestSubnetPoolApplyToPoolDict:
         subnet_pool.apply_to_pool_dict(pool_dict)
 
         assert pool_dict["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert pool_dict["client-class"] == "VOIP_phones"
+        assert pool_dict["client-classes"] == ["VOIP_phones"]
         assert pool_dict["evaluate-additional-classes"] == ["ExtraClass"]
         assert len(pool_dict["option-data"]) == 1
         assert pool_dict["option-data"][0]["code"] == 6
@@ -384,7 +384,7 @@ class TestSubnetPoolToKeaDict:
         result = subnet_pool.to_kea_dict()
 
         assert result["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert result["client-class"] == "VOIP_phones"
+        assert result["client-classes"] == ["VOIP_phones"]
 
     def test_pool_with_full_config(
         self, pool_subnet, pool_ip_range, pool_client_class, pool_client_class_extra, pool_option_data
@@ -403,7 +403,7 @@ class TestSubnetPoolToKeaDict:
         result = subnet_pool.to_kea_dict()
 
         assert result["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert result["client-class"] == "VOIP_phones"
+        assert result["client-classes"] == ["VOIP_phones"]
         assert result["evaluate-additional-classes"] == ["ExtraClass"]
         assert len(result["option-data"]) == 1
 
@@ -417,7 +417,7 @@ class TestSubnetPoolCleanValidation:
 
         from netbox_dhcp_kea_plugin.models import SubnetPool
 
-        other_prefix = Prefix.objects.create(prefix="172.16.0.0/24")
+        Prefix.objects.create(prefix="172.16.0.0/24")
         other_range = IPRange.objects.create(
             start_address=IPNetwork("172.16.0.10/24"),
             end_address=IPNetwork("172.16.0.50/24"),
@@ -548,7 +548,7 @@ class TestSubnetGetAllPoolHelpers:
         """Test get_all_pool_client_classes deduplicates shared classes."""
         from netbox_dhcp_kea_plugin.models import SubnetPool
 
-        sp1 = SubnetPool.objects.create(
+        SubnetPool.objects.create(
             subnet=pool_subnet,
             ip_range=pool_ip_range,
             client_class=pool_client_class,
@@ -586,7 +586,7 @@ class TestSubnetGetPoolsWithPoolConfig:
 
         assert len(pools) == 1
         assert pools[0]["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert pools[0]["client-class"] == "VOIP_phones"
+        assert pools[0]["client-classes"] == ["VOIP_phones"]
 
     def test_get_pools_with_pool_config_additional_classes(
         self, pool_subnet, pool_ip_range, pool_client_class, pool_client_class_extra
@@ -645,10 +645,10 @@ class TestSubnetGetPoolsWithPoolConfig:
         pool_map = {p["pool"]: p for p in pools}
 
         configured_pool = pool_map["10.0.0.10 - 10.0.0.50"]
-        assert configured_pool["client-class"] == "VOIP_phones"
+        assert configured_pool["client-classes"] == ["VOIP_phones"]
 
         plain_pool = pool_map["10.0.0.100 - 10.0.0.200"]
-        assert "client-class" not in plain_pool
+        assert "client-classes" not in plain_pool
 
     def test_get_pools_skips_utilized_ranges(self, pool_subnet, pool_ip_range, pool_ip_range_utilized):
         """Test that utilized IP ranges are not included as pools."""
@@ -683,7 +683,7 @@ class TestSubnetGetPoolsWithPoolConfig:
         assert len(pools) == 1
         pool = pools[0]
         assert pool["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert pool["client-class"] == "VOIP_phones"
+        assert pool["client-classes"] == ["VOIP_phones"]
         assert pool["evaluate-additional-classes"] == ["ExtraClass"]
         assert len(pool["option-data"]) == 1
         assert pool["option-data"][0]["name"] == "domain-name-servers"
@@ -716,7 +716,7 @@ class TestSubnetToKeaDictWithPools:
         result = subnet.to_kea_dict()
 
         assert "pools" in result
-        assert result["pools"][0]["client-class"] == "VOIP_phones"
+        assert result["pools"][0]["client-classes"] == ["VOIP_phones"]
 
     def test_kea_dict_includes_pool_additional_classes(
         self, pool_subnet, pool_ip_range, pool_client_class, pool_client_class_extra
@@ -770,8 +770,8 @@ class TestSubnetToKeaDictWithPools:
 
         assert len(result["pools"]) == 2
         pool_map = {p["pool"]: p for p in result["pools"]}
-        assert "client-class" in pool_map["10.0.0.10 - 10.0.0.50"]
-        assert "client-class" not in pool_map["10.0.0.100 - 10.0.0.200"]
+        assert "client-classes" in pool_map["10.0.0.10 - 10.0.0.50"]
+        assert "client-classes" not in pool_map["10.0.0.100 - 10.0.0.200"]
 
     def test_kea_dict_full_pool_config(
         self,
@@ -803,7 +803,7 @@ class TestSubnetToKeaDictWithPools:
         # Verify pool config
         pool = result["pools"][0]
         assert pool["pool"] == "10.0.0.10 - 10.0.0.50"
-        assert pool["client-class"] == "VOIP_phones"
+        assert pool["client-classes"] == ["VOIP_phones"]
         assert pool["evaluate-additional-classes"] == ["ExtraClass"]
         assert len(pool["option-data"]) == 1
 
@@ -880,13 +880,11 @@ class TestDHCPServerCollectsPoolConfig:
 class TestSubnetPoolFormIPRangeRestriction:
     """The ip_range picker must be restricted to the editing subnet's prefix."""
 
-    def test_queryset_limited_to_subnet_child_ranges(
-        self, pool_subnet, pool_ip_range, pool_ip_range_2
-    ):
+    def test_queryset_limited_to_subnet_child_ranges(self, pool_subnet, pool_ip_range, pool_ip_range_2):
         from netbox_dhcp_kea_plugin.forms import SubnetPoolForm
 
         # A range that belongs to a different prefix entirely.
-        other_prefix = Prefix.objects.create(prefix="10.99.0.0/24")
+        Prefix.objects.create(prefix="10.99.0.0/24")
         outside = IPRange.objects.create(
             start_address=IPNetwork("10.99.0.10/24"),
             end_address=IPNetwork("10.99.0.20/24"),

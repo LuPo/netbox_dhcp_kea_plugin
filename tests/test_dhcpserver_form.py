@@ -53,9 +53,7 @@ class TestDHCPServerFormClean:
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", False)
         server = dhcp_server_factory(name="kea-form-norm", ip_suffix=62)
 
-        form = DHCPServerForm(
-            data=_form_data(server, pki_fqdn="Kea-Form.PKI.Example.NET."), instance=server
-        )
+        form = DHCPServerForm(data=_form_data(server, pki_fqdn="Kea-Form.PKI.Example.NET."), instance=server)
 
         assert form.is_valid(), form.errors
         assert form.cleaned_data["pki_fqdn"] == "kea-form.pki.example.net"
@@ -73,9 +71,7 @@ class TestDHCPServerFormClean:
         assert not form.is_valid()
         assert "pki_fqdn" in form.errors
 
-    def test_the_record_picker_is_absent_without_the_dns_integration(
-        self, dhcp_server_factory, settings, monkeypatch
-    ):
+    def test_the_record_picker_is_absent_without_the_dns_integration(self, dhcp_server_factory, settings, monkeypatch):
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", False)

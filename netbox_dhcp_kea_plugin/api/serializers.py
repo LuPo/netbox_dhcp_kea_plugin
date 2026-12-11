@@ -106,6 +106,8 @@ class NestedStorkAgentGroupSerializer(WritableNestedSerializer):
 
 class HookSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:hook-detail")
+    # Set by the plugin for the hooks it ships. Hook.clean() keeps their other fields.
+    is_standard = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Hook
@@ -867,24 +869,30 @@ class StaticReservationProvisionSerializer(serializers.Serializer):
 
     subnet = serializers.PrimaryKeyRelatedField(queryset=Subnet.objects.all())
     mac_address = serializers.CharField(max_length=32, help_text="Client MAC address")
-    hostname = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, default=""
-    )
+    hostname = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     dns_name = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, default="",
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        default="",
         help_text="DNS name to set on the allocated IP address",
     )
     source = serializers.CharField(
-        max_length=50, required=False, allow_blank=True, default="",
+        max_length=50,
+        required=False,
+        allow_blank=True,
+        default="",
         help_text="Origin tag for the reservation (e.g. 'nac')",
     )
     external_id = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True, default=None,
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
         help_text="Identifier in the originating system; makes the call idempotent",
     )
-    description = serializers.CharField(
-        max_length=200, required=False, allow_blank=True, default=""
-    )
+    description = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 
 class NestedDHCPHARelationshipSerializer(WritableNestedSerializer):

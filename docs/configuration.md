@@ -116,14 +116,14 @@ The plugin ships a `generate_kea_demo_data` management command that populates a 
 PLUGINS_CONFIG = {
     "netbox_dhcp_kea_plugin": {
         "demo_data": {
-            "enabled": True,            # Required unless using --force on the CLI
+            "enabled": True,  # Required unless using --force on the CLI
             "vendor_option_spaces": 3,
             "option_definitions_per_space": 5,
             "option_data": 10,
             "client_classes": 5,
             "dhcp_servers": 3,
             "ha_relationships": 1,
-            "dhcp_subnets": 5,          # At most 8: /26 blocks of 192.0.2.0/24 and 203.0.113.0/24
+            "dhcp_subnets": 5,  # At most 8: /26 blocks of 192.0.2.0/24 and 203.0.113.0/24
         },
     },
 }

@@ -11,9 +11,11 @@ from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress, IPRange, Prefix, Service, ServiceTemplate
 from netbox.models import NetBoxModel
+from utilities.exceptions import AbortRequest
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
@@ -240,10 +242,40 @@ class Hook(NetBoxModel):
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:hook", args=[self.pk])
 
+    # What makes a standard hook standard. Only its parameters and tags can change.
+    STANDARD_FIELDS = ("name", "library_name", "description", "allowed_processes", "is_standard")
+
     def clean(self):
         super().clean()
         if not self.allowed_processes:
             raise ValidationError({"allowed_processes": "At least one allowed process must be specified."})
+        self._validate_standard_fields()
+
+    def _validate_standard_fields(self):
+        """Hold every write path (form, API, CSV import) to the edit form's rule.
+
+        The plugin ships the standard hooks: their library and processes are what
+        KEA has, and the HA rendering finds its hook by library name.
+        """
+        stored = None
+        if self.pk:
+            stored = Hook.objects.filter(pk=self.pk).values(*self.STANDARD_FIELDS).first()
+        if stored is None or not stored["is_standard"]:
+            if self.is_standard:
+                raise ValidationError({"is_standard": "Only the hooks the plugin ships are standard."})
+            return
+        changed = [field for field in self.STANDARD_FIELDS if getattr(self, field) != stored[field]]
+        if changed:
+            raise ValidationError(
+                dict.fromkeys(changed, "A standard hook keeps this value: only its parameters and tags can change.")
+            )
+
+    def delete(self, *args, **kwargs):
+        # NetBox's delete views and API answer AbortRequest with the message, in a
+        # transaction, so a bulk delete that includes a standard hook deletes nothing.
+        if self.is_standard:
+            raise AbortRequest(f"{escape(self.name)} is a standard hook and cannot be deleted.")
+        return super().delete(*args, **kwargs)
 
     def get_library_path(self, base_path=""):
         """Construct the full library path.
@@ -551,10 +583,16 @@ class DHCPServer(NetBoxModel):
         help_text="Upper bound KEA will honour when a client requests a specific lease time.",
     )
     renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
     )
     rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
     )
     ddns_max_queue_size = models.PositiveIntegerField(
         null=True,
@@ -745,9 +783,7 @@ class DHCPServer(NetBoxModel):
         # set. This covers three cases: a fresh server, a template change, and
         # recovery when the back-reference was nulled (Service deleted with
         # on_delete=SET_NULL) but the template is still present.
-        if self.service_template and (
-            self.service_template != old_template or self.service_id is None
-        ):
+        if self.service_template and (self.service_template != old_template or self.service_id is None):
             self._create_service_from_template()
 
     def _create_service_from_template(self):
@@ -922,7 +958,9 @@ class DHCPServer(NetBoxModel):
             try:
                 ipaddress_module.ip_address(self.ha_address)
             except ValueError:
-                raise ValidationError({"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."})
+                raise ValidationError(
+                    {"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."}
+                ) from None
 
         # Validate control socket configuration
         if self.ctrl_socket_http_enabled:
@@ -942,7 +980,7 @@ class DHCPServer(NetBoxModel):
             except ValueError:
                 raise ValidationError(
                     {"ctrl_socket_http_address": "HTTP socket address must be a valid IP address (e.g., 127.0.0.1)."}
-                )
+                ) from None
 
         # Validate HA port and HTTP socket port are different (when both are actively in use)
         if (
@@ -1288,9 +1326,7 @@ class DHCPServer(NetBoxModel):
                 "resolves the name before minting a certificate and refuses one that does not resolve."
             )
         elif record.status != "active":
-            advisories.append(
-                f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active."
-            )
+            advisories.append(f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active.")
         return advisories
 
     def get_ha_config(self, redact_secrets=False):
@@ -2259,7 +2295,7 @@ class OptionData(NetBoxModel):
             try:
                 cls(value)
             except (ValueError, ipaddress_mod.AddressValueError, ipaddress_mod.NetmaskValueError):
-                raise ValidationError({"data": f"'{value}': {msg}"})
+                raise ValidationError({"data": f"'{value}': {msg}"}) from None
             return
 
         if option_type == "boolean":
@@ -2280,7 +2316,7 @@ class OptionData(NetBoxModel):
             try:
                 n = int(value)
             except ValueError:
-                raise ValidationError({"data": f"'{value}': Must be an integer."})
+                raise ValidationError({"data": f"'{value}': Must be an integer."}) from None
             if not (lo <= n <= hi):
                 raise ValidationError({"data": f"'{value}': Must be between {lo} and {hi} for {option_type}."})
             return
@@ -2370,7 +2406,7 @@ class OptionData(NetBoxModel):
             record_types = self.definition.parsed_record_types()
             ip_index = self.definition.record_ip_field_index()
             parts = []
-            for i, type_name in enumerate(record_types):
+            for i, _type_name in enumerate(record_types):
                 if i == ip_index:
                     # Resolve IP sources for this position
                     resolved = [self._resolve_ip(src.ip_source) for src in ip_sources]
@@ -2557,7 +2593,7 @@ class ClientClass(NetBoxModel):
         blank=True,
         help_text=(
             'Arbitrary JSON object attached to the class as "user-context". Some hook '
-            'libraries read it for configuration — libdhcp_limits.so takes its limits '
+            "libraries read it for configuration — libdhcp_limits.so takes its limits "
             'from here, e.g. {"limits": {"rate-limit": "10 packets per second"}}.'
         ),
     )
@@ -2884,17 +2920,23 @@ class Subnet(NetBoxModel):
     prefix = models.OneToOneField(Prefix, on_delete=models.CASCADE, related_name="dhcp_config")
     server = models.ForeignKey(DHCPServer, on_delete=models.PROTECT, related_name="subnet_items")
     renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
     )
     rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
     )
     user_context = models.JSONField(
         null=True,
         blank=True,
         help_text=(
             'Arbitrary JSON object attached to the subnet as "user-context". Some hook '
-            'libraries read it for configuration — libdhcp_limits.so takes per-subnet '
+            "libraries read it for configuration — libdhcp_limits.so takes per-subnet "
             'limits from here, e.g. {"limits": {"address-limit": 50}}.'
         ),
     )
@@ -3429,10 +3471,7 @@ class Subnet(NetBoxModel):
             return entries
 
         # No IP Ranges: surface the computed pools (never "configured").
-        return [
-            PoolEntry(pool_range=pool["pool"], configured=False)
-            for pool in self.get_pools()
-        ]
+        return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools()]
 
     def _get_derived_reservations(self):
         """Reservations derived from device/VM IPs in this subnet's prefix.
@@ -3699,9 +3738,10 @@ class Subnet(NetBoxModel):
         if option_data_list:
             result["option-data"] = option_data_list
 
-        # Add restricting client-class if set
+        # The restricting class. KEA 3.0 takes a list here; the singular
+        # client-class is deprecated and gone from KEA's newer grammar.
         if self.client_class:
-            result["client-class"] = self.client_class.name
+            result["client-classes"] = [self.client_class.name]
 
         # Add evaluate-additional-classes
         additional_class_names = [cc.name for cc in self.evaluate_additional_classes.all()]
@@ -3853,9 +3893,9 @@ class SubnetPool(NetBoxModel):
         Args:
             pool_dict: Dictionary with at least a 'pool' key. Modified in place.
         """
-        # Add restricting client-class
+        # The restricting class, as a list: see Subnet.to_kea_dict()
         if self.client_class:
-            pool_dict["client-class"] = self.client_class.name
+            pool_dict["client-classes"] = [self.client_class.name]
 
         # Add evaluate-additional-classes
         additional_names = [cc.name for cc in self.evaluate_additional_classes.all()]
@@ -4001,9 +4041,7 @@ class StaticReservation(NetBoxModel):
                 .exists()
             )
             if clash:
-                errors["mac_address"] = (
-                    "Another reservation in this subnet already uses this MAC address."
-                )
+                errors["mac_address"] = "Another reservation in this subnet already uses this MAC address."
 
         if errors:
             raise ValidationError(errors)
@@ -5537,10 +5575,14 @@ class D2Daemon(NetBoxModel):
         if self.dns_server_timeout is not None:
             dhcp_ddns["dns-server-timeout"] = self.dns_server_timeout
         if self.control_socket_path:
-            dhcp_ddns["control-socket"] = {
-                "socket-type": "unix",
-                "socket-name": self.control_socket_path,
-            }
+            # KEA 3.0 takes a list; the singular control-socket is deprecated
+            # and gone from KEA's newer grammar.
+            dhcp_ddns["control-sockets"] = [
+                {
+                    "socket-type": "unix",
+                    "socket-name": self.control_socket_path,
+                }
+            ]
         tsig_keys = self.tsig_keys(domains)
         if tsig_keys:
             dhcp_ddns["tsig-keys"] = [key.to_kea_dict(redact_secret=redact_secrets) for key in tsig_keys]
@@ -5772,9 +5814,7 @@ class DDNSDomain(NetBoxModel):
         nameserver that takes the domain's key on port 53.
         """
         overrides = self._server_overrides_by_nameserver()
-        return [
-            (ns, self._resolve_nameserver_ips(ns.name), overrides.get(ns.pk)) for ns in self.zone.nameservers.all()
-        ]
+        return [(ns, self._resolve_nameserver_ips(ns.name), overrides.get(ns.pk)) for ns in self.zone.nameservers.all()]
 
     def referenced_tsig_keys(self):
         """Every TSIG key this entry names: the domain's own and any per-server key."""

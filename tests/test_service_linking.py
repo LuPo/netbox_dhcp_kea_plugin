@@ -5,7 +5,6 @@ existed (or had been nulled via SET_NULL).
 
 import pytest
 
-
 pytestmark = pytest.mark.django_db
 
 

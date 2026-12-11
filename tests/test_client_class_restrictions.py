@@ -688,7 +688,7 @@ class TestKeaConfigClientClassConsistency:
         # Subnet should reference it
         subnet4 = dhcp4.get("subnet4", [])
         assert len(subnet4) == 1
-        assert subnet4[0]["client-class"] == normal_class.name
+        assert subnet4[0]["client-classes"] == [normal_class.name]
 
     def test_subnet_eval_additional_appears_in_kea_output(
         self, restriction_server, restriction_subnet, only_additional_class
@@ -758,7 +758,7 @@ class TestKeaConfigClientClassConsistency:
         # Find the pool with our range
         matching_pools = [p for p in pools if "10.50.0.10" in p["pool"] and "10.50.0.50" in p["pool"]]
         assert len(matching_pools) == 1
-        assert matching_pools[0]["client-class"] == normal_class.name
+        assert matching_pools[0]["client-classes"] == [normal_class.name]
 
     def test_pool_eval_additional_appears_in_kea_pool_dict(
         self, restriction_server, restriction_subnet, restriction_ip_range, only_additional_class
@@ -854,7 +854,7 @@ class TestHAServerRestrictionChecks:
         ip1 = IPAddress.objects.create(address="10.99.0.1/24")
         ip2 = IPAddress.objects.create(address="10.99.0.2/24")
 
-        primary = DHCPServer.objects.create(
+        DHCPServer.objects.create(
             name="HA-Primary",
             ip_address=ip1,
             service_template=service_template,

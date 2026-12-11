@@ -8,7 +8,6 @@ from django.urls import reverse
 from netbox.plugins.utils import get_plugin_config
 from rest_framework.test import APIClient
 
-
 pytestmark = [
     pytest.mark.django_db,
     pytest.mark.skipif(
@@ -33,9 +32,7 @@ def _grant(user, *actions):
 
 @pytest.fixture
 def admin_user(db):
-    return get_user_model().objects.create_superuser(
-        username="admin", email="admin@example.com", password="x"
-    )
+    return get_user_model().objects.create_superuser(username="admin", email="admin@example.com", password="x")
 
 
 @pytest.fixture
@@ -124,5 +121,3 @@ def test_ddns_policy_create(api_client):
     )
     assert resp.status_code == 201, resp.data
     assert resp.data["ddns_qualifying_suffix"] == "lab.example.com"
-
-

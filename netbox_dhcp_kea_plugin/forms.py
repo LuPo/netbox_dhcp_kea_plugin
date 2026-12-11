@@ -884,7 +884,7 @@ class OptionDataForm(NetBoxModelForm):
         if self._record_mode:
             # Record mode: individual fields for each record position + IP source selectors
             record_items = []
-            for i, type_name in enumerate(self._record_types_list):
+            for i, _type_name in enumerate(self._record_types_list):
                 field_name = f"record_field_{i}"
                 if field_name in self.fields:
                     record_items.append(field_name)
@@ -945,7 +945,7 @@ class OptionDataForm(NetBoxModelForm):
         # Collect record manual fields into JSON before saving
         if self._record_mode:
             manual_fields = {}
-            for i, type_name in enumerate(self._record_types_list):
+            for i, _type_name in enumerate(self._record_types_list):
                 field_name = f"record_field_{i}"
                 if field_name in self.cleaned_data:
                     manual_fields[str(i)] = self.cleaned_data[field_name]
@@ -1254,9 +1254,7 @@ class DHCPServerForm(NetBoxModelForm):
         # to name a certificate after; the PKI name is a deliberate service record.
         # Inactive records are excluded too: PKI onboarding resolves the name
         # before minting a certificate and refuses one that does not resolve.
-        queryset = DNSRecord.objects.filter(
-            type__in=("A", "AAAA", "CNAME"), managed=False, status="active"
-        )
+        queryset = DNSRecord.objects.filter(type__in=("A", "AAAA", "CNAME"), managed=False, status="active")
         query_params = {"type": ["A", "AAAA", "CNAME"], "managed": False, "status": "active"}
         help_text = (
             "The DNS record naming this host in the PKI. The PKI FQDN is derived from it, "
@@ -1281,9 +1279,9 @@ class DHCPServerForm(NetBoxModelForm):
             zone_filter = Q()
             for suffix in suffixes:
                 zone_filter |= Q(name__iendswith=f".{suffix}") | Q(name__iexact=suffix)
-            query_params["zone_id"] = list(
-                DNSZone.objects.filter(zone_filter).values_list("pk", flat=True)
-            ) or [0]  # no matching zone: offer nothing rather than everything
+            query_params["zone_id"] = list(DNSZone.objects.filter(zone_filter).values_list("pk", flat=True)) or [
+                0
+            ]  # no matching zone: offer nothing rather than everything
 
             help_text += " Restricted to the zones in pki_allowed_zone_suffixes."
 
@@ -1310,9 +1308,7 @@ class DHCPServerForm(NetBoxModelForm):
             # Picker present: the record is the identity, bound and derived.
             record = cleaned_data.get("pki_record")
             self.instance.pki_record_id = record.pk if record is not None else None
-            cleaned_data["pki_fqdn"] = (
-                DHCPServer.normalize_pki_fqdn(record.fqdn) if record is not None else ""
-            )
+            cleaned_data["pki_fqdn"] = DHCPServer.normalize_pki_fqdn(record.fqdn) if record is not None else ""
             self.instance.pki_fqdn = cleaned_data["pki_fqdn"]
         elif cleaned_data.get("pki_fqdn"):
             cleaned_data["pki_fqdn"] = DHCPServer.normalize_pki_fqdn(cleaned_data["pki_fqdn"])
@@ -2010,9 +2006,7 @@ class StaticReservationForm(NetBoxModelForm):
 class StaticReservationFilterForm(NetBoxModelFilterSetForm):
     model = StaticReservation
     subnet = DynamicModelChoiceField(queryset=Subnet.objects.all(), required=False)
-    mac_address = DynamicModelChoiceField(
-        queryset=MACAddress.objects.all(), required=False, label="MAC address"
-    )
+    mac_address = DynamicModelChoiceField(queryset=MACAddress.objects.all(), required=False, label="MAC address")
     source = forms.CharField(required=False)
 
 
@@ -3071,9 +3065,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
         queryset=ServiceTemplate.objects.all(), required=False, query_params={"tag": "dhcp"}
     )
     ha_relationship = DynamicModelChoiceField(queryset=DHCPHARelationship.objects.all(), required=False)
-    ha_role = forms.ChoiceField(
-        choices=[("", "---------")] + list(DHCPServer.HA_ROLE_CHOICES), required=False
-    )
+    ha_role = forms.ChoiceField(choices=[("", "---------")] + list(DHCPServer.HA_ROLE_CHOICES), required=False)
     ha_port = forms.IntegerField(required=False)
     ha_tls = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     ha_auto_failover = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())

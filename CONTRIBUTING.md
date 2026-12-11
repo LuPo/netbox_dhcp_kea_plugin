@@ -100,7 +100,12 @@ $ export NETBOX_PATH=~/netbox/netbox
 $ make test                          # whole suite, reusing the test database
 $ make test T=tests/test_models.py   # one file, or a node id
 $ make test K=test_pool STOP=1       # pytest -k, stop at the first failure
+$ make test N=8                      # on 8 workers (pytest-xdist)
+$ make test-fresh                    # rebuild the test database first
+$ make test-cov                      # with a coverage report in htmlcov/
 ```
+
+The test database is kept between runs, because building it runs every NetBox migration and takes minutes. Rebuild it with `make test-fresh` after a migration changes, or after switching to a branch whose migrations differ. With `N=`, each worker has a database of its own, which it builds on its first run.
 
 `make test` runs under the `configuration.py` of your NetBox checkout, so every plugin enabled there takes part. `make test-ci` runs the suite the way CI does: under `tests/netbox_configuration.py`, with only netbox-plugin-dns and this plugin enabled, in a database of its own (`test_netbox_ci`). It reads the connection from `NETBOX_DB_USER`, `NETBOX_DB_PASSWORD`, `NETBOX_DB_HOST`, `NETBOX_DB_PORT`, `NETBOX_REDIS_HOST`, `NETBOX_REDIS_PORT` and `NETBOX_REDIS_PASSWORD`, which default to user and password `netbox` on `localhost` with no Redis password:
 
@@ -108,6 +113,8 @@ $ make test K=test_pool STOP=1       # pytest -k, stop at the first failure
 $ export NETBOX_REDIS_PASSWORD=...
 $ make test-ci
 ```
+
+`tests/test_kea_config_check.py` checks the demo data's rendered configurations with Kea itself, and is skipped unless `kea-dhcp4` and `kea-dhcp-ddns` are on `PATH`. `KEA_DHCP4` and `KEA_DHCP_DDNS` point it at other binaries, such as wrappers that run Kea in a container, and `KEA_CHECK_FLAGS` adds flags (CI passes `-X` to Kea 3.2 and later). `.github/scripts/install-kea.sh` installs Kea from ISC's packages on Ubuntu or Debian, as CI does.
 
 `make help` lists every target and variable.
 
@@ -119,6 +126,18 @@ The documentation site is built with [Zensical](https://zensical.org) from `docs
 $ make docs          # live preview at http://localhost:8000
 $ make docs-check    # strict build that fails on broken links, as CI does
 ```
+
+## Formatting and lint
+
+The code is formatted and linted with [ruff](https://docs.astral.sh/ruff/), at the release `.pre-commit-config.yaml` pins. CI runs those hooks on every file and fails on any change they would make. Install them once to have them run on each commit:
+
+```
+$ pip install pre-commit
+$ pre-commit install
+$ pre-commit run --all-files   # what CI runs
+```
+
+Migrations are left as `makemigrations` writes them. `.git-blame-ignore-revs` lists commits that only reformat; `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip them, as GitHub does.
 
 ## Pull Request Guidelines
 

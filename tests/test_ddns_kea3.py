@@ -23,7 +23,6 @@ from tests.test_ddns_models import (  # noqa: F401
     tsig_key,
 )
 
-
 pytestmark = pytest.mark.django_db
 
 ddns_routes = pytest.mark.skipif(
@@ -205,7 +204,9 @@ class TestSecretPermission:
         assert tsig_key.secret_plaintext not in resp.content.decode()
         assert resp.context["secrets_redacted"] is True
 
-    def test_the_server_tab_shows_secrets_with_the_permission(self, client, secret_viewer, ddns_server, domain, tsig_key):
+    def test_the_server_tab_shows_secrets_with_the_permission(
+        self, client, secret_viewer, ddns_server, domain, tsig_key
+    ):
         client.force_login(secret_viewer)
         url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_d2config", args=[ddns_server.pk])
 
@@ -249,7 +250,9 @@ class TestD2DaemonValidation:
 
         assert "dns_server_timeout" in exc.value.message_dict
 
-    @pytest.mark.parametrize("path", ["/tmp/kea-dhcp-ddns-ctrl.sock", "/var/tmp/d2.sock", "/tmp/./d2.sock", "/tmp/kea/d2.sock"])
+    @pytest.mark.parametrize(
+        "path", ["/tmp/kea-dhcp-ddns-ctrl.sock", "/var/tmp/d2.sock", "/tmp/./d2.sock", "/tmp/kea/d2.sock"]
+    )
     def test_a_socket_in_a_world_writable_directory_is_rejected(self, path):
         with pytest.raises(ValidationError) as exc:
             self._daemon(control_socket_path=path).full_clean()
@@ -263,6 +266,17 @@ class TestD2DaemonValidation:
         path = get_plugin_config("netbox_dhcp_kea_plugin", "d2_default_control_socket_path")
 
         self._daemon(control_socket_path=path).full_clean()
+
+    def test_the_socket_renders_as_a_control_sockets_list(self, d2_daemon):
+        # KEA's newer grammar has only the plural; 3.0 takes both
+        d2_daemon.control_socket_path = "/var/run/kea/kea-ddns-ctrl-socket"
+
+        config = d2_daemon.render([])["DhcpDdns"]
+
+        assert "control-socket" not in config
+        assert config["control-sockets"] == [
+            {"socket-type": "unix", "socket-name": "/var/run/kea/kea-ddns-ctrl-socket"}
+        ]
 
     def test_a_row_saved_before_the_checks_is_reported(self, d2_daemon):
         d2_daemon.ncr_protocol = "TCP"

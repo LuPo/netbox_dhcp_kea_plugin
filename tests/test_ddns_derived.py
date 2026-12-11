@@ -19,7 +19,6 @@ from tests.test_ddns_models import (  # noqa: F401
     tsig_key,
 )
 
-
 pytestmark = pytest.mark.django_db
 
 

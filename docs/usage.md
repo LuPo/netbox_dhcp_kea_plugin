@@ -703,6 +703,7 @@ A list replaces the stored one: send `[]` to clear it, leave the field out to ke
 The rules of the forms apply, and a refused write answers `400` with the reason on the field:
 
 - **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option. Standard definitions (`is_standard: true`) cannot be changed or deleted.
+- **Hook** — a standard hook (`is_standard: true`) changes only its `parameters` and tags, and cannot be deleted. `is_standard` is read-only.
 - **Option data value** — `definition` is required on create, and `vendor_option_space` has to be the definition's. `data` is read back as it goes into the Kea configuration: for option data with IP sources or record fields that is the value assembled from those, and a write that would change it is refused.
 - **IP sources** — `object_type` is `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The definition has to be an IP address type, or a record with an address field whose other fields are set in the UI; one that is not an array takes one source. Every source has to give addresses of the option's family (IPv4 or IPv6), a CNAME by what it resolves to.
 - **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.

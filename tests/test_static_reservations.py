@@ -3,7 +3,6 @@
 import pytest
 from django.core.exceptions import ValidationError
 
-
 pytestmark = pytest.mark.django_db
 
 
@@ -173,13 +172,9 @@ def test_db_constraint_rejects_same_mac_object(sr_subnet):
     from netbox_dhcp_kea_plugin.models import StaticReservation
 
     mac = _mac("AA:BB:CC:DD:EE:05")
-    StaticReservation.objects.create(
-        subnet=sr_subnet, ip_address=_ip("10.20.0.33/24"), mac_address=mac
-    )
+    StaticReservation.objects.create(subnet=sr_subnet, ip_address=_ip("10.20.0.33/24"), mac_address=mac)
     with pytest.raises(IntegrityError):
-        StaticReservation.objects.create(
-            subnet=sr_subnet, ip_address=_ip("10.20.0.34/24"), mac_address=mac
-        )
+        StaticReservation.objects.create(subnet=sr_subnet, ip_address=_ip("10.20.0.34/24"), mac_address=mac)
 
 
 # ---------------------------------------------------------------------------

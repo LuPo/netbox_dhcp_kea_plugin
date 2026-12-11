@@ -538,9 +538,7 @@ class TestHARelationshipEmptyState:
 
     def _get(self, client, admin_user, relationship):
         client.force_login(admin_user)
-        url = reverse(
-            "plugins:netbox_dhcp_kea_plugin:dhcpharelationship", kwargs={"pk": relationship.pk}
-        )
+        url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpharelationship", kwargs={"pk": relationship.pk})
         return client.get(url)
 
     @pytest.fixture
@@ -556,9 +554,7 @@ class TestHARelationshipEmptyState:
         add_url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_add")
         assert f"{add_url}?ha_relationship={relationship.pk}".encode() in response.content
 
-    def test_the_action_stays_once_a_member_exists(
-        self, client, admin_user, relationship, dhcp_server_factory
-    ):
+    def test_the_action_stays_once_a_member_exists(self, client, admin_user, relationship, dhcp_server_factory):
         """A hot-standby pair needs two members, so adding the second must work."""
 
         dhcp_server_factory(
@@ -575,9 +571,7 @@ class TestHARelationshipEmptyState:
         assert f"{add_url}?ha_relationship={relationship.pk}".encode() in response.content
         assert b"kea-member" in response.content
 
-    def test_the_prefilled_form_preselects_the_relationship(
-        self, client, admin_user, relationship
-    ):
+    def test_the_prefilled_form_preselects_the_relationship(self, client, admin_user, relationship):
         """The button is only useful if the target form honours the parameter."""
         from django.urls import reverse
 
@@ -597,16 +591,10 @@ class TestHARelationshipValidityExplained:
 
     def _get(self, client, admin_user, relationship):
         client.force_login(admin_user)
-        return client.get(
-            reverse(
-                "plugins:netbox_dhcp_kea_plugin:dhcpharelationship", kwargs={"pk": relationship.pk}
-            )
-        )
+        return client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpharelationship", kwargs={"pk": relationship.pk}))
 
     def _pair(self, dhcp_server_factory, relationship, standby_role):
-        for index, (suffix, role) in enumerate(
-            ((201, "primary"), (202, standby_role)), start=1
-        ):
+        for index, (suffix, role) in enumerate(((201, "primary"), (202, standby_role)), start=1):
             dhcp_server_factory(
                 name=f"{relationship.name}-{index}",
                 ip_suffix=suffix,
@@ -621,9 +609,7 @@ class TestHARelationshipValidityExplained:
 
         return DHCPHARelationship.objects.create(name="explain-me", mode="hot-standby")
 
-    def test_a_secondary_in_hot_standby_is_explained(
-        self, client, admin_user, relationship, dhcp_server_factory
-    ):
+    def test_a_secondary_in_hot_standby_is_explained(self, client, admin_user, relationship, dhcp_server_factory):
         """The exact mix-up the roles invite: secondary is load-balancing's."""
         self._pair(dhcp_server_factory, relationship, "secondary")
 
@@ -639,9 +625,7 @@ class TestHARelationshipValidityExplained:
         assert b"exactly one standby" in response.content
         assert b'data-bs-toggle="tooltip"' in response.content
 
-    def test_a_valid_pair_lists_no_reasons(
-        self, client, admin_user, relationship, dhcp_server_factory
-    ):
+    def test_a_valid_pair_lists_no_reasons(self, client, admin_user, relationship, dhcp_server_factory):
         self._pair(dhcp_server_factory, relationship, "standby")
 
         response = self._get(client, admin_user, relationship)
@@ -677,9 +661,7 @@ class TestDHCPServerBulkEdit:
     """Bulk edit posted to a route that did not exist, giving a 404."""
 
     def test_the_route_resolves(self):
-        assert reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_bulk_edit").endswith(
-            "/dhcp-servers/edit/"
-        )
+        assert reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_bulk_edit").endswith("/dhcp-servers/edit/")
 
     def test_the_form_renders_for_a_selection(self, client, admin_user, dhcp_server_factory):
         first = dhcp_server_factory(name="kea-bulk-a", ip_suffix=131)
@@ -693,9 +675,7 @@ class TestDHCPServerBulkEdit:
 
         assert response.status_code == 200
 
-    def test_applying_a_change_updates_every_selected_server(
-        self, client, admin_user, dhcp_server_factory
-    ):
+    def test_applying_a_change_updates_every_selected_server(self, client, admin_user, dhcp_server_factory):
         from netbox_dhcp_kea_plugin.models import DHCPServer
 
         first = dhcp_server_factory(name="kea-bulk-c", ip_suffix=133)
@@ -732,9 +712,7 @@ class TestDHCPServerProxyFlagsOnView:
 
     def _get(self, client, admin_user, server):
         client.force_login(admin_user)
-        return client.get(
-            reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", kwargs={"pk": server.pk})
-        )
+        return client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", kwargs={"pk": server.pk}))
 
     def test_all_three_are_rendered(self, client, admin_user, dhcp_server_factory):
         server = dhcp_server_factory(name="kea-proxyview", ip_suffix=161)
@@ -746,9 +724,7 @@ class TestDHCPServerProxyFlagsOnView:
         assert b"Stork Exporter Proxy" in response.content
         assert b"HA Reverse Proxy" in response.content
 
-    def test_the_ha_flag_shows_it_comes_from_the_relationship(
-        self, client, admin_user, dhcp_server_factory
-    ):
+    def test_the_ha_flag_shows_it_comes_from_the_relationship(self, client, admin_user, dhcp_server_factory):
         """It is inherited, so the page should not imply it is set here."""
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
@@ -771,9 +747,7 @@ class TestDHCPServerProxyFlagsOnView:
         # The egress port only matters once the proxy is on.
         assert b"HA Egress Base Port" in response.content
 
-    def test_the_egress_port_is_hidden_when_unproxied(
-        self, client, admin_user, dhcp_server_factory
-    ):
+    def test_the_egress_port_is_hidden_when_unproxied(self, client, admin_user, dhcp_server_factory):
         server = dhcp_server_factory(name="kea-proxyview-off", ip_suffix=163)
 
         response = self._get(client, admin_user, server)
@@ -812,9 +786,7 @@ class TestDHCPServerCardOrder:
     def _content(self, client, admin_user, server, monkeypatch, settings, ddns=True):
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_ddns", ddns)
         client.force_login(admin_user)
-        response = client.get(
-            reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", kwargs={"pk": server.pk})
-        )
+        response = client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", kwargs={"pk": server.pk}))
         assert response.status_code == 200
         return response.content
 

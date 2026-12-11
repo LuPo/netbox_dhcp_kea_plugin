@@ -23,9 +23,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
-        candidates = DHCPServer.objects.filter(
-            service_template__isnull=False, service__isnull=True
-        )
+        candidates = DHCPServer.objects.filter(service_template__isnull=False, service__isnull=True)
 
         if not candidates.exists():
             self.stdout.write(self.style.SUCCESS("Nothing to repair — all templated servers have a service FK."))
@@ -60,23 +58,18 @@ class Command(BaseCommand):
             if server.service_id is None:
                 self.stdout.write(
                     self.style.WARNING(
-                        f"{server.name} (id={server.pk}): could not link a service "
-                        "(IP has no parent object). Skipped."
+                        f"{server.name} (id={server.pk}): could not link a service (IP has no parent object). Skipped."
                     )
                 )
                 skipped += 1
             else:
                 self.stdout.write(
-                    self.style.SUCCESS(
-                        f"{server.name} (id={server.pk}): linked Service id={server.service_id}."
-                    )
+                    self.style.SUCCESS(f"{server.name} (id={server.pk}): linked Service id={server.service_id}.")
                 )
                 repaired += 1
 
         prefix = "[dry-run] " if dry_run else ""
-        self.stdout.write(
-            self.style.SUCCESS(f"{prefix}Done. {repaired} repaired, {skipped} skipped.")
-        )
+        self.stdout.write(self.style.SUCCESS(f"{prefix}Done. {repaired} repaired, {skipped} skipped."))
 
     @staticmethod
     def _preview_target(server):

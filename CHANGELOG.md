@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Fixed — subnets, pools and the D2 daemon used keys newer Kea refuses
+A subnet's or pool's restricting class rendered as `client-class`, and a D2 daemon's control socket as `control-socket`. Kea 3.0 deprecated both for the lists `client-classes` and `control-sockets`, and Kea's newer grammar no longer has the singular keys, so a configuration using them would fail `kea-dhcp4 -t` or `kea-dhcp-ddns -t` after an upgrade. The plugin now renders the lists, which Kea 3.0 already takes:
+
+```json
+"client-classes": ["VOIP_phones"]
+"control-sockets": [{"socket-type": "unix", "socket-name": "/var/run/kea/kea-ddns-ctrl-socket"}]
+```
+
+Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
+
+### Development — formatted and linted, and CI checks it
+- The code is formatted with `ruff format` and passes `ruff check`. The formatting is one commit, listed in `.git-blame-ignore-revs`.
+- A *Lint* job runs the pre-commit hooks on every file, so ruff's release is pinned in one place, `.pre-commit-config.yaml`.
+- Migrations are excluded from ruff and stay as `makemigrations` writes them.
+
+### Development — faster tests
+- CI spent about five of its seven minutes building the test database, which runs every NetBox migration. It now caches a dump of the migrated database, keyed on NetBox's tag, the netbox-plugin-dns release and the plugin's migrations, and loads it in seconds. A change to any of them builds it once again.
+- CI runs the suite on four workers with `pytest-xdist`, now in the `test` extra. `make test N=<workers>` does the same locally; each worker builds its own test database on its first run.
+- Coverage is no longer measured on every run: `make test-cov` and CI measure it.
+
+### Development — CI checks the rendered configuration with Kea
+`tests/test_kea_config_check.py` renders every server of the demo data and checks it with `kea-dhcp4 -T`, which also loads the hook libraries and parses their parameters, and every D2 configuration with `kea-dhcp-ddns -t`. It is skipped where Kea is not installed. CI installs Kea from ISC's packages (`.github/scripts/install-kea.sh`): the whole suite runs with Kea 3.0, and the check alone with Kea 3.2 and Kea's development version.
+
+Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, and a TSIG secret written into the configuration. The plugin cannot render either otherwise yet, so those two jobs run Kea with `-X`, which turns the security checks off; the configuration is still checked against the newer grammar. The features page says so under *Control sockets*.
+
+### Fixed — a standard hook could be changed or deleted outside its edit form
+The edit form locks a standard hook's name, library, description and processes, but the REST API, the CSV import and the delete views did not. A standard hook can now change only its parameters and tags, on every path, and cannot be deleted: the REST API answers `400`, and a bulk delete that includes one deletes nothing. `is_standard` is read-only in the REST API, and a CSV import can no longer mark a hook as standard.
+
 ### Changed — the Kea configuration panels fold
 The Kea JSON on the server's *KEA Configuration* tab, and in the other Kea JSON panels, was one long block of text. It is now a tree in which every object and array folds. The server's tab opens with `Dhcp4`'s sections folded and has *Expand all* and *Collapse all*; a folded subnet or class still shows its `subnet` or `name`. The other panels start fully open. *Copy* still copies the whole JSON, folded parts included. No JavaScript library is loaded: folding uses the browser's own `<details>` element.
 

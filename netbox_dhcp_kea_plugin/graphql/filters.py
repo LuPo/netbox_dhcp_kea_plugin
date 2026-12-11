@@ -54,16 +54,14 @@ class ClientClassFilter(NetBoxModelFilter):
 
 @strawberry_django.filter_type(DHCPServer, lookups=True)
 class DHCPServerFilter(NetBoxModelFilter):
-    ip_address: (
-        Annotated["IPAddressFilter", strawberry.lazy("ipam.graphql.filters")] | None
-    ) = strawberry_django.filter_field()
+    ip_address: Annotated["IPAddressFilter", strawberry.lazy("ipam.graphql.filters")] | None = (
+        strawberry_django.filter_field()
+    )
 
 
 @strawberry_django.filter_type(Subnet, lookups=True)
 class SubnetFilter(NetBoxModelFilter):
-    prefix: (
-        Annotated["PrefixFilter", strawberry.lazy("ipam.graphql.filters")] | None
-    ) = strawberry_django.filter_field()
+    prefix: Annotated["PrefixFilter", strawberry.lazy("ipam.graphql.filters")] | None = strawberry_django.filter_field()
     server: (
         Annotated[
             "DHCPServerFilter",
@@ -89,12 +87,12 @@ class StaticReservationFilter(NetBoxModelFilter):
         ]
         | None
     ) = strawberry_django.filter_field()
-    ip_address: (
-        Annotated["IPAddressFilter", strawberry.lazy("ipam.graphql.filters")] | None
-    ) = strawberry_django.filter_field()
-    mac_address: (
-        Annotated["MACAddressFilter", strawberry.lazy("dcim.graphql.filters")] | None
-    ) = strawberry_django.filter_field()
+    ip_address: Annotated["IPAddressFilter", strawberry.lazy("ipam.graphql.filters")] | None = (
+        strawberry_django.filter_field()
+    )
+    mac_address: Annotated["MACAddressFilter", strawberry.lazy("dcim.graphql.filters")] | None = (
+        strawberry_django.filter_field()
+    )
 
 
 @strawberry_django.filter_type(SubnetPool, lookups=True)
@@ -106,9 +104,9 @@ class SubnetPoolFilter(NetBoxModelFilter):
         ]
         | None
     ) = strawberry_django.filter_field()
-    ip_range: (
-        Annotated["IPRangeFilter", strawberry.lazy("ipam.graphql.filters")] | None
-    ) = strawberry_django.filter_field()
+    ip_range: Annotated["IPRangeFilter", strawberry.lazy("ipam.graphql.filters")] | None = (
+        strawberry_django.filter_field()
+    )
     client_class: (
         Annotated[
             "ClientClassFilter",

@@ -54,6 +54,10 @@ DHCP servers can be configured with Kea control sockets for management access:
 
 The plugin emits Kea 3.0's plural `control-sockets` array (`socket-type: http` with `socket-address` / `socket-port`, and `socket-type: unix` with `socket-name`). The standalone `kea-ctrl-agent` (Control Agent) is **removed in Kea 3.0** — the DHCP daemons open their HTTP / Unix control sockets directly, which is exactly what this block models. You no longer configure a separate CA process.
 
+!!! warning "Kea 3.2 and later"
+
+    Kea 3.2 refuses an HTTP control socket that has neither TLS nor authentication ("Unsecured HTTP control channel"), and `kea-dhcp-ddns` refuses a TSIG key whose `secret` is written into the configuration ("use of clear text TSIG 'secret' is NOT SECURE"). The plugin renders neither TLS nor authentication on a control socket, nor a TSIG `secret-file`, yet. Run Kea 3.0, the LTS, or start Kea 3.2 with `-X`, which turns these security checks off.
+
 ### Is a control socket necessary?
 
 It depends entirely on what you want Kea to *do*. A control socket is **not** required to serve DHCP. It **is** required for the following:

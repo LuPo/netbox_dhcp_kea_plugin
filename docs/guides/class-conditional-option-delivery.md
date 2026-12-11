@@ -23,7 +23,7 @@ This page describes the three patterns the plugin supports for this, when to use
 
     Two `Subnet` fields look similar but do very different things:
 
-    - **`Subnet.client_class`** (single FK) → Kea's `client-class` on subnet. **Restricts subnet selection** — clients outside this class cannot get a lease from this subnet at all.
+    - **`Subnet.client_class`** (single FK) → Kea's `client-classes` on subnet, as a list of that one class. **Restricts subnet selection** — clients outside this class cannot get a lease from this subnet at all.
     - **`Subnet.evaluate_additional_classes`** (M2M) → Kea's `evaluate-additional-classes` on subnet. **Triggers class evaluation** for clients already being served by this subnet. The classes listed here are evaluated; their `option_data` is delivered only if their tests pass. It does **not** restrict who can get a lease.
 
     All option-gating in this guide uses `evaluate_additional_classes` (delivery gating). Use `client_class` only when you actually want to refuse leases to non-matching clients — e.g. a VLAN dedicated to wireless APs.
@@ -393,8 +393,8 @@ A future enhancement under consideration is a through-model:
 
 ```python
 class SubnetOptionData(NetBoxModel):
-    subnet         = ForeignKey(Subnet, on_delete=CASCADE)
-    option_data    = ForeignKey(OptionData, on_delete=PROTECT)
+    subnet = ForeignKey(Subnet, on_delete=CASCADE)
+    option_data = ForeignKey(OptionData, on_delete=PROTECT)
     only_for_class = ForeignKey(ClientClass, null=True, blank=True)
 ```
 
