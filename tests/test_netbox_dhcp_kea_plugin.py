@@ -8,6 +8,8 @@ Run with:
     pytest tests/ -v
 """
 
+import pytest
+
 
 class TestVendorOptionSpace:
     """Tests for VendorOptionSpace model."""
@@ -335,8 +337,6 @@ class TestDHCPServer:
             "Normal class should appear in subnet's evaluate-additional-classes (it was added to the M2M)"
         )
 
-
-import pytest
 
 
 @pytest.mark.django_db

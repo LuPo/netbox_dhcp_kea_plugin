@@ -417,7 +417,7 @@ class TestSubnetPoolCleanValidation:
 
         from netbox_dhcp_kea_plugin.models import SubnetPool
 
-        other_prefix = Prefix.objects.create(prefix="172.16.0.0/24")
+        Prefix.objects.create(prefix="172.16.0.0/24")
         other_range = IPRange.objects.create(
             start_address=IPNetwork("172.16.0.10/24"),
             end_address=IPNetwork("172.16.0.50/24"),
@@ -548,7 +548,7 @@ class TestSubnetGetAllPoolHelpers:
         """Test get_all_pool_client_classes deduplicates shared classes."""
         from netbox_dhcp_kea_plugin.models import SubnetPool
 
-        sp1 = SubnetPool.objects.create(
+        SubnetPool.objects.create(
             subnet=pool_subnet,
             ip_range=pool_ip_range,
             client_class=pool_client_class,
@@ -886,7 +886,7 @@ class TestSubnetPoolFormIPRangeRestriction:
         from netbox_dhcp_kea_plugin.forms import SubnetPoolForm
 
         # A range that belongs to a different prefix entirely.
-        other_prefix = Prefix.objects.create(prefix="10.99.0.0/24")
+        Prefix.objects.create(prefix="10.99.0.0/24")
         outside = IPRange.objects.create(
             start_address=IPNetwork("10.99.0.10/24"),
             end_address=IPNetwork("10.99.0.20/24"),

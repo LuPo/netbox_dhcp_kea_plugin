@@ -7,7 +7,6 @@ correct JSON level and that *no* Python-side merging happens between layers
 
 import pytest
 
-
 pytestmark = pytest.mark.django_db
 
 

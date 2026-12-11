@@ -8,7 +8,6 @@ from django.urls import reverse
 from netbox.plugins.utils import get_plugin_config
 from rest_framework.test import APIClient
 
-
 pytestmark = [
     pytest.mark.django_db,
     pytest.mark.skipif(

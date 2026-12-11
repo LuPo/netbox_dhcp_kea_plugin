@@ -884,7 +884,7 @@ class OptionDataForm(NetBoxModelForm):
         if self._record_mode:
             # Record mode: individual fields for each record position + IP source selectors
             record_items = []
-            for i, type_name in enumerate(self._record_types_list):
+            for i, _type_name in enumerate(self._record_types_list):
                 field_name = f"record_field_{i}"
                 if field_name in self.fields:
                     record_items.append(field_name)
@@ -945,7 +945,7 @@ class OptionDataForm(NetBoxModelForm):
         # Collect record manual fields into JSON before saving
         if self._record_mode:
             manual_fields = {}
-            for i, type_name in enumerate(self._record_types_list):
+            for i, _type_name in enumerate(self._record_types_list):
                 field_name = f"record_field_{i}"
                 if field_name in self.cleaned_data:
                     manual_fields[str(i)] = self.cleaned_data[field_name]

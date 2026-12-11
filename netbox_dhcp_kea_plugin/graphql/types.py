@@ -11,7 +11,7 @@ The TSIG key type has no secret field, by design: GraphQL has no per-field
 permission like the REST serializer's ``view_secret_tsigkey`` check.
 """
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import strawberry
 import strawberry_django
@@ -42,6 +42,12 @@ from .filters import (
     SubnetPoolFilter,
     TSIGKeyFilter,
 )
+
+if TYPE_CHECKING:
+    # Named by the lazy annotations below, resolved by strawberry at schema build
+    from dcim.graphql.types import MACAddressType
+    from ipam.graphql.types import IPAddressType, IPRangeType, PrefixType, ServiceType
+    from netbox_dns.graphql.types import NetBoxDNSNameServerType, NetBoxDNSZoneType
 
 __all__ = (
     "ClientClassType",

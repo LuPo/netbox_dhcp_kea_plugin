@@ -3,7 +3,6 @@
 import pytest
 from django.core.exceptions import ValidationError
 
-
 pytestmark = pytest.mark.django_db
 
 

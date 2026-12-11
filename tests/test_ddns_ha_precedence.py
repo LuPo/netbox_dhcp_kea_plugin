@@ -10,7 +10,6 @@ d2_daemon/enable_updates values.
 
 import pytest
 
-
 pytestmark = pytest.mark.django_db
 
 

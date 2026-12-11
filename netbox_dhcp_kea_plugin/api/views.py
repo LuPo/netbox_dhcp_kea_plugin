@@ -13,17 +13,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from utilities.exceptions import AbortRequest
 
-
-class PlainTextRenderer(BaseRenderer):
-    media_type = "text/plain"
-    format = "text"
-
-    def render(self, data, accepted_media_type=None, renderer_context=None):
-        if isinstance(data, str):
-            return data.encode(self.charset or "utf-8")
-        return data
-
-
 from .. import filtersets
 from ..models import (
     ClientClass,
@@ -67,6 +56,16 @@ from .serializers import (
     TSIGKeySerializer,
     VendorOptionSpaceSerializer,
 )
+
+
+class PlainTextRenderer(BaseRenderer):
+    media_type = "text/plain"
+    format = "text"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, str):
+            return data.encode(self.charset or "utf-8")
+        return data
 
 
 class HookViewSet(NetBoxModelViewSet):

@@ -954,7 +954,7 @@ class DHCPServer(NetBoxModel):
             try:
                 ipaddress_module.ip_address(self.ha_address)
             except ValueError:
-                raise ValidationError({"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."})
+                raise ValidationError({"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."}) from None
 
         # Validate control socket configuration
         if self.ctrl_socket_http_enabled:
@@ -974,7 +974,7 @@ class DHCPServer(NetBoxModel):
             except ValueError:
                 raise ValidationError(
                     {"ctrl_socket_http_address": "HTTP socket address must be a valid IP address (e.g., 127.0.0.1)."}
-                )
+                ) from None
 
         # Validate HA port and HTTP socket port are different (when both are actively in use)
         if (
@@ -2291,7 +2291,7 @@ class OptionData(NetBoxModel):
             try:
                 cls(value)
             except (ValueError, ipaddress_mod.AddressValueError, ipaddress_mod.NetmaskValueError):
-                raise ValidationError({"data": f"'{value}': {msg}"})
+                raise ValidationError({"data": f"'{value}': {msg}"}) from None
             return
 
         if option_type == "boolean":
@@ -2312,7 +2312,7 @@ class OptionData(NetBoxModel):
             try:
                 n = int(value)
             except ValueError:
-                raise ValidationError({"data": f"'{value}': Must be an integer."})
+                raise ValidationError({"data": f"'{value}': Must be an integer."}) from None
             if not (lo <= n <= hi):
                 raise ValidationError({"data": f"'{value}': Must be between {lo} and {hi} for {option_type}."})
             return
@@ -2402,7 +2402,7 @@ class OptionData(NetBoxModel):
             record_types = self.definition.parsed_record_types()
             ip_index = self.definition.record_ip_field_index()
             parts = []
-            for i, type_name in enumerate(record_types):
+            for i, _type_name in enumerate(record_types):
                 if i == ip_index:
                     # Resolve IP sources for this position
                     resolved = [self._resolve_ip(src.ip_source) for src in ip_sources]

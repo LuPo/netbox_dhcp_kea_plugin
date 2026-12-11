@@ -854,7 +854,7 @@ class TestHAServerRestrictionChecks:
         ip1 = IPAddress.objects.create(address="10.99.0.1/24")
         ip2 = IPAddress.objects.create(address="10.99.0.2/24")
 
-        primary = DHCPServer.objects.create(
+        DHCPServer.objects.create(
             name="HA-Primary",
             ip_address=ip1,
             service_template=service_template,

@@ -11,7 +11,6 @@ tests because most of the conditional wiring is done at import time.
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
-
 pytestmark = pytest.mark.django_db
 
 
