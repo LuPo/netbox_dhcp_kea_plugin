@@ -4,9 +4,81 @@
 {% if intro %}
 <div class="card-body pb-0 text-muted">{{ intro }}</div>
 {% endif %}
-{% if data is not None %}
-<pre class="card-body mb-0" id="{{ element_id }}">{% if as_text %}{{ data }}{% else %}{{ data|json }}{% endif %}</pre>
-{% else %}
+{% if data is None %}
 <div class="card-body text-muted">{{ empty_message }}</div>
+{% elif as_text %}
+<pre class="card-body mb-0" id="{{ element_id }}">{{ data }}</pre>
+{% else %}
+{# Each object and array is a <details>: click a line ending in { or [ to fold it #}
+<div class="card-body kea-json-tree" id="{{ element_id }}-tree">{{ tree }}</div>
+<style>
+  .kea-json-tree {
+    font-family: var(--tblr-font-monospace, monospace);
+    font-size: 0.875em;
+    white-space: pre;
+    overflow-x: auto;
+    padding-left: 2.25rem;
+  }
+  .kea-json-tree summary {
+    display: block;
+    list-style: none;
+    cursor: pointer;
+  }
+  .kea-json-tree summary::-webkit-details-marker {
+    display: none;
+  }
+  .kea-json-tree summary::before {
+    content: "▸";
+    display: inline-block;
+    width: 1.25em;
+    margin-left: -1.25em;
+    color: var(--tblr-secondary, gray);
+  }
+  .kea-json-tree details[open] > summary::before {
+    content: "▾";
+  }
+  .kea-json-tree summary:hover {
+    background-color: var(--tblr-active-bg, rgba(0, 0, 0, 0.05));
+  }
+  .kea-json-children {
+    padding-left: 4ch;
+  }
+  .kea-json-folded {
+    display: none;
+    color: var(--tblr-secondary, gray);
+  }
+  .kea-json-tree details:not([open]) > summary .kea-json-folded {
+    display: inline;
+  }
+  .kea-json-key {
+    color: var(--tblr-primary, #206bc4);
+  }
+  .kea-json-string {
+    color: var(--tblr-green, #2fb344);
+  }
+  .kea-json-number,
+  .kea-json-literal {
+    color: var(--tblr-orange, #f76707);
+  }
+</style>
+<script>
+  // Expand all / Collapse all; registered once however many JSON panels the page has.
+  if (!window.keaJsonFoldReady) {
+    window.keaJsonFoldReady = true;
+    document.addEventListener("click", function (event) {
+      const button = event.target.closest("[data-kea-json-fold]");
+      if (!button) {
+        return;
+      }
+      const unfold = button.dataset.keaJsonFold === "open";
+      const tree = document.getElementById(button.dataset.keaJsonTree);
+      if (tree) {
+        tree.querySelectorAll("details").forEach(function (node) {
+          node.open = unfold;
+        });
+      }
+    });
+  }
+</script>
 {% endif %}
 {% endblock panel_content %}

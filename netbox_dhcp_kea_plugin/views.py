@@ -734,6 +734,8 @@ class DHCPServerKeaConfigView(generic.ObjectView):
                     title=_("kea-dhcp4.conf"),
                     element_id="kea-config",
                     title_icons=ui_panels.dhcp4_config_title_icons,
+                    # Open: the outer object and Dhcp4; its sections (subnet4, client-classes...) start folded
+                    open_depth=2,
                     actions=[ui_panels.ExportAction("kea-config")],
                 ),
             ),

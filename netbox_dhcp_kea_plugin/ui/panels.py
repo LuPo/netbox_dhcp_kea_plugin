@@ -77,14 +77,55 @@ class AttributesPanel(panels.ObjectAttributesPanel):
         return ctx
 
 
+class CopyJSON(PanelAction):
+    """Copy button for a JSON panel, carrying the JSON text itself.
+
+    The panel shows a foldable tree, whose text would leave out the folded parts, so the
+    button copies the formatted JSON from ``data-clipboard-text`` instead of an element.
+    """
+
+    template_name = "netbox_dhcp_kea_plugin/actions/copy_json.html"
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("label", _("Copy"))
+        kwargs.setdefault("button_icon", "content-copy")
+        super().__init__(**kwargs)
+
+    def get_context(self, context):
+        # Rendered in the panel's context, so the panel's text is there
+        return {**super().get_context(context), "text": context.get("copy_text", "")}
+
+
+class FoldJSON(PanelAction):
+    """Unfold or fold every level of a JSON panel's tree."""
+
+    template_name = "netbox_dhcp_kea_plugin/actions/fold_json.html"
+
+    def __init__(self, unfold, **kwargs):
+        kwargs.setdefault("label", _("Expand all") if unfold else _("Collapse all"))
+        kwargs.setdefault("button_icon", "unfold-more-horizontal" if unfold else "unfold-less-horizontal")
+        kwargs.setdefault("button_class", "secondary")
+        super().__init__(**kwargs)
+        self.unfold = unfold
+
+    def get_context(self, context):
+        return {
+            **super().get_context(context),
+            "unfold": self.unfold,
+            "tree_id": f"{context.get('element_id', '')}-tree",
+        }
+
+
 class KeaJSONPanel(panels.ObjectPanel):
-    """Kea JSON computed from the object, with a copy button.
+    """Kea JSON computed from the object, as a foldable tree with a copy button.
 
     Parameters:
         data (callable): ``data(object, context)`` returning the JSON-able value, or None
         intro (str | callable): text shown above the JSON; a callable gets the object
         empty_message (str): shown instead when ``data`` returns None
-        element_id (str): DOM id of the JSON block, for the copy button
+        element_id (str): DOM id of the JSON block
+        open_depth (int): start folded from this depth on (0 is the outermost object), and
+            add Expand all / Collapse all buttons; None opens everything, without the buttons
     """
 
     template_name = "netbox_dhcp_kea_plugin/panels/kea_json.html"
@@ -98,6 +139,7 @@ class KeaJSONPanel(panels.ObjectPanel):
         title_icons=None,
         condition=None,
         as_text=False,
+        open_depth=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -111,20 +153,35 @@ class KeaJSONPanel(panels.ObjectPanel):
         self.title_icons = title_icons
         # ``condition(object, context)``: render only when true.
         self.condition = condition
-        self.actions.append(CopyContent(element_id))
+        self.open_depth = open_depth
+        if as_text:
+            self.actions.append(CopyContent(element_id))
+        else:
+            if open_depth is not None:
+                self.actions += [FoldJSON(unfold=True), FoldJSON(unfold=False)]
+            self.actions.append(CopyJSON())
 
     def get_context(self, context):
+        from utilities.templatetags.builtins.filters import render_json
+
+        from netbox_dhcp_kea_plugin.ui.json_tree import json_tree
+
         ctx = super().get_context(context)
         obj = ctx["object"]
         intro = self.intro(obj) if callable(self.intro) else self.intro
         title = ctx["title"]
         if self.title_icons is not None:
             title = format_html("{} {}", title, self.title_icons(context))
+        data = self.data(obj, context)
+        as_json = data is not None and not self.as_text
         return {
             **ctx,
             "title": title,
             "show": self.condition is None or self.condition(obj, context),
-            "data": self.data(obj, context),
+            "data": data,
+            "tree": json_tree(data, self.open_depth) if as_json else None,
+            # What Copy puts on the clipboard: the JSON as NetBox's json filter formats it
+            "copy_text": render_json(data) if as_json else "",
             "intro": intro,
             "empty_message": self.empty_message,
             "element_id": self.element_id,

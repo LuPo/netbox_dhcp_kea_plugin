@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — the Kea configuration panels fold
+The Kea JSON on the server's *KEA Configuration* tab, and in the other Kea JSON panels, was one long block of text. It is now a tree in which every object and array folds. The server's tab opens with `Dhcp4`'s sections folded and has *Expand all* and *Collapse all*; a folded subnet or class still shows its `subnet` or `name`. The other panels start fully open. *Copy* still copies the whole JSON, folded parts included. No JavaScript library is loaded: folding uses the browser's own `<details>` element.
+
 ### Added — demo data on an existing server or HA pair
 `generate_kea_demo_data --destination NAME` puts the demo data on an existing DHCP server or HA relationship instead of creating servers and HA relationships. An HA relationship, or a non-primary member of one, resolves to its primary, which the members take their configuration from; a name that matches no server or relationship, or both, stops the command before anything is created. The destination gets the demo subnets, client classes and global options, keeps a global option it already has with the same space and code, and is not tagged, so `--purge-demo-data` leaves it in place. Its hook groups, Stork agent group and DDNS settings are not changed.
 
