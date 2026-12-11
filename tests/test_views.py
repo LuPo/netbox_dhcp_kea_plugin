@@ -804,7 +804,10 @@ def _card(content, title):
 
 @pytest.mark.django_db
 class TestDHCPServerCardOrder:
-    """The DDNS card sits in the right column, above Global Option Data."""
+    """The DDNS card sits in the right column, below Configuration Summary.
+
+    Global option data is a tab of the server page, not a card.
+    """
 
     def _content(self, client, admin_user, server, monkeypatch, settings, ddns=True):
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_ddns", ddns)
@@ -815,7 +818,7 @@ class TestDHCPServerCardOrder:
         assert response.status_code == 200
         return response.content
 
-    def test_ddns_renders_above_global_option_data(
+    def test_ddns_renders_below_the_configuration_summary(
         self, client, admin_user, dhcp_server_factory, settings, monkeypatch
     ):
         server = dhcp_server_factory(name="kea-cardorder", ip_suffix=171)
@@ -823,11 +826,11 @@ class TestDHCPServerCardOrder:
         content = self._content(client, admin_user, server, monkeypatch, settings)
 
         ddns = _card(content, "DDNS")
-        options = _card(content, "Global Option Data")
         summary = _card(content, "Configuration Summary")
-        assert ddns < options, "DDNS should come before Global Option Data"
-        # Configuration Summary ends the left column, so DDNS is now past it.
-        assert summary < ddns, "DDNS should be in the right-hand column"
+        assert ddns is not None
+        # Both are in the right-hand column, the summary first
+        assert summary < ddns, "DDNS should come after Configuration Summary"
+        assert _card(content, "Global Option Data") is None, "Global option data is a tab now"
 
     def test_the_card_is_still_gated_on_the_ddns_toggle(
         self, client, admin_user, dhcp_server_factory, settings, monkeypatch
@@ -837,4 +840,4 @@ class TestDHCPServerCardOrder:
         content = self._content(client, admin_user, server, monkeypatch, settings, ddns=False)
 
         assert _card(content, "DDNS") is None
-        assert _card(content, "Global Option Data") is not None
+        assert _card(content, "Configuration Summary") is not None
