@@ -493,33 +493,19 @@ class DHCPServerView(generic.ObjectView):
             layout.Column(
                 ui_panels.DHCPServerPanel(),
                 ui_panels.DHCPServerProxyPanel(),
-                ui_panels.DHCPServerReservationDefaultsPanel(),
-                TemplatePanel("netbox_dhcp_kea_plugin/panels/server_summary.html", title=_("Configuration Summary")),
                 TagsPanel(),
                 PluginContentPanel("left_page"),
             ),
             layout.Column(
                 # Client-class problems and the HA standby note; each card shows only when it applies.
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
+                TemplatePanel("netbox_dhcp_kea_plugin/panels/server_summary.html", title=_("Configuration Summary")),
+                ui_panels.DHCPServerReservationDefaultsPanel(),
                 # A standby takes its subnets, classes and options from the primary.
                 ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _is_primary),
                 ui_panels.ConditionalPanel(
                     ui_panels.DHCPServerDDNSPanel(),
                     lambda server: ui_panels.ddns_enabled() and server.is_ha_primary(),
-                ),
-                ui_panels.ConditionalPanel(
-                    ObjectsTablePanel(
-                        "netbox_dhcp_kea_plugin.OptionData",
-                        title=_("Global Option Data"),
-                        filters={"server_id": lambda ctx: ctx["object"].pk},
-                    ),
-                    _is_primary,
-                ),
-                ui_panels.ConditionalPanel(
-                    TemplatePanel(
-                        "netbox_dhcp_kea_plugin/panels/server_client_classes.html", title=_("Global Client Classes")
-                    ),
-                    _is_primary,
                 ),
                 CustomFieldsPanel(),
                 PluginContentPanel("right_page"),
@@ -686,6 +672,50 @@ class DHCPServerPrefixesView(generic.ObjectChildrenView):
 
     def get_children(self, request, parent):
         return parent.subnet_items.restrict(request.user, "view").select_related("prefix", "server")
+
+
+@register_model_view(models.DHCPServer, name="option_data", path="option-data")
+class DHCPServerOptionDataView(generic.ObjectChildrenView):
+    """The server's global option data. A standby takes the primary's, so it has no tab."""
+
+    queryset = models.DHCPServer.objects.all()
+    child_model = models.OptionData
+    table = tables.OptionDataTable
+    filterset = filtersets.OptionDataFilterSet
+    filterset_form = forms.OptionDataFilterForm
+    # Adds a button to the server's edit form, where option data is assigned.
+    template_name = "netbox_dhcp_kea_plugin/dhcpserver_option_data.html"
+    tab = ViewTab(
+        label=_("Global Option Data"),
+        badge=lambda obj: obj.option_data.count(),
+        visible=_is_primary,
+        permission="netbox_dhcp_kea_plugin.view_dhcpserver",
+    )
+
+    def get_children(self, request, parent):
+        return parent.option_data.restrict(request.user, "view").select_related("definition", "vendor_option_space")
+
+
+@register_model_view(models.DHCPServer, name="client_classes", path="client-classes")
+class DHCPServerClientClassesView(generic.ObjectChildrenView):
+    """The client classes assigned to the server. A standby takes the primary's, so it has no tab."""
+
+    queryset = models.DHCPServer.objects.all()
+    child_model = models.ClientClass
+    table = tables.ClientClassTable
+    filterset = filtersets.ClientClassFilterSet
+    filterset_form = forms.ClientClassFilterForm
+    # Adds buttons to add a class to this server and to assign existing ones.
+    template_name = "netbox_dhcp_kea_plugin/dhcpserver_client_classes.html"
+    tab = ViewTab(
+        label=_("Global Client Classes"),
+        badge=lambda obj: obj.client_classes.count(),
+        visible=_is_primary,
+        permission="netbox_dhcp_kea_plugin.view_dhcpserver",
+    )
+
+    def get_children(self, request, parent):
+        return parent.client_classes.restrict(request.user, "view")
 
 
 @register_model_view(models.DHCPServer, name="kea_config", path="kea-config")

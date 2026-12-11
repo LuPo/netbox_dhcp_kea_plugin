@@ -35,7 +35,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - **Shared HA basic-auth credentials** — one optional user/password pair on the relationship, not on each member. It is written onto every peer entry Kea receives, including each server's own, so every member requires the same secret on its HA listener and presents it when dialling its peers. Leaving it blank keeps the HA channel unauthenticated.
 - Protection against orphaned configs — an HA change that would stop a server's subnets, client classes or global options from being served is refused: a primary giving up its role while it holds any, a server holding any joining under a primary as a non-primary member, and a server becoming primary while another member's are the ones being served.
 - **Change primary** — one action on the relationship's page (or one API call) moves everything the primary holds to another member and swaps the two roles. See [Usage — Changing the primary](usage.md#changing-the-primary).
-- A non-primary member's page carries an *HA Standby* badge and has no Subnets tab, and its edit form names the primary its options and classes are managed on.
+- A non-primary member's page carries an *HA Standby* badge and has no *Subnets*, *Global Option Data* or *Global Client Classes* tab, and its edit form names the primary its options and classes are managed on.
 
 ## Hook libraries
 

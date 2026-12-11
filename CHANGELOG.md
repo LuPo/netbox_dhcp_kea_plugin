@@ -37,6 +37,13 @@ The subnet form offers only the additional classes assigned to the subnet's serv
 - Saves from code, such as moving the subnets to a new HA primary, are not checked. A subnet saved before keeps its classes, and its next edit asks for them to be assigned first.
 - The demo data assigns its classes to the servers whose subnets use them.
 
+### Changed — the server's global option data and client classes are tabs
+The server page listed its global option data and client classes in two panels. They are now the *Global Option Data* and *Global Client Classes* tabs, beside *Subnets*, with a count, filters and the usual table controls. The option data tab has a button to the server's edit form, where option data is assigned; the client classes tab has that and *Add Client Class*, which opens the class form with the server already selected. A non-primary HA member has neither tab, as it has no *Subnets* tab.
+
+The warnings on the server page about classes that are never evaluated or that match every client now name those classes. The panel used to mark them with an icon.
+
+*Configuration Summary* and *Reservation Mode Defaults* moved to the right column of the server page, below the warnings and above *Lease Handling*.
+
 ### Added — guide: wireless controller per subnet
 A step-by-step guide in the NetBox UI for sending access points their WLAN controller through option 43, a different controller on different subnets, with a `dhcpd.conf` translation.
 
