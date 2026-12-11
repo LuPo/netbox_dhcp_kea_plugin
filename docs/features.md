@@ -16,25 +16,32 @@ This page is the reference catalogue of every model and capability the plugin ex
 - **Client Classes** — Client classification rules expressed as Kea test expressions.
 - **Subnets** — Link NetBox `Prefix` rows to DHCP subnet configurations with pools and options.
 - **Subnet Pools** — Pool-level configuration attached to a NetBox `IPRange` inside a subnet, optionally class-restricted with its own option data.
+- **Static Reservations** — Explicit host reservations pairing a NetBox `IPAddress` with a `MACAddress`. See [DHCP reservations](#dhcp-reservations).
 - **HA Relationships** — High-availability groupings of DHCP servers (hot-standby, load-balancing, passive-backup).
+- **Hooks and Hook Groups** — Kea hook libraries with their parameters, grouped and assigned to DHCP servers and D2 daemons. See [Hook libraries](#hook-libraries).
 - **Stork Servers** — ISC Stork monitoring server instances (optional, gated by `enable_stork`).
 - **Stork Agent Groups** — Stork agent configurations linking DHCP servers to a Stork monitoring server.
-- **TSIG Keys, D2 Daemons, DDNS Domains, DDNS Policies** — Kea 3.0+ Dynamic DNS modelling (optional, gated by `enable_ddns`).
+- **TSIG Keys, D2 Daemons, DDNS Domains, DDNS Server Overrides, DDNS Policies** — Kea 3.0+ Dynamic DNS modelling (optional, gated by `enable_ddns`).
 
 ## High Availability (HA)
 
 - Modes supported: `hot-standby`, `load-balancing`, `passive-backup`.
 - Per-server roles: `primary`, `secondary`, `standby`, `backup`.
 - HA peer connection is split into discrete fields (address, port, TLS toggle); the full URL is reconstructed automatically for Kea config output.
-- Automatic configuration sync from the primary to all HA peers.
+- One source of configuration — every member of a relationship that has a primary is configured from the primary's subnets, client classes and global options, so the members' generated configurations agree. Without a primary, each member is configured from its own.
 - Subnets and client classes assigned to a non-primary member land on the relationship's primary — in the forms, the REST API and, for subnets, the CSV import. A member of a relationship that has no primary keeps them.
-- HA-aware config generation guarantees consistent output across peers.
-- **PKI identity for peer pinning** — each server carries a `pki_fqdn`, the DNS name its certificate is issued for. The reverse-proxy plan publishes it per peer so each Envoy pins exactly the peers in its own relationship by SAN, which is what keeps one HA cluster from accepting another's members. Chosen from a netbox-plugin-dns record when that plugin is installed, typed otherwise.
+- **PKI identity for peer pinning** — each server carries a `pki_fqdn`, the DNS name its certificate is issued for. The reverse-proxy plan publishes it per peer so each Envoy pins exactly the peers in its own relationship by SAN, which is what keeps one HA cluster from accepting another's members. Chosen from a netbox-plugin-dns record when `enable_netbox_dns` is on, typed otherwise.
 - **Relationship-level reverse proxy** — one toggle turns on the local Envoy sidecar pattern for every member (KEA binds loopback and dials local egress ports; the proxy owns TLS in both directions, so KEA never holds a certificate). It is deliberately all-or-nothing: a partly-proxied cluster cannot form an HA channel. Each server still sets its own **HA egress base port**, since loopback port availability is per host.
 - **Shared HA basic-auth credentials** — one optional user/password pair on the relationship, not on each member. It is written onto every peer entry Kea receives, including each server's own, so every member requires the same secret on its HA listener and presents it when dialling its peers. Leaving it blank keeps the HA channel unauthenticated.
-- Protection against orphaned configs — the primary cannot be deleted or demoted while subnets and client classes reference it.
-- Easy primary migration when promoting a former secondary.
-- UI hides config-management controls on non-primary peers.
+- Protection against orphaned configs — an HA change that would stop a server's subnets, client classes or global options from being served is refused: a primary giving up its role while it holds any, a server holding any joining under a primary as a non-primary member, and a server becoming primary while another member's are the ones being served.
+- **Change primary** — one action on the relationship's page (or one API call) moves everything the primary holds to another member and swaps the two roles. See [Usage — Changing the primary](usage.md#changing-the-primary).
+- A non-primary member's page carries an *HA Standby* badge and has no Subnets tab, and its edit form names the primary its options and classes are managed on.
+
+## Hook libraries
+
+- **Hooks** — one row per Kea hook library: its file name, the Kea processes that may load it, and optional parameters as a JSON object. The standard Kea libraries are created when the plugin is installed; the form lets you change only the parameters and tags of those. A custom hook takes a file name or a full path.
+- **Hook Groups** — a set of hooks and the directory they are installed in (`library_path`, `/usr/lib64/kea/hooks` by default), assigned to DHCP servers and, for `kea-dhcp-ddns` hooks such as GSS-TSIG, to D2 daemons. A server's `hooks-libraries` holds the hooks of its groups that `kea-dhcp4` may load, each library once.
+- **HA libraries are added for you** — a member of an HA relationship gets `libdhcp_lease_cmds.so` and `libdhcp_ha.so`, the latter with the relationship's `high-availability` parameters, without either being in a group. Their directory follows the server's hook groups: the group that lists the library, else the one directory all its groups share, else `/usr/lib64/kea/hooks`.
 
 ## Control sockets
 

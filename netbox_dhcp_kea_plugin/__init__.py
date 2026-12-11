@@ -2,7 +2,7 @@
 
 __author__ = """Łukasz Polański"""
 __email__ = "wookasz@gmail.com"
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 
 
 from netbox.plugins import PluginConfig
@@ -28,10 +28,9 @@ class DHCPKEAConfig(PluginConfig):
         "menu_name": "DHCP KEA",
         "enable_stork": True,
         "enable_netbox_dns": False,
-        # Zone suffixes the internal PKI will issue certificates for. Purely
-        # advisory: a pki_fqdn outside these logs a warning, never blocks a save,
-        # because the issuable list lives with the CA and changes independently.
-        # Empty (the default) disables the check.
+        # Zone suffixes the internal PKI will issue certificates for. When set, a
+        # pki_fqdn outside them is refused on save, and the DNS record picker only
+        # offers records in these zones. Empty (the default) disables the check.
         "pki_allowed_zone_suffixes": [],
         "enable_ddns": False,
         "ddns_secret_backend": "plaintext",

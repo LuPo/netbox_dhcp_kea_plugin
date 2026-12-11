@@ -1,5 +1,6 @@
 """Object detail panels, one per model, in the style of NetBox's own ``<app>/ui/panels.py``."""
 
+from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
@@ -147,6 +148,36 @@ class ExportAction(PanelAction):
 
     def get_context(self, context):
         return {**super().get_context(context), "url": f"?export={self.export_name}"}
+
+
+class ChangePrimaryAction(PanelAction):
+    """A button to the HA relationship's change-primary page, shown when there is a primary to change."""
+
+    template_name = "ui/actions/link.html"
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("label", _("Change primary"))
+        kwargs.setdefault("button_icon", "swap-horizontal")
+        kwargs.setdefault(
+            "permissions",
+            [
+                "netbox_dhcp_kea_plugin.change_dhcpharelationship",
+                "netbox_dhcp_kea_plugin.change_dhcpserver",
+            ],
+        )
+        super().__init__(**kwargs)
+
+    def get_context(self, context):
+        url = reverse(
+            "plugins:netbox_dhcp_kea_plugin:dhcpharelationship_change_primary",
+            kwargs={"pk": context["object"].pk},
+        )
+        return {**super().get_context(context), "url": url}
+
+    def render(self, context):
+        if not context["object"].primary_candidates().exists():
+            return ""
+        return super().render(context)
 
 
 class HookPanel(AttributesPanel):

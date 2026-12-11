@@ -52,6 +52,7 @@ from .serializers import (
     DDNSServerOverrideSerializer,
     DHCPHARelationshipSerializer,
     DHCPServerSerializer,
+    HAChangePrimarySerializer,
     HookGroupSerializer,
     HookSerializer,
     OptionDataSerializer,
@@ -276,8 +277,8 @@ class PrefixRelayConfigView(APIView):
     """
     Lookup DHCP relay configuration by prefix.
 
-    GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.0.0/24
-    GET /api/plugins/netbox-dhcp-kea-plugin/relay-config/?prefix=10.0.0.0/24&vrf=CustomerA
+    GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.0.0/24
+    GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.0.0/24&vrf=CustomerA
 
     Query Parameters:
         prefix (required): The prefix in CIDR notation (e.g., 10.0.0.0/24)
@@ -346,6 +347,36 @@ class DHCPHARelationshipViewSet(NetBoxModelViewSet):
     queryset = DHCPHARelationship.objects.prefetch_related("servers")
     serializer_class = DHCPHARelationshipSerializer
     filterset_class = filtersets.DHCPHARelationshipFilterSet
+
+    @action(detail=True, methods=["patch"], url_path="change-primary")
+    def change_primary(self, request, pk=None):
+        """Make another member the primary of this relationship, in one step.
+
+        PATCH body: ``new_primary`` (DHCP server id). The current primary's subnets,
+        client classes and global option data move to it, and the two servers swap
+        roles. Nothing changes if any part of it is refused.
+
+        PATCH rather than POST, so that it takes the ``change`` permission on the
+        relationship; ``change`` on DHCP servers is required as well.
+
+        Returns the relationship and, as ``moved``, how many objects of each kind moved.
+        """
+        if not request.user.has_perm("netbox_dhcp_kea_plugin.change_dhcpserver"):
+            raise PermissionDenied("Changing the primary changes two servers' roles: change_dhcpserver is required.")
+
+        relationship = self.get_object()
+        in_serializer = HAChangePrimarySerializer(data=request.data)
+        in_serializer.is_valid(raise_exception=True)
+
+        try:
+            moved = relationship.change_primary(in_serializer.validated_data["new_primary"])
+        except DjangoValidationError as exc:
+            return Response({"errors": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Read again: the prefetched members still carry their old roles
+        relationship = DHCPHARelationship.objects.prefetch_related("servers").get(pk=relationship.pk)
+        out = DHCPHARelationshipSerializer(relationship, context={"request": request})
+        return Response({"moved": moved, "relationship": out.data})
 
 
 class StorkServerViewSet(NetBoxModelViewSet):

@@ -1,0 +1,45 @@
+{% extends 'generic/confirmation_form.html' %}
+{% load form_helpers %}
+{% load i18n %}
+
+{% block title %}{% trans "Change primary" %}: {{ object }}{% endblock %}
+
+{% block confirmation_title %}{% trans "Change primary" %}{% endblock %}
+
+{% block message %}
+  {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">
+      <i class="mdi mdi-alert"></i>
+      <div>
+        <ul class="mb-0">
+          {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  {% endif %}
+  {% if primary %}
+    <p>
+      {% blocktrans trimmed with primary=primary.name relationship=object.name %}
+        <strong>{{ primary }}</strong> is the primary of <strong>{{ relationship }}</strong>. The member
+        chosen below takes over as primary, and {{ primary }} takes that member's role.
+      {% endblocktrans %}
+    </p>
+    <p>
+      {% blocktrans trimmed with primary=primary.name %}
+        Everything {{ primary }} holds moves to the new primary:
+      {% endblocktrans %}
+    </p>
+    <ul>
+      <li>{% blocktrans trimmed with count=subnet_count %}{{ count }} subnet(s){% endblocktrans %}</li>
+      <li>{% blocktrans trimmed with count=client_class_count %}{{ count }} client class(es){% endblocktrans %}</li>
+      <li>{% blocktrans trimmed with count=option_data_count %}{{ count }} global option data{% endblocktrans %}</li>
+    </ul>
+    {% render_field form.new_primary %}
+  {% else %}
+    <p>
+      {% blocktrans trimmed with relationship=object.name %}
+        <strong>{{ relationship }}</strong> has no primary to change. Set a member's role to Primary instead.
+      {% endblocktrans %}
+    </p>
+  {% endif %}
+{% endblock %}

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-10)
 
 ### Added — the REST API can attach option data and servers to a client class
 A class created through the API could only get its options and its servers in the UI: `option_data` on `client-classes/` was read-only and `servers` was missing.
@@ -16,6 +16,19 @@ A class created through the API could only get its options and its servers in th
 - **`option_data`** takes a list of option data IDs and still returns the full objects. As in the forms, no two option data may have the same space and code.
 - **`ip_range`** on `subnet-pools/` takes an IP range ID. The range has to be a child of the subnet's prefix, and a range that already has a pool is refused.
 - The checks on the restricting class are the ones the forms run: it cannot also be among the additional classes, and one with "only in additional list" enabled has to be reachable.
+
+### Added — an HA relationship's primary can be changed in one step
+A primary cannot give up its role while it holds subnets, client classes or global options, and nothing can be assigned to a non-primary member, so there was no way to change the primary once it held anything. The refusal pointed to a "Migrate Configs to New Primary" action that did not exist.
+
+- **Change primary** on the HA relationship's page (in the *HA Servers* panel) picks another member. Everything the primary holds moves to it, and the two servers swap roles: the former primary takes the role the new one had. It is done as a whole or not at all.
+- **REST API:** `PATCH ha-relationships/{id}/change-primary/` with `{"new_primary": <server id>}` does the same and returns the relationship with a count of what moved.
+- Both need the `change` permission on the HA relationship and on DHCP servers.
+
+### Fixed — HA changes could silently drop a server's subnets from every configuration
+The members of a relationship that has a primary are configured from the primary's subnets, client classes and global options; without a primary, each member is configured from its own. Only a primary giving up its role was checked against that. Two more changes are now refused when they would stop objects from being served, with a message that says what to move where:
+
+- **Joining under a primary:** a server that holds any cannot join a relationship that has a primary as standby, secondary or backup. A relationship with no primary yet still takes it.
+- **Becoming primary:** a server cannot be made primary while the relationship's primary holds any (use *Change primary*), or, in a relationship with no primary, while another member still does.
 
 ### Fixed — a class could not move between "client class" and "evaluate additional classes" in one save
 Making a class the restricting class of a subnet or pool while removing it from the additional classes was refused, because the check looked at the additional classes stored before the save. It took two saves. The check now uses the classes being saved, in the forms and in the REST API.
@@ -35,6 +48,12 @@ A server's configuration had one global `vendor-encapsulated-options` definition
 
 ### Fixed — an empty user context turned into "null" and could not be saved
 The JSON fields in the forms (a server's DDNS user context, the user context of client classes, subnets and DDNS domains, and hook parameters) used Django's plain JSON field. It showed an empty value as the text `null`, and when the DHCP server form re-rendered itself — after changing the control socket type — it fed that text back and quoted it into the JSON string `"null"`. Saving then failed with "User context must be a JSON object, not JSONString". They now use NetBox's JSON field: empty shows blank, and a value survives a re-render unchanged.
+
+### Development — dependencies updated
+- CI runs the tests against NetBox 4.7.7.
+- The `test` extra asks for pytest 9 and pytest-cov 7, the versions the suite runs on.
+- `pre-commit` is pinned to 4.7.0 and `check-manifest` to 0.51; the ruff hook is at v0.17.7.
+- `uv.lock` is refreshed, and the docs workflow uses the same action releases as the other two.
 
 ## 0.12.0 (2026-11-25)
 

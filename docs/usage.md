@@ -12,9 +12,9 @@ description: Task-oriented walkthroughs — quick start, relay configuration, Ke
 3. **Configure control sockets** *(optional)* — Enable HTTP and/or Unix control sockets on DHCP servers.
 4. **Configure Stork** *(optional)* — Set up Stork servers and agent groups for monitoring.
 5. **Define options** — Create option definitions for vendor-specific options, or use standard DHCP options.
-6. **Create option data** — Define option values to apply to client classes or prefixes. See [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md) for the right attachment scope.
+6. **Create option data** — Define option values to apply to servers, client classes, subnets or pools. See [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md) for the right attachment scope.
 7. **Set up client classes** — Configure client classification rules with Kea test expressions.
-8. **Configure prefixes** — Link NetBox Prefixes to DHCP servers with pools and options.
+8. **Create subnets** — Link NetBox prefixes to DHCP servers, with pools and options.
 
 ## Relay configuration
 
@@ -112,7 +112,8 @@ The endpoint returns a complete `Dhcp4` dictionary including:
 - Global options
 - Client class definitions
 - Subnet configurations with pools
-- Host reservations (auto-discovered from NetBox IP assignments with MAC addresses)
+- Host reservations (auto-discovered from NetBox IP assignments with MAC addresses, merged with explicit static reservations)
+- Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
 - DDNS keys (`dhcp-ddns` block + `ddns-*` overrides) when `enable_ddns` is on and the server has a `d2_daemon` and/or `ddns_policy` set
@@ -136,6 +137,40 @@ When creating or updating DHCP servers via the API, HA peer connection details a
 - `ha_address` and `ctrl_socket_http_address` must be valid IP addresses when provided.
 - `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled.
 
+### Changing the primary
+
+The members of an HA relationship are all configured from the primary's subnets, client classes and global options. That is why a primary cannot simply be given another role while it holds any, why another member cannot be made primary beside it, and why nothing can be assigned to a standby in advance.
+
+To hand the role over, open the HA relationship and use **Change primary** in the *HA Servers* panel. Pick the member that takes over; the page lists what will move. On confirmation:
+
+- every subnet, client class and global option data of the primary moves to the new primary;
+- the two servers swap roles — the former primary takes the role the new one had (standby, secondary or backup).
+
+It is done as a whole or not at all: if either server fails validation, nothing changes. The button appears once the relationship has a primary and at least one other member, and needs the `change` permission on the HA relationship and on DHCP servers.
+
+The same through the API:
+
+```bash
+curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/3/change-primary/ \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "new_primary": 8
+      }'
+```
+
+The answer is the relationship, with `moved` counting what changed hands:
+
+```json
+{
+  "moved": { "prefixes": 42, "client_classes": 5, "options": 3 },
+  "relationship": { "id": 3, "name": "site-a", "…": "…" }
+}
+```
+
+!!! note "Deploy both members afterwards"
+    The change is made in NetBox only. Both servers' generated configurations change — each names the other's role — so deploy both.
+
 ### HA reverse proxy
 
 `ha_proxy_enabled` is a field on **`DHCPHARelationship`**, not on the individual servers. When it is on, every member's rendered peer list is all-loopback: its own entry binds `127.0.0.1:<ha_port>`, and each peer entry points at a local egress port the proxy forwards from. No `trust-anchor` / `cert-file` / `key-file` is ever emitted, because KEA speaks plain HTTP in both directions and the proxy owns TLS.
@@ -158,6 +193,7 @@ Each server keeps its own `ha_egress_base_port` (default `18080`) — one consec
   "internal_address": "127.0.0.1",
   "internal_port": 8080,
   "ctrl_port": 8000,
+  "exporter_port": null,
   "peers": [
     {
       "name": "kea-b",
@@ -200,7 +236,7 @@ It is published per peer in the `ha_proxy` plan as `peers[].fqdn` (and as `peers
 
 **Normalisation.** The value is stored lower-case with any trailing dot stripped, on every path in — the form, the API, an import. A DNS record's absolute `kea-a01.example.net.` and a typed `Kea-A01.Example.NET` therefore produce one pin, not two that differ by a dot or by case.
 
-**Bound to a DNS record, when the DNS plugin is present.** With [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns) installed and `enable_netbox_dns` on, the server form shows a **PKI DNS record** picker (unmanaged `A` / `AAAA` / `CNAME` records) *instead of* the text field, and the chosen record is recorded in `pki_record_id`. That binding is enforced:
+**Bound to a DNS record, with the DNS integration on.** With `enable_netbox_dns` on, the server form shows a **PKI DNS record** picker (active, unmanaged `A` / `AAAA` / `CNAME` records of [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns)) *instead of* the text field, and the chosen record is recorded in `pki_record_id`. That binding is enforced:
 
 | Action | Result |
 |---|---|
@@ -208,11 +244,11 @@ It is published per peer in the `ha_proxy` plan as `peers[].fqdn` (and as `peers
 | Delete the DHCP server | The bound record is deleted with it, unless another server is bound to the same one. |
 | Rename the bound record | `pki_fqdn` is re-derived, so the published pin cannot drift from the certificate. |
 
-The binding is a soft reference rather than a database foreign key, because a real FK would make netbox-plugin-dns mandatory for every installation. The integrity above is supplied by signals that are only connected when the DNS plugin is importable.
+The binding is a soft reference rather than a database foreign key, so the integrity above is supplied by signals, not by the database.
 
-!!! tip "Without netbox-plugin-dns"
+!!! tip "With the DNS integration off"
 
-    The plugin stays fully usable: the form shows `pki_fqdn` as a plain text field and the stored string is authoritative. Nothing is bound, so nothing is protected or cascaded — a typed name is just a name.
+    With `enable_netbox_dns` off, the form shows `pki_fqdn` as a plain text field and the stored string is authoritative. Nothing is bound, so nothing is protected or cascaded — a typed name is just a name.
 
 !!! note "Restricting to your issuable zones"
 
@@ -223,7 +259,7 @@ The binding is a soft reference rather than a database foreign key, because a re
 
     Adding a zone to your CA means adding it here too.
 
-The server detail page shows the **PKI FQDN**, linked to its DNS record when one is bound. With the DNS integration on, a name that is *not* bound is shown as plain text with an **unbound** marker — the form binds every name it sets, so an unbound one arrived by another route (the API, an import, or before the integration was enabled). Without the integration every name is unbound, so no marker is shown. It also shows a **warning banner** when the identity has no matching unmanaged DNS record in NetBox, or when that record is not active. That one is advisory and never blocks a save: netbox-plugin-dns is optional, and the record may legitimately live in DNS that NetBox does not manage.
+The server detail page shows the **PKI FQDN**, linked to its DNS record when one is bound. With the DNS integration on, a name that is *not* bound is shown as plain text with an **unbound** marker — the form binds every name it sets, so an unbound one arrived by another route (the API, an import, or before the integration was enabled). Without the integration every name is unbound, so no marker is shown. It also shows a **warning banner** when the identity has no matching unmanaged DNS record in NetBox, or when that record is not active. That one is advisory and never blocks a save: the record may legitimately live in DNS that NetBox does not manage.
 
 ### HA basic-auth fields on DHCPHARelationship
 
@@ -279,7 +315,7 @@ A reference needs no permission: it is not a secret.
 | Field | Meaning |
 |---|---|
 | `endpoint_type` | `dns` (default) or `ip` — how agents address this server. |
-| `endpoint_record_id` | The netbox-plugin-dns record the name is bound to, when that plugin is installed. |
+| `endpoint_record_id` | The netbox-plugin-dns record the name is bound to, with `enable_netbox_dns` on. |
 | `endpoint_fqdn` | The name agents dial. Derived from the bound record; normalised lower-case with any trailing dot stripped. |
 
 With `endpoint_type: dns` the name is taken from the bound record, falling back to the `dns_name` on the IPAM address. That fallback keeps existing deployments working, but it is deliberately the *second* choice: IPAM's `dns_name` records the **host**, which is not necessarily the **service** name the certificate was issued for. Preferring it silently is how a URL that looks correct fails verification.
@@ -535,7 +571,7 @@ The config endpoints respond with `text/plain`, so Ansible's `ansible.builtin.ur
     url: "https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/1/config/?server=5"
     headers:
       Accept: "text/plain"
-      Authorization: "Token {{ netbox_token }}"
+      Authorization: "Bearer {{ netbox_token }}"
     return_content: yes
   register: stork_agent_env
 
@@ -554,7 +590,7 @@ per-prefix lock (see [Features — Allocate-and-reserve provisioning](features.m
 
 ```bash
 curl -s https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/ \
-  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
         "subnet": 12,
@@ -616,10 +652,14 @@ Responses:
 | `/api/plugins/netbox_dhcp_kea_plugin/client-classes/` | Client classifications |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnets/` | Subnet configurations |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/` | Relay config for a subnet |
+| `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/pools/` | Pool configurations of a subnet |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnet-pools/` | Subnet-pool configurations |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/` | Explicit host reservations (CRUD) |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |
 | `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/` | HA relationships |
+| `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/{id}/change-primary/` | Hand the primary role to another member (`PATCH`) |
+| `/api/plugins/netbox_dhcp_kea_plugin/hooks/` | Hook libraries |
+| `/api/plugins/netbox_dhcp_kea_plugin/hook-groups/` | Hook groups |
 | `/api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=…` | Lookup relay config by prefix |
 | `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/` | Stork server management *(if `enable_stork`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/stork-servers/{id}/config/` | Stork server env file *(if `enable_stork`)* |
@@ -629,10 +669,14 @@ Responses:
 | `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/kea-config/` | Generate `kea-dhcp-ddns.conf` for a remote D2 daemon *(if `enable_ddns`; local daemons are served per server)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/tsig-keys/` | TSIG keys *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/ddns-domains/` | DDNS domains *(if `enable_ddns`)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/ddns-server-overrides/` | DDNS server overrides *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/ddns-policies/` | DDNS policies *(if `enable_ddns`)* |
 
 !!! note
     Stork API endpoints are only available when `enable_stork: True` in plugin settings; DDNS API endpoints only when `enable_ddns: True`.
+
+!!! note "API tokens"
+    The examples on this page send a v2 token, `Authorization: Bearer nbt_<key>.<token>`. A legacy v1 token is sent as `Authorization: Token <token>`; NetBox deprecated those in 4.6.
 
 ### Writing related objects
 
@@ -661,7 +705,7 @@ For example, to make a subnet evaluate a delivery class (see [Guides — Class-c
 
 ```bash
 curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/subnets/12/ \
-  -H "Authorization: Token $NETBOX_TOKEN" \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
         "evaluate_additional_classes": [7]
