@@ -1480,6 +1480,7 @@ class SubnetForm(NetBoxModelForm):
     client_class = DynamicModelChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
+        query_params={"server_id": "$server"},
         help_text="Client class that restricts which clients can use this subnet (KEA client-class)",
     )
     evaluate_additional_classes = DynamicModelMultipleChoiceField(
@@ -1836,12 +1837,14 @@ class SubnetPoolForm(NetBoxModelForm):
     client_class = DynamicModelChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
+        query_params={"subnet_id": "$subnet"},
         help_text="Client class that restricts which clients can use this pool (KEA client-class)",
     )
     evaluate_additional_classes = DynamicModelMultipleChoiceField(
         queryset=ClientClass.objects.all(),
         required=False,
         query_params={
+            "subnet_id": "$subnet",
             "only_in_additional_list": "True",
         },
         help_text="Additional client classes to evaluate for clients in this pool (KEA evaluate-additional-classes)",

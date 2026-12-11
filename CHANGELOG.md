@@ -29,6 +29,17 @@ The command now runs in one transaction, so a run that stops on an error saves n
 ### Fixed — a dry run of the demo data command saved some objects
 `--dry-run` still created the demo tag, a manufacturer, a cluster type and a cluster, the management prefix and a service template. A dry run is now rolled back, so it saves nothing.
 
+### Fixed — a subnet or pool could use a client class its server doesn't have
+The subnet form offers only the additional classes assigned to the subnet's server, but the REST API, CSV import and bulk edit took any class. The server's configuration then used a class missing from the server's client classes. A subnet's or pool's `client_class` and `evaluate_additional_classes` now have to be classes assigned to the subnet's server (for an HA pair, its primary). Any other is refused, naming the class and the server; the REST API answers `400`.
+
+- The subnet's client class and the pool's classes are now offered from the server's classes too.
+- `client-classes/` takes `subnet_id`, which lists the classes of that subnet's server.
+- Saves from code, such as moving the subnets to a new HA primary, are not checked. A subnet saved before keeps its classes, and its next edit asks for them to be assigned first.
+- The demo data assigns its classes to the servers whose subnets use them.
+
+### Added — guide: wireless controller per subnet
+A step-by-step guide in the NetBox UI for sending access points their WLAN controller through option 43, a different controller on different subnets, with a `dhcpd.conf` translation.
+
 ### Added — the REST API can create option definitions in a vendor option space, and option data
 Vendor options could only be entered in the UI or by CSV import: `vendor_option_space` on `option-definitions/` was read-only, and on `option-data/` so were `definition`, `vendor_option_space` and `data`, which left nothing to create an option data from.
 

@@ -16,6 +16,7 @@ nav = [
   { "Guides" = [
       "guides/index.md",
       { "Class-conditional option delivery" = "guides/class-conditional-option-delivery.md" },
+      { "Wireless controller per subnet" = "guides/wireless-controller-per-subnet.md" },
   ] },
   { "Contributing" = "contributing.md" },
   { "Changelog" = "changelog.md" },

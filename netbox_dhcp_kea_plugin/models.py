@@ -87,6 +87,49 @@ def validate_restricting_class_not_additional(instance):
         )
 
 
+def validate_classes_assigned_to_server(instance, server):
+    """A subnet's or pool's client classes must be classes of its DHCP server.
+
+    A server's client classes are the ones assigned to it (the class's Servers field); for an
+    HA pair, to its primary. The subnet and pool forms offer only those, and a class used
+    anywhere else would be in the generated configuration without being one of the server's.
+
+    Checked for changes made through a form, CSV import, bulk edit or the REST API, which
+    leave the submitted many-to-many values on the instance as ``_m2m_values``. Saves from
+    code, such as moving subnets to a new HA primary, are not checked.
+    """
+    if not hasattr(instance, "_m2m_values") or server is None:
+        return
+    primary = server.get_ha_primary() or server
+    hint = f"Assign it to {primary} first (the class's Servers field): a subnet or pool uses its server's classes."
+
+    submitted = instance._m2m_values.get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    errors = {}
+    if instance.client_class_id and not primary.client_classes.filter(pk=instance.client_class_id).exists():
+        errors["client_class"] = (
+            f"Client class '{instance.client_class}' is not assigned to DHCP server '{primary}'. {hint}"
+        )
+    missing = primary.client_classes.model.objects.filter(pk__in=additional_ids).exclude(servers=primary)
+    names = sorted(missing.values_list("name", flat=True))
+    if names:
+        listed = ", ".join(f"'{name}'" for name in names)
+        noun = "Client class" if len(names) == 1 else "Client classes"
+        verb = "is" if len(names) == 1 else "are"
+        errors["evaluate_additional_classes"] = (
+            f"{noun} {listed} {verb} not assigned to DHCP server '{primary}'. {hint}"
+        )
+    if errors:
+        raise ValidationError(errors)
+
+
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -3061,6 +3104,7 @@ class Subnet(NetBoxModel):
                 )
 
         validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.server if self.server_id else None)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -3811,6 +3855,7 @@ class SubnetPool(NetBoxModel):
                     )
 
         validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.subnet.server if self.subnet_id else None)
 
     def apply_to_pool_dict(self, pool_dict):
         """Merge this SubnetPool's configuration into a KEA pool dictionary.

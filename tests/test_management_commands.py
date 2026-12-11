@@ -791,7 +791,13 @@ class TestGenerateKeaDemoDataDestination:
         assert not Subnet.objects.filter(server=standby).exists()
         primary_classes = set(primary.client_classes.values_list("name", flat=True))
         assert {"Demo-Per-Relay-Circuit", "Demo-Guest-Short-Lease"} <= primary_classes
-        assert not primary.client_classes.filter(only_in_additional_list=True).exists()
+        # Every class the subnets and pools use is one of the primary's, as the forms require
+        for subnet in Subnet.objects.filter(server=primary):
+            used = set(subnet.evaluate_additional_classes.all())
+            for pool in subnet.subnet_pools.all():
+                used.update(pool.evaluate_additional_classes.all())
+                used.update([pool.client_class] if pool.client_class else [])
+            assert used <= set(primary.client_classes.all())
         primary_options = set(primary.option_data.values_list("distinctive_name", flat=True))
         assert {"demo-dns-servers-from-ipam", "demo-ntp-servers-from-ipam"} <= primary_options
         # The destination itself is not demo data

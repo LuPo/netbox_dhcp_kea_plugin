@@ -27,11 +27,19 @@ def subnet(subnet_factory):
 
 
 @pytest.fixture
-def delivery_class(client_class_factory):
-    """A class evaluated only where a subnet or pool lists it."""
+def client_class(client_class, subnet):
+    """The conftest class, assigned to the subnet's server: a subnet uses its server's classes."""
+    client_class.servers.add(subnet.server)
+    return client_class
+
+
+@pytest.fixture
+def delivery_class(client_class_factory, subnet):
+    """A class evaluated only where a subnet or pool lists it, assigned to the subnet's server."""
     cc = client_class_factory(name="delivery-class")
     cc.only_in_additional_list = True
     cc.save()
+    cc.servers.add(subnet.server)
     return cc
 
 
@@ -83,11 +91,14 @@ def test_subnet_create_sets_both_class_fields(
 ):
     from netbox_dhcp_kea_plugin.models import Subnet
 
+    server = dhcp_server_factory()
+    client_class.servers.add(server)
+    delivery_class.servers.add(server)
     resp = api_client.post(
         reverse(SUBNET_LIST_URL),
         {
             "prefix": prefix_factory().pk,
-            "server": dhcp_server_factory().pk,
+            "server": server.pk,
             "client_class": client_class.pk,
             "evaluate_additional_classes": [delivery_class.pk],
         },
@@ -109,6 +120,7 @@ def test_subnet_update_sets_replaces_and_clears_additional_classes(
     api_client, subnet, delivery_class, client_class_factory
 ):
     other = client_class_factory(name="other-delivery-class")
+    other.servers.add(subnet.server)
     url = reverse(SUBNET_DETAIL_URL, args=[subnet.pk])
 
     resp = api_client.patch(url, {"evaluate_additional_classes": [delivery_class.pk]}, format="json")
@@ -564,3 +576,130 @@ def test_subnet_form_on_standby_lands_on_primary(ha_pair, prefix_factory):
 
     assert form.is_valid(), form.errors
     assert form.cleaned_data["server"] == primary
+
+
+# --- A subnet or pool uses its server's classes ---
+
+
+def test_subnet_refuses_additional_class_not_on_its_server(api_client, subnet, client_class_factory):
+    elsewhere = client_class_factory(name="not-on-this-server")
+    elsewhere.only_in_additional_list = True
+    elsewhere.save()
+
+    resp = api_client.patch(
+        reverse(SUBNET_DETAIL_URL, args=[subnet.pk]),
+        {"evaluate_additional_classes": [elsewhere.pk]},
+        format="json",
+    )
+
+    assert resp.status_code == 400, resp.content
+    message = str(resp.json()["evaluate_additional_classes"])
+    assert "'not-on-this-server' is not assigned to DHCP server" in message
+    assert subnet.server.name in message
+    assert not subnet.evaluate_additional_classes.exists()
+
+    # Assigned to the server, the same write goes through
+    elsewhere.servers.add(subnet.server)
+    resp = api_client.patch(
+        reverse(SUBNET_DETAIL_URL, args=[subnet.pk]),
+        {"evaluate_additional_classes": [elsewhere.pk]},
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+
+
+def test_subnet_refuses_restricting_class_not_on_its_server(api_client, subnet, client_class_factory):
+    elsewhere = client_class_factory(name="not-on-this-server")
+
+    resp = api_client.patch(
+        reverse(SUBNET_DETAIL_URL, args=[subnet.pk]),
+        {"client_class": elsewhere.pk},
+        format="json",
+    )
+
+    assert resp.status_code == 400, resp.content
+    assert "is not assigned to DHCP server" in str(resp.json()["client_class"])
+
+
+def test_subnet_create_refuses_class_not_on_its_server(api_client, dhcp_server_factory, prefix_factory, client_class):
+    other_server = dhcp_server_factory()
+
+    resp = api_client.post(
+        reverse(SUBNET_LIST_URL),
+        {"prefix": prefix_factory().pk, "server": other_server.pk, "client_class": client_class.pk},
+        format="json",
+    )
+
+    assert resp.status_code == 400, resp.content
+    assert "is not assigned to DHCP server" in str(resp.json()["client_class"])
+
+
+def test_pool_refuses_classes_not_on_its_subnets_server(api_client, pool, client_class_factory):
+    restricting = client_class_factory(name="restricting-elsewhere")
+    additional = client_class_factory(name="additional-elsewhere")
+
+    resp = api_client.patch(
+        reverse(POOL_DETAIL_URL, args=[pool.pk]),
+        {"client_class": restricting.pk, "evaluate_additional_classes": [additional.pk]},
+        format="json",
+    )
+
+    assert resp.status_code == 400, resp.content
+    assert "'restricting-elsewhere' is not assigned" in str(resp.json()["client_class"])
+    assert "'additional-elsewhere' is not assigned" in str(resp.json()["evaluate_additional_classes"])
+
+
+def test_subnet_on_an_ha_pair_uses_the_primarys_classes(api_client, ha_pair, prefix_factory, client_class):
+    primary, standby = ha_pair
+    client_class.servers.add(primary)
+
+    resp = api_client.post(
+        reverse(SUBNET_LIST_URL),
+        {"prefix": prefix_factory().pk, "server": standby.pk, "client_class": client_class.pk},
+        format="json",
+    )
+
+    assert resp.status_code == 201, resp.content
+    assert resp.json()["server"]["id"] == primary.pk
+
+
+def test_subnet_form_refuses_class_not_on_its_server(subnet, client_class_factory):
+    from netbox_dhcp_kea_plugin.forms import SubnetForm
+
+    elsewhere = client_class_factory(name="not-on-this-server")
+    form = SubnetForm(
+        data={
+            "prefix": subnet.prefix.pk,
+            "server": subnet.server.pk,
+            "valid_lifetime": subnet.valid_lifetime,
+            "max_lifetime": subnet.max_lifetime,
+            "routers_option_offset": subnet.routers_option_offset,
+            "evaluate_additional_classes": [elsewhere.pk],
+        },
+        instance=subnet,
+    )
+
+    assert not form.is_valid()
+    assert "is not assigned to DHCP server" in str(form.errors["evaluate_additional_classes"])
+
+
+def test_a_save_from_code_is_not_checked(subnet, client_class_factory):
+    """Moving subnets to a new HA primary and the like save subnets without a form."""
+    elsewhere = client_class_factory(name="not-on-this-server")
+
+    subnet.client_class = elsewhere
+    subnet.save()
+
+    subnet.refresh_from_db()
+    assert subnet.client_class == elsewhere
+
+
+def test_class_filter_by_subnet_gives_the_servers_classes(subnet, client_class, client_class_factory):
+    from netbox_dhcp_kea_plugin.filtersets import ClientClassFilterSet
+    from netbox_dhcp_kea_plugin.models import ClientClass
+
+    client_class_factory(name="not-on-this-server")
+
+    found = ClientClassFilterSet({"subnet_id": subnet.pk}, queryset=ClientClass.objects.all()).qs
+
+    assert list(found) == [client_class]

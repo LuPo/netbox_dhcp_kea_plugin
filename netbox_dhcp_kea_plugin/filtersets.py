@@ -195,10 +195,21 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
         queryset=DHCPServer.objects.all(),
         label="Server",
     )
+    # The classes a pool of this subnet can use: those of the subnet's server
+    subnet_id = django_filters.ModelChoiceFilter(
+        queryset=Subnet.objects.all(),
+        method="filter_subnet",
+        label="Server of subnet",
+    )
 
     class Meta:
         model = ClientClass
-        fields = ["id", "name", "only_in_additional_list", "template_test", "server_id"]
+        fields = ["id", "name", "only_in_additional_list", "template_test", "server_id", "subnet_id"]
+
+    def filter_subnet(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(servers=value.server.get_ha_primary() or value.server)
 
     def search(self, queryset, name, value):
         if not value.strip():

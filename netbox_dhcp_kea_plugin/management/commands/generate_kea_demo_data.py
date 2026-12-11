@@ -1927,6 +1927,26 @@ class Command(BaseCommand):
             if self.save_validated(second, f"reservation flags of {second}"):
                 self.stdout.write(f"  {second}: reservations in subnet, in-pool reservations allowed (overrides)")
 
+    def assign_subnet_classes_to_servers(self, dhcp_subnets, dry_run=False):
+        """Assign every class a demo subnet or its pools use to the subnet's server.
+
+        The forms and the REST API accept only the server's classes on a subnet or pool, so
+        demo data that lists others could not be edited there.
+        """
+        if dry_run:
+            return
+        for subnet in dhcp_subnets:
+            server = subnet.server.get_ha_primary() or subnet.server
+            used = set(subnet.evaluate_additional_classes.all())
+            if subnet.client_class:
+                used.add(subnet.client_class)
+            for pool in subnet.subnet_pools.all():
+                used.update(pool.evaluate_additional_classes.all())
+                if pool.client_class:
+                    used.add(pool.client_class)
+            for client_class in used:
+                client_class.servers.add(server)
+
     def create_static_reservations(self, dhcp_subnets, demo_tag, dry_run=False):
         """Create static reservations in the first two demo subnets, below their pools.
 
@@ -2331,6 +2351,7 @@ class Command(BaseCommand):
 
         self.apply_subnet_features(dhcp_subnets, delivery_class, ddns_policy, demo_tag, dry_run=dry_run)
         reservations = self.create_static_reservations(dhcp_subnets, demo_tag, dry_run=dry_run)
+        self.assign_subnet_classes_to_servers(dhcp_subnets, dry_run=dry_run)
 
         # Create hook groups; only generated servers get them, a destination keeps its own hooks
         hook_groups = self.create_hook_groups(

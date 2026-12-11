@@ -13,8 +13,8 @@ description: Task-oriented walkthroughs — quick start, relay configuration, Ke
 4. **Configure Stork** *(optional)* — Set up Stork servers and agent groups for monitoring.
 5. **Define options** — Create option definitions for vendor-specific options, or use standard DHCP options.
 6. **Create option data** — Define option values to apply to servers, client classes, subnets or pools. See [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md) for the right attachment scope.
-7. **Set up client classes** — Configure client classification rules with Kea test expressions.
-8. **Create subnets** — Link NetBox prefixes to DHCP servers, with pools and options.
+7. **Set up client classes** — Configure client classification rules with Kea test expressions, and assign each class to the servers that use it (*Servers*). A subnet or pool can only use classes of its own server.
+8. **Create subnets** — Link NetBox prefixes to DHCP servers, with pools and options. For a worked example, see [Guides — Wireless controller per subnet](guides/wireless-controller-per-subnet.md).
 
 ## Relay configuration
 
@@ -705,10 +705,11 @@ The rules of the forms apply, and a refused write answers `400` with the reason 
 - **IP sources** — `object_type` is `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The definition has to be an IP address type, or a record with an address field whose other fields are set in the UI; one that is not an array takes one source. Every source has to give addresses of the option's family (IPv4 or IPv6), a CNAME by what it resolves to.
 - **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
 - **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
+- **Server's classes** — a subnet's or pool's `client_class` and `evaluate_additional_classes` have to be client classes assigned to the subnet's server (for an HA pair, its primary). Assign the class first, through its `servers`.
 - **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.
 - **HA** — a `server` (on a subnet) or an entry of `servers` (on a client class) that is a non-primary member of an HA relationship is replaced by that relationship's primary. The response shows the server actually assigned.
 
-For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)):
+For example, to make a subnet evaluate a delivery class (see [Guides — Class-conditional option delivery](guides/class-conditional-option-delivery.md)). Class 7 has to be assigned to the subnet's server:
 
 ```bash
 curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/subnets/12/ \
