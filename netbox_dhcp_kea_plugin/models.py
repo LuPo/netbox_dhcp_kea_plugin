@@ -11,9 +11,11 @@ from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress, IPRange, Prefix, Service, ServiceTemplate
 from netbox.models import NetBoxModel
+from utilities.exceptions import AbortRequest
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
@@ -240,10 +242,40 @@ class Hook(NetBoxModel):
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:hook", args=[self.pk])
 
+    # What makes a standard hook standard. Only its parameters and tags can change.
+    STANDARD_FIELDS = ("name", "library_name", "description", "allowed_processes", "is_standard")
+
     def clean(self):
         super().clean()
         if not self.allowed_processes:
             raise ValidationError({"allowed_processes": "At least one allowed process must be specified."})
+        self._validate_standard_fields()
+
+    def _validate_standard_fields(self):
+        """Hold every write path (form, API, CSV import) to the edit form's rule.
+
+        The plugin ships the standard hooks: their library and processes are what
+        KEA has, and the HA rendering finds its hook by library name.
+        """
+        stored = None
+        if self.pk:
+            stored = Hook.objects.filter(pk=self.pk).values(*self.STANDARD_FIELDS).first()
+        if stored is None or not stored["is_standard"]:
+            if self.is_standard:
+                raise ValidationError({"is_standard": "Only the hooks the plugin ships are standard."})
+            return
+        changed = [field for field in self.STANDARD_FIELDS if getattr(self, field) != stored[field]]
+        if changed:
+            raise ValidationError(
+                dict.fromkeys(changed, "A standard hook keeps this value: only its parameters and tags can change.")
+            )
+
+    def delete(self, *args, **kwargs):
+        # NetBox's delete views and API answer AbortRequest with the message, in a
+        # transaction, so a bulk delete that includes a standard hook deletes nothing.
+        if self.is_standard:
+            raise AbortRequest(f"{escape(self.name)} is a standard hook and cannot be deleted.")
+        return super().delete(*args, **kwargs)
 
     def get_library_path(self, base_path=""):
         """Construct the full library path.

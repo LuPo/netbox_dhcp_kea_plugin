@@ -12,6 +12,9 @@ A subnet's or pool's restricting class rendered as `client-class`, and a D2 daem
 
 Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
 
+### Fixed — a standard hook could be changed or deleted outside its edit form
+The edit form locks a standard hook's name, library, description and processes, but the REST API, the CSV import and the delete views did not. A standard hook can now change only its parameters and tags, on every path, and cannot be deleted: the REST API answers `400`, and a bulk delete that includes one deletes nothing. `is_standard` is read-only in the REST API, and a CSV import can no longer mark a hook as standard.
+
 ### Changed — the Kea configuration panels fold
 The Kea JSON on the server's *KEA Configuration* tab, and in the other Kea JSON panels, was one long block of text. It is now a tree in which every object and array folds. The server's tab opens with `Dhcp4`'s sections folded and has *Expand all* and *Collapse all*; a folded subnet or class still shows its `subnet` or `name`. The other panels start fully open. *Copy* still copies the whole JSON, folded parts included. No JavaScript library is loaded: folding uses the browser's own `<details>` element.
 

@@ -106,6 +106,8 @@ class NestedStorkAgentGroupSerializer(WritableNestedSerializer):
 
 class HookSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:hook-detail")
+    # Set by the plugin for the hooks it ships. Hook.clean() keeps their other fields.
+    is_standard = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Hook
