@@ -569,3 +569,118 @@ class TestOptionDataSerializerData:
 
         serializer = OptionDataSerializer(opt, context={"request": None})
         assert serializer.data["data"] == "true, FPSLP, Unscoped"
+
+
+class TestOptionDataFormAddressFamily:
+    """The form refuses IP sources of the other address family, as the REST API does."""
+
+    @staticmethod
+    def _form(definition, **sources):
+        from netbox_dhcp_kea_plugin.forms import OptionDataForm
+
+        data = {
+            "distinctive_name": "family-check",
+            "delivery_type": "standard",
+            "option_space": "dhcp4",
+            "definition": definition.pk,
+            "csv_format": True,
+        }
+        data.update(sources)
+        return OptionDataForm(data=data)
+
+    def test_ipv6_ipam_address_in_ipv4_option_is_refused(self, ipv4_array_definition, ip_address_factory):
+        v4 = ip_address_factory("192.0.2.31/24")
+        v6 = ip_address_factory("2001:db8::31/64")
+
+        form = self._form(ipv4_array_definition, ipam_ip_sources=[v4.pk, v6.pk])
+
+        assert not form.is_valid()
+        assert "2001:db8::31/64 resolves to 2001:db8::31, but 'ntp-servers' takes IPv4 addresses." in (
+            form.non_field_errors()
+        )
+
+    def test_ipv4_ipam_addresses_are_accepted(self, ipv4_array_definition, ip_address_factory):
+        v4 = ip_address_factory("192.0.2.32/24")
+
+        form = self._form(ipv4_array_definition, ipam_ip_sources=[v4.pk])
+
+        assert form.is_valid(), form.errors
+
+    def test_ipv6_address_in_single_ipv4_option_is_refused(self, ipv4_definition, ip_address_factory):
+        v6 = ip_address_factory("2001:db8::33/64")
+
+        form = self._form(ipv4_definition, ipam_ip_sources=v6.pk)
+
+        assert not form.is_valid()
+        assert "takes IPv4 addresses" in form.non_field_errors()[0]
+
+
+def _a_record(name, value):
+    from netbox_dns.models import NameServer, Record, View, Zone
+
+    view, _ = View.objects.get_or_create(name="default")
+    soa = NameServer.objects.get_or_create(name="ns-soa.example.net")[0]
+    zone, _ = Zone.objects.get_or_create(
+        name="form-sources.example.net", view=view, defaults={"soa_mname": soa, "soa_rname": "hostmaster.example.net"}
+    )
+    return Record.objects.create(zone=zone, name=name, type="A", value=value)
+
+
+class TestOptionDataFormSourceCount:
+    """A non-array option takes one IP source in the form, as in the REST API."""
+
+    @staticmethod
+    def _form(definition, **fields):
+        from netbox_dhcp_kea_plugin.forms import OptionDataForm
+
+        data = {
+            "distinctive_name": "count-check",
+            "delivery_type": "standard",
+            "option_space": "dhcp4",
+            "definition": definition.pk,
+            "csv_format": True,
+        }
+        data.update(fields)
+        return OptionDataForm(data=data)
+
+    def test_ipam_and_dns_together_on_a_non_array_option_are_refused(self, ipv4_definition, ip_address_factory):
+        address = ip_address_factory("192.0.2.41/24")
+        record = _a_record("gw", "192.0.2.42")
+
+        form = self._form(ipv4_definition, ipam_ip_sources=address.pk, dns_record_sources=record.pk)
+
+        assert not form.is_valid()
+        assert form.non_field_errors() == [
+            "Option definition 'routers' is not an array: choose an IPAM address or a DNS record, not both."
+        ]
+
+    def test_one_source_on_a_non_array_option_is_accepted(self, ipv4_definition):
+        record = _a_record("gw-only", "192.0.2.43")
+
+        form = self._form(ipv4_definition, dns_record_sources=record.pk)
+
+        assert form.is_valid(), form.errors
+
+    def test_ipam_and_dns_together_on_an_array_option_are_accepted(self, ipv4_array_definition, ip_address_factory):
+        address = ip_address_factory("192.0.2.44/24")
+        record = _a_record("ntp", "192.0.2.45")
+
+        form = self._form(ipv4_array_definition, ipam_ip_sources=[address.pk], dns_record_sources=[record.pk])
+
+        assert form.is_valid(), form.errors
+
+    def test_ipam_and_dns_together_on_a_non_array_record_are_refused(
+        self, record_ipv4_single_definition, ip_address_factory
+    ):
+        address = ip_address_factory("192.0.2.46/24")
+        record = _a_record("rec", "192.0.2.47")
+
+        form = self._form(
+            record_ipv4_single_definition,
+            record_field_0="true",
+            ipam_ip_sources=address.pk,
+            dns_record_sources=record.pk,
+        )
+
+        assert not form.is_valid()
+        assert "not an array" in form.non_field_errors()[0]
