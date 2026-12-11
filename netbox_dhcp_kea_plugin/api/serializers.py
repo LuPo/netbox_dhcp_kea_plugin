@@ -10,6 +10,7 @@ from rest_framework import serializers
 
 from ..forms import (
     redirect_servers_to_ha_primary,
+    standard_option_using_code,
     validate_single_option43_space,
     validate_unique_option_data_space_code,
 )
@@ -34,6 +35,15 @@ from ..models import (
     TSIGKey,
     VendorOptionSpace,
 )
+
+
+def value_being_saved(serializer, data, field, default=None):
+    """Return a field's value as it will be after this write: the one sent, else the stored one."""
+    if field in data:
+        return data[field]
+    if serializer.instance is not None:
+        return getattr(serializer.instance, field)
+    return default
 
 
 class NestedPrefixSerializer(WritableNestedSerializer):
@@ -168,11 +178,51 @@ class VendorOptionSpaceSerializer(NetBoxModelSerializer):
         )
 
 
+STANDARD_DEFINITION_READ_ONLY = "Standard DHCP options cannot be modified."
+
+
 class OptionDefinitionSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(
         view_name="plugins-api:netbox_dhcp_kea_plugin-api:optiondefinition-detail"
     )
-    vendor_option_space = NestedVendorOptionSpaceSerializer(read_only=True)
+    # Written as a vendor option space ID (or null for none), read back as a brief object.
+    vendor_option_space = NestedVendorOptionSpaceSerializer(required=False, allow_null=True)
+    # Set by the plugin for the RFC options it ships; those cannot be changed or deleted.
+    is_standard = serializers.BooleanField(read_only=True)
+
+    def validate(self, data):
+        """Hold API writes to the rules of the form: a code is taken once per space."""
+        if self.instance is not None and self.instance.is_standard:
+            raise serializers.ValidationError(STANDARD_DEFINITION_READ_ONLY)
+        code = value_being_saved(self, data, "code")
+        vendor_option_space = value_being_saved(self, data, "vendor_option_space")
+        own_pk = self.instance.pk if self.instance is not None else None
+
+        if vendor_option_space is None:
+            option_space = value_being_saved(self, data, "option_space", "dhcp4")
+            existing = standard_option_using_code(code, option_space, exclude_pk=own_pk)
+            if existing:
+                raise serializers.ValidationError(
+                    {
+                        "code": f"Option code {code} in {option_space} space is already a standard "
+                        f"DHCP option ({existing.name})."
+                    }
+                )
+        else:
+            # NetBox leaves unique_together to the serializer.
+            existing = (
+                OptionDefinition.objects.filter(vendor_option_space=vendor_option_space, code=code)
+                .exclude(pk=own_pk)
+                .first()
+            )
+            if existing:
+                raise serializers.ValidationError(
+                    {
+                        "code": f"Vendor option space '{vendor_option_space.name}' already has a "
+                        f"definition with code {code} ({existing.name})."
+                    }
+                )
+        return super().validate(data)
 
     class Meta:
         model = OptionDefinition
@@ -185,6 +235,7 @@ class OptionDefinitionSerializer(NetBoxModelSerializer):
             "option_type",
             "option_space",
             "vendor_option_space",
+            "is_standard",
             "is_array",
             "encapsulate",
             "record_types",
@@ -213,16 +264,64 @@ class OptionDataIPSourceSerializer(serializers.ModelSerializer):
         return OptionData._resolve_ip(obj.ip_source)
 
 
+def resolved_option_value(option_data):
+    """Return an option data's value as it goes into the KEA configuration."""
+    return option_data.to_kea_dict().get("data", option_data.data)
+
+
+class OptionValueField(serializers.CharField):
+    """
+    An option data's value: written as stored, read back as it goes into the KEA configuration.
+
+    The two differ only for option data with IP sources or record fields, whose value is
+    assembled from those.
+    """
+
+    def get_attribute(self, instance):
+        # The value to show depends on the whole object, not on the stored text alone.
+        return instance
+
+    def to_representation(self, value):
+        return resolved_option_value(value)
+
+
 class OptionDataSerializer(NetBoxModelSerializer):
     url = serializers.HyperlinkedIdentityField(view_name="plugins-api:netbox_dhcp_kea_plugin-api:optiondata-detail")
-    definition = NestedOptionDefinitionSerializer(read_only=True)
-    vendor_option_space = NestedVendorOptionSpaceSerializer(read_only=True)
+    # Written as an option definition ID, read back as a brief object.
+    definition = NestedOptionDefinitionSerializer()
+    # Written as a vendor option space ID (or null); left out, it follows the definition.
+    vendor_option_space = NestedVendorOptionSpaceSerializer(required=False, allow_null=True)
     ip_sources = OptionDataIPSourceSerializer(many=True, read_only=True)
-    data = serializers.SerializerMethodField()
+    data = OptionValueField(required=False, allow_blank=True)
 
-    def get_data(self, obj):
-        """Return resolved data from to_kea_dict() for record/IP-source options."""
-        return obj.to_kea_dict().get("data", obj.data)
+    def validate_data(self, value):
+        """Refuse a value that would be ignored: IP sources and record fields take precedence."""
+        option_data = self.instance
+        if option_data is None or not (option_data.record_manual_fields or option_data.ip_sources.exists()):
+            return value
+        # A client sending back what it read changes nothing.
+        if value in (option_data.data, resolved_option_value(option_data)):
+            return option_data.data
+        raise serializers.ValidationError(
+            "This option data takes its value from IP sources or record fields, which are set in the UI."
+        )
+
+    def validate(self, data):
+        """Keep the vendor option space in step with the definition, as the form's selector does."""
+        if "definition" in data or "vendor_option_space" in data:
+            definition = value_being_saved(self, data, "definition")
+            if definition is not None:
+                if "vendor_option_space" not in data:
+                    data["vendor_option_space"] = definition.vendor_option_space
+                elif data["vendor_option_space"] != definition.vendor_option_space:
+                    if definition.vendor_option_space:
+                        belongs_to = f"vendor option space '{definition.vendor_option_space.name}'"
+                    else:
+                        belongs_to = "no vendor option space"
+                    raise serializers.ValidationError(
+                        {"vendor_option_space": f"Option definition '{definition.name}' belongs to {belongs_to}."}
+                    )
+        return super().validate(data)
 
     class Meta:
         model = OptionData

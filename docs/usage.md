@@ -680,10 +680,13 @@ Responses:
 
 ### Writing related objects
 
-Client classes, subnets and subnet pools take their related objects as IDs and return them as objects:
+Option definitions, option data, client classes, subnets and subnet pools take their related objects as IDs and return them as objects:
 
 | Endpoint | Field | Write | Read |
 |---|---|---|---|
+| `option-definitions/` | `vendor_option_space` | vendor option space ID, or `null` for none | brief object |
+| `option-data/` | `definition` | option definition ID | brief object |
+| `option-data/` | `vendor_option_space` | vendor option space ID, or `null`; left out, it follows the definition | brief object |
 | `client-classes/` | `option_data` | list of option data IDs | full objects |
 | `client-classes/` | `servers` | list of DHCP server IDs | brief objects |
 | `subnets/` | `server` | DHCP server ID | brief object |
@@ -696,6 +699,8 @@ A list replaces the stored one: send `[]` to clear it, leave the field out to ke
 
 The rules of the forms apply, and a refused write answers `400` with the reason on the field:
 
+- **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option. Standard definitions (`is_standard: true`) cannot be changed or deleted.
+- **Option data value** — `definition` is required on create, and `vendor_option_space` has to be the definition's. `data` is read back as it goes into the Kea configuration: for option data with IP sources or record fields that is the value assembled from those, which are set in the UI, and a write that would change it is refused.
 - **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
 - **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
 - **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.
@@ -711,6 +716,35 @@ curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/s
         "evaluate_additional_classes": [7]
       }'
 ```
+
+A vendor option is written in two steps, the definition and then a value for it:
+
+```bash
+# A suboption in vendor option space 4
+curl -s -X POST https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/option-definitions/ \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "name": "controller-name",
+        "code": 1,
+        "option_type": "string",
+        "vendor_option_space": 4
+      }'
+
+# A value for it, delivered through option 43 (the definition got ID 31)
+curl -s -X POST https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/option-data/ \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "distinctive_name": "controller-name-site-a",
+        "definition": 31,
+        "delivery_type": "option43",
+        "data": "controller.example.com"
+      }'
+```
+
+!!! note
+    `option-definitions/` lists only the definitions outside vendor option spaces. Add `?vendor_option_space_id=<id>` for those of one space.
 
 ## Demo data
 

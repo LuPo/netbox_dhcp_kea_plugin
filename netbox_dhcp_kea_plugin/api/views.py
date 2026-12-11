@@ -11,6 +11,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from utilities.exceptions import AbortRequest
 
 
 class PlainTextRenderer(BaseRenderer):
@@ -96,12 +97,21 @@ class OptionDefinitionViewSet(NetBoxModelViewSet):
         # If vendor_option_space_id is not in the request params at all,
         # default to showing only non-vendor (standard/custom) definitions
         # This enables proper filtering for DynamicModelChoiceField when no vendor space is selected
+        # Only the list is narrowed: a definition in a vendor space is still read, changed
+        # and deleted by its ID.
         if (
-            "vendor_option_space_id" not in self.request.query_params
+            self.action == "list"
+            and "vendor_option_space_id" not in self.request.query_params
             and "vendor_option_space" not in self.request.query_params
         ):
             queryset = queryset.filter(vendor_option_space__isnull=True)
         return queryset
+
+    def perform_destroy(self, instance):
+        # As in the UI. Bulk deletes come through here too, and NetBox answers 400.
+        if instance.is_standard:
+            raise AbortRequest("Standard DHCP options cannot be deleted.")
+        super().perform_destroy(instance)
 
 
 class OptionDataViewSet(NetBoxModelViewSet):

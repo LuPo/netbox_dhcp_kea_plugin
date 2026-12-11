@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added — the REST API can create option definitions in a vendor option space, and option data
+Vendor options could only be entered in the UI or by CSV import: `vendor_option_space` on `option-definitions/` was read-only, and on `option-data/` so were `definition`, `vendor_option_space` and `data`, which left nothing to create an option data from.
+
+- **`vendor_option_space`** on `option-definitions/` takes a vendor option space ID, or `null` for none, and still returns a brief object. A code can be used once in a vendor option space, and outside one it cannot be the code of a standard option, as in the form.
+- **`definition`** on `option-data/` takes an option definition ID and still returns a brief object. It is required on create, as in the form.
+- **`vendor_option_space`** on `option-data/` can be left out: it follows the definition. One that is not the definition's is refused.
+- **`data`** on `option-data/` takes the value. It is still read back as it goes into the Kea configuration, so option data with IP sources or record fields shows the value assembled from those. Those are set in the UI, and a write that would change such a value is refused instead of being ignored.
+
+### Fixed — standard option definitions could be changed and deleted through the REST API
+The UI refuses both for the RFC options the plugin ships, but `option-definitions/` did not. A change or delete of a standard definition, single or bulk, is now refused with `400`. `is_standard` is now in the response, read-only.
+
+### Fixed — an option definition in a vendor option space answered 404 by its ID in the REST API
+`option-definitions/` lists only the definitions outside vendor option spaces unless `vendor_option_space_id` is given. The same filter applied to `option-definitions/{id}/`, so a definition in a vendor option space could not be read, changed or deleted through the API. It now applies to the list only.
+
 ## 0.13.0 (2026-12-10)
 
 ### Added — the REST API can attach option data and servers to a client class

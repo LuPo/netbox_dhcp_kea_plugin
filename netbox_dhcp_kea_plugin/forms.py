@@ -83,6 +83,27 @@ class BootstrapCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
         return mark_safe("\n".join(html))
 
 
+def standard_option_using_code(code, option_space, exclude_pk=None):
+    """
+    Return the standard option that already has this code in a base option space, or None.
+
+    A definition outside a vendor option space cannot reuse such a code: the option is
+    already defined, by the RFC and in KEA.
+    """
+    if not code:
+        return None
+    return (
+        OptionDefinition.objects.filter(
+            code=code,
+            option_space=option_space,
+            vendor_option_space__isnull=True,
+            is_standard=True,
+        )
+        .exclude(pk=exclude_pk)
+        .first()
+    )
+
+
 def validate_unique_option_data_space_code(option_data):
     """
     Validate that no two option data entries have the same space and code.
@@ -275,13 +296,8 @@ class OptionDefinitionImportForm(NetBoxModelImportForm):
         option_space = self.cleaned_data.get("option_space", "dhcp4")
         vendor_option_space = self.cleaned_data.get("vendor_option_space")
 
-        if code and not vendor_option_space:
-            existing = OptionDefinition.objects.filter(
-                code=code,
-                option_space=option_space,
-                vendor_option_space__isnull=True,
-                is_standard=True,
-            ).first()
+        if not vendor_option_space:
+            existing = standard_option_using_code(code, option_space)
             if existing:
                 raise forms.ValidationError(
                     f"Cannot import: option code {code} in {option_space} space is a standard DHCP option ({existing.name})."
@@ -609,16 +625,9 @@ class OptionDefinitionForm(NetBoxModelForm):
         option_space = self.cleaned_data.get("option_space", "dhcp4")
         vendor_option_space = self.cleaned_data.get("vendor_option_space")
 
-        if code and not vendor_option_space:
-            existing = (
-                OptionDefinition.objects.filter(
-                    code=code,
-                    option_space=option_space,
-                    vendor_option_space__isnull=True,
-                    is_standard=True,
-                )
-                .exclude(pk=self.instance.pk if self.instance else None)
-                .first()
+        if not vendor_option_space:
+            existing = standard_option_using_code(
+                code, option_space, exclude_pk=self.instance.pk if self.instance else None
             )
             if existing:
                 raise forms.ValidationError(
