@@ -215,9 +215,7 @@ class VendorOptionSpaceView(generic.ObjectView):
             TagsPanel(),
         ],
         right_panels=[
-            TemplatePanel(
-                "netbox_dhcp_kea_plugin/panels/vendor_option43.html", title=_("KEA Option 43 Configuration")
-            ),
+            TemplatePanel("netbox_dhcp_kea_plugin/panels/vendor_option43.html", title=_("KEA Option 43 Configuration")),
             ui_panels.ConditionalTemplatePanel(
                 "netbox_dhcp_kea_plugin/panels/vendor_vivso.html",
                 condition=lambda space: space.enterprise_id,
@@ -1866,9 +1864,7 @@ class DHCPServerD2ConfigView(generic.ObjectView):
             ),
             layout.Column(
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/server_d2_note.html"),
-                ui_panels.kea_config_panel(
-                    "d2-config", condition=lambda _server, ctx: ctx.get("runs_local_d2")
-                ),
+                ui_panels.kea_config_panel("d2-config", condition=lambda _server, ctx: ctx.get("runs_local_d2")),
             ),
         ),
     )

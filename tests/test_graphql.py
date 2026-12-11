@@ -16,9 +16,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def gql_client(db):
-    user = get_user_model().objects.create_superuser(
-        username="gql-admin", email="gql@example.com", password="x"
-    )
+    user = get_user_model().objects.create_superuser(username="gql-admin", email="gql@example.com", password="x")
     client = Client()
     client.force_login(user)
     return client
@@ -48,9 +46,7 @@ def test_plugin_query_roots_registered(gql_client):
     } <= names
 
 
-def test_subnet_traverses_to_native_prefix_and_server(
-    gql_client, subnet_factory, dhcp_server_factory, prefix_factory
-):
+def test_subnet_traverses_to_native_prefix_and_server(gql_client, subnet_factory, dhcp_server_factory, prefix_factory):
     from ipam.models import Role
 
     role = Role.objects.create(name="End Users", slug="end-users")
@@ -80,9 +76,7 @@ def test_subnet_traverses_to_native_prefix_and_server(
     assert target["subnet_pools"] == []
 
 
-def test_subnet_available_out_of_pool_count(
-    gql_client, subnet_factory, dhcp_server_factory, prefix_factory
-):
+def test_subnet_available_out_of_pool_count(gql_client, subnet_factory, dhcp_server_factory, prefix_factory):
     from ipam.models import IPRange
     from netaddr import IPNetwork
 
@@ -106,16 +100,11 @@ def test_subnet_available_out_of_pool_count(
         }
         """,
     )
-    target = next(
-        s for s in data["netbox_dhcp_kea_subnet_list"]
-        if s["prefix"]["prefix"].startswith("10.78.0.0")
-    )
+    target = next(s for s in data["netbox_dhcp_kea_subnet_list"] if s["prefix"]["prefix"].startswith("10.78.0.0"))
     assert target["available_out_of_pool_count"] == 213
 
 
-def test_subnet_pools_field_configured_flag(
-    gql_client, subnet_factory, dhcp_server_factory, prefix_factory
-):
+def test_subnet_pools_field_configured_flag(gql_client, subnet_factory, dhcp_server_factory, prefix_factory):
     from ipam.models import IPRange
     from netaddr import IPNetwork
 
@@ -124,12 +113,8 @@ def test_subnet_pools_field_configured_flag(
     prefix = prefix_factory(network="10.79.0.0/24")
     server = dhcp_server_factory(ip_suffix=79)
     subnet = subnet_factory(server=server, prefix=prefix)
-    r_cfg = IPRange.objects.create(
-        start_address=IPNetwork("10.79.0.10/24"), end_address=IPNetwork("10.79.0.50/24")
-    )
-    IPRange.objects.create(
-        start_address=IPNetwork("10.79.0.100/24"), end_address=IPNetwork("10.79.0.150/24")
-    )
+    r_cfg = IPRange.objects.create(start_address=IPNetwork("10.79.0.10/24"), end_address=IPNetwork("10.79.0.50/24"))
+    IPRange.objects.create(start_address=IPNetwork("10.79.0.100/24"), end_address=IPNetwork("10.79.0.150/24"))
     SubnetPool.objects.create(subnet=subnet, ip_range=r_cfg)  # only r_cfg is configured
 
     data = _gql(
@@ -148,10 +133,7 @@ def test_subnet_pools_field_configured_flag(
         }
         """,
     )
-    target = next(
-        s for s in data["netbox_dhcp_kea_subnet_list"]
-        if s["prefix"]["prefix"].startswith("10.79.0.0")
-    )
+    target = next(s for s in data["netbox_dhcp_kea_subnet_list"] if s["prefix"]["prefix"].startswith("10.79.0.0"))
     pools = {p["pool_range"]: p for p in target["pools"]}
 
     configured = pools["10.79.0.10 - 10.79.0.50"]
@@ -165,9 +147,7 @@ def test_subnet_pools_field_configured_flag(
     assert bare["ip_range"]["end_address"] == "10.79.0.150/24"
 
 
-def test_static_reservation_type_and_subnet_relation(
-    gql_client, subnet_factory, dhcp_server_factory, prefix_factory
-):
+def test_static_reservation_type_and_subnet_relation(gql_client, subnet_factory, dhcp_server_factory, prefix_factory):
     from dcim.models import MACAddress
     from ipam.models import IPAddress
 
@@ -178,9 +158,7 @@ def test_static_reservation_type_and_subnet_relation(
     subnet = subnet_factory(server=server, prefix=prefix)
     ip = IPAddress.objects.create(address="10.80.0.25/24")
     mac = MACAddress.objects.create(mac_address="AA:BB:CC:00:80:25")
-    StaticReservation.objects.create(
-        subnet=subnet, ip_address=ip, mac_address=mac, hostname="cam-1", source="nac"
-    )
+    StaticReservation.objects.create(subnet=subnet, ip_address=ip, mac_address=mac, hostname="cam-1", source="nac")
 
     # Query root → native IP/MAC traversal + back to the subnet's prefix.
     data = _gql(
@@ -216,8 +194,5 @@ def test_static_reservation_type_and_subnet_relation(
         }
         """,
     )
-    target2 = next(
-        s for s in data2["netbox_dhcp_kea_subnet_list"]
-        if s["prefix"]["prefix"].startswith("10.80.0.0")
-    )
+    target2 = next(s for s in data2["netbox_dhcp_kea_subnet_list"] if s["prefix"]["prefix"].startswith("10.80.0.0"))
     assert target2["static_reservations"][0]["hostname"] == "cam-1"

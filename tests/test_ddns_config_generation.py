@@ -81,9 +81,7 @@ def test_subnet_policy_emits_inside_subnet_dict(subnet_factory, policy_subnet):
     assert target.get("ddns-ttl") == 600
 
 
-def test_subnet_policy_does_not_leak_into_server_top_level(
-    subnet_factory, policy_subnet
-):
+def test_subnet_policy_does_not_leak_into_server_top_level(subnet_factory, policy_subnet):
     subnet = subnet_factory()
     subnet.ddns_policy = policy_subnet
     subnet.save()
@@ -93,9 +91,7 @@ def test_subnet_policy_does_not_leak_into_server_top_level(
     assert dhcp4.get("ddns-qualifying-suffix") != "sub.example.com"
 
 
-def test_no_python_side_merging_between_server_and_subnet(
-    subnet_factory, policy_server, policy_subnet
-):
+def test_no_python_side_merging_between_server_and_subnet(subnet_factory, policy_server, policy_subnet):
     subnet = subnet_factory()
     server = subnet.server
     server.ddns_policy = policy_server

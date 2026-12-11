@@ -54,9 +54,7 @@ def test_effective_returns_own_when_no_ha(dhcp_server, d2_a):
     assert _eff_pk(dhcp_server) == d2_a.pk
 
 
-def test_effective_returns_ha_d2_when_relationship_set(
-    dhcp_server_factory, ha_relationship, d2_a, d2_b
-):
+def test_effective_returns_ha_d2_when_relationship_set(dhcp_server_factory, ha_relationship, d2_a, d2_b):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
     server.save()
@@ -66,9 +64,7 @@ def test_effective_returns_ha_d2_when_relationship_set(
     assert _eff_pk(server) == d2_b.pk
 
 
-def test_effective_falls_back_to_own_when_ha_has_no_d2(
-    dhcp_server_factory, ha_relationship, d2_a
-):
+def test_effective_falls_back_to_own_when_ha_has_no_d2(dhcp_server_factory, ha_relationship, d2_a):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
     server.save()
@@ -76,9 +72,7 @@ def test_effective_falls_back_to_own_when_ha_has_no_d2(
     assert _eff_pk(server) == d2_a.pk
 
 
-def test_effective_toggles_when_server_added_to_ha(
-    dhcp_server, ha_relationship, d2_a, d2_b
-):
+def test_effective_toggles_when_server_added_to_ha(dhcp_server, ha_relationship, d2_a, d2_b):
     dhcp_server.d2_daemon = d2_a
     dhcp_server.save()
     assert _eff_pk(dhcp_server) == d2_a.pk
@@ -92,9 +86,7 @@ def test_effective_toggles_when_server_added_to_ha(
     assert _eff_pk(dhcp_server) == d2_b.pk
 
 
-def test_effective_reverts_when_server_removed_from_ha(
-    dhcp_server, ha_relationship, d2_a, d2_b
-):
+def test_effective_reverts_when_server_removed_from_ha(dhcp_server, ha_relationship, d2_a, d2_b):
     ha_relationship.d2_daemon = d2_b
     ha_relationship.save()
     dhcp_server.d2_daemon = d2_a
@@ -109,9 +101,7 @@ def test_effective_reverts_when_server_removed_from_ha(
     assert _eff_pk(dhcp_server) == d2_a.pk
 
 
-def test_dhcpserver_to_kea_dict_uses_ha_d2_block(
-    dhcp_server_factory, ha_relationship, d2_a, d2_b
-):
+def test_dhcpserver_to_kea_dict_uses_ha_d2_block(dhcp_server_factory, ha_relationship, d2_a, d2_b):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
     server.ddns_sender_ip = "192.0.2.10"
@@ -135,9 +125,7 @@ def test_dhcpserver_to_kea_dict_uses_ha_d2_block(
     assert block["sender-port"] == 5555
 
 
-def test_effective_ddns_policy_returns_ha_when_set(
-    dhcp_server_factory, ha_relationship
-):
+def test_effective_ddns_policy_returns_ha_when_set(dhcp_server_factory, ha_relationship):
     from netbox_dhcp_kea_plugin.models import DDNSPolicy
 
     own = DDNSPolicy.objects.create(name="own", ddns_qualifying_suffix="own.example.com")
@@ -162,9 +150,7 @@ def test_effective_ddns_policy_falls_back_to_own(dhcp_server_factory, ha_relatio
     assert server.effective_ddns_policy.pk == own.pk
 
 
-def test_dhcpserver_to_kea_dict_uses_ha_ddns_policy(
-    dhcp_server_factory, ha_relationship
-):
+def test_dhcpserver_to_kea_dict_uses_ha_ddns_policy(dhcp_server_factory, ha_relationship):
     from netbox_dhcp_kea_plugin.models import DDNSPolicy
 
     own = DDNSPolicy.objects.create(name="srv", ddns_qualifying_suffix="srv.example.com")

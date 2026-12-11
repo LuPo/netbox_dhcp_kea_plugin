@@ -212,9 +212,7 @@ class TestNewFieldsRenderOnDetailPages:
         leases = re.search(rb'card-header">\s*Lease Handling\s*<', content)
         assert summary.start() < leases.start()
 
-    def test_the_server_page_shows_a_configured_value(
-        self, client, admin_user, dhcp_server_factory
-    ):
+    def test_the_server_page_shows_a_configured_value(self, client, admin_user, dhcp_server_factory):
         server = dhcp_server_factory(name="kea-render-set", ip_suffix=192)
         server.decline_probation_period = 120
         server.save()
@@ -422,13 +420,9 @@ class TestLeaseDefaultsFromPluginConfig:
     def _defaults(self, settings, monkeypatch, **models):
         current = dict(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"].get("model_defaults", {}))
         current.update(models)
-        monkeypatch.setitem(
-            settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "model_defaults", current
-        )
+        monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "model_defaults", current)
 
-    def test_the_server_scope_seeds_new_servers(
-        self, dhcp_server_factory, settings, monkeypatch
-    ):
+    def test_the_server_scope_seeds_new_servers(self, dhcp_server_factory, settings, monkeypatch):
         self._defaults(
             settings,
             monkeypatch,
@@ -479,9 +473,7 @@ class TestLeaseDefaultsFromPluginConfig:
         assert server.decline_probation_period is None
         assert "decline-probation-period" not in server.to_kea_dict()["Dhcp4"]
 
-    def test_shipped_defaults_match_the_previously_hardcoded_values(
-        self, dhcp_server_factory
-    ):
+    def test_shipped_defaults_match_the_previously_hardcoded_values(self, dhcp_server_factory):
         """Upgrading must not move any rendered config."""
         server = dhcp_server_factory(name="kea-cfg-shipped", ip_suffix=213)
 

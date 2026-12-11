@@ -1722,12 +1722,8 @@ class TestStorkExporterBehindReverseProxy:
         # The port is unchanged; only the bind address moves.
         assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_PORT=9547" in env
 
-    def test_the_group_address_is_kept_when_not_proxied(
-        self, agent_group_both, dhcp_server_factory
-    ):
-        server = dhcp_server_factory(
-            name="kea-exporter-plain", ip_suffix=112, stork_agent_group=agent_group_both
-        )
+    def test_the_group_address_is_kept_when_not_proxied(self, agent_group_both, dhcp_server_factory):
+        server = dhcp_server_factory(name="kea-exporter-plain", ip_suffix=112, stork_agent_group=agent_group_both)
 
         env = agent_group_both.to_env_content(server=server)
 
@@ -1739,9 +1735,7 @@ class TestStorkExporterBehindReverseProxy:
 
         assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS=0.0.0.0" in env
 
-    def test_the_proxy_plan_publishes_the_exporter_port(
-        self, agent_group_both, dhcp_server_factory
-    ):
+    def test_the_proxy_plan_publishes_the_exporter_port(self, agent_group_both, dhcp_server_factory):
         """Envoy has to know which port to bind publicly and forward."""
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
@@ -1760,9 +1754,7 @@ class TestStorkExporterBehindReverseProxy:
 
         assert server.ha_proxy["exporter_port"] == 9547
 
-    def test_the_plan_omits_the_port_when_not_proxied(
-        self, agent_group_both, dhcp_server_factory
-    ):
+    def test_the_plan_omits_the_port_when_not_proxied(self, agent_group_both, dhcp_server_factory):
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
         relationship = DHCPHARelationship.objects.create(
@@ -1790,9 +1782,7 @@ class TestStorkExporterBehindReverseProxy:
 
         assert "stork_proxy_enabled" in exc.value.message_dict
 
-    def test_the_flag_is_refused_for_a_stork_only_group(
-        self, agent_group_stork_only, dhcp_server_factory
-    ):
+    def test_the_flag_is_refused_for_a_stork_only_group(self, agent_group_stork_only, dhcp_server_factory):
         """Nothing to proxy when the group runs no exporter."""
         from django.core.exceptions import ValidationError
 
@@ -1884,9 +1874,7 @@ class TestStorkEndpointIsChosenNotGuessed:
         from netbox_dhcp_kea_plugin.models import StorkServer
 
         ip = IPAddress.objects.create(address=address, dns_name=dns_name)
-        return StorkServer.objects.create(
-            name=f"stork-{address.split('/')[0]}", ip_address=ip, rest_port=443, **kwargs
-        )
+        return StorkServer.objects.create(name=f"stork-{address.split('/')[0]}", ip_address=ip, rest_port=443, **kwargs)
 
     def _record(self, name="stork", zone_name="svc.example.net", value="192.0.2.140"):
         from netbox_dns.models import NameServer, Record, View, Zone
@@ -2051,9 +2039,7 @@ class TestEndpointMigrationPreservesURLs:
     def _run(self, servers):
         import importlib
 
-        migration = importlib.import_module(
-            "netbox_dhcp_kea_plugin.migrations.0010_storkserver_endpoint_selection"
-        )
+        migration = importlib.import_module("netbox_dhcp_kea_plugin.migrations.0010_storkserver_endpoint_selection")
 
         class _QS:
             @staticmethod

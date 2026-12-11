@@ -626,7 +626,7 @@ class TestHABasicAuthCharacters:
         assert "control characters" in exc.value.message_dict["ha_basic_auth_password"][0]
 
     def test_a_pasted_password_with_no_password_reports_both(self):
-        """"Password required" alone would point at the wrong field."""
+        """ "Password required" alone would point at the wrong field."""
         with pytest.raises(ValidationError) as exc:
             self._relationship(user="gen:er:ated", password="").clean()
 
@@ -1567,9 +1567,7 @@ class _FakeServerQuerySet:
         return _FakeServerQuerySet([s for s in self._servers if all(getattr(s, k) == v for k, v in kwargs.items())])
 
     def exclude(self, **kwargs):
-        return _FakeServerQuerySet(
-            [s for s in self._servers if not all(getattr(s, k) == v for k, v in kwargs.items())]
-        )
+        return _FakeServerQuerySet([s for s in self._servers if not all(getattr(s, k) == v for k, v in kwargs.items())])
 
     def first(self):
         return self._servers[0] if self._servers else None

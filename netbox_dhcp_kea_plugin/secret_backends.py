@@ -18,9 +18,7 @@ class TSIGSecretBackendError(Exception):
 
 def _plaintext_backend(tsig_key):
     if not tsig_key.secret_plaintext:
-        raise TSIGSecretBackendError(
-            f"TSIG key '{tsig_key.name}' has no plaintext secret stored."
-        )
+        raise TSIGSecretBackendError(f"TSIG key '{tsig_key.name}' has no plaintext secret stored.")
     return tsig_key.secret_plaintext
 
 
@@ -39,9 +37,7 @@ def _vault_backend(tsig_key):
     """
 
     if not tsig_key.secret_ref:
-        raise TSIGSecretBackendError(
-            f"TSIG key '{tsig_key.name}' uses the vault backend but has no secret reference."
-        )
+        raise TSIGSecretBackendError(f"TSIG key '{tsig_key.name}' uses the vault backend but has no secret reference.")
 
     return render_reference(tsig_key.secret_ref)
 
@@ -94,7 +90,6 @@ def resolve_secret(tsig_key):
         backend = TSIG_SECRET_BACKENDS[backend_name]
     except KeyError as exc:
         raise TSIGSecretBackendError(
-            f"Unknown TSIG secret backend '{backend_name}'. "
-            f"Available: {sorted(TSIG_SECRET_BACKENDS)}"
+            f"Unknown TSIG secret backend '{backend_name}'. Available: {sorted(TSIG_SECRET_BACKENDS)}"
         ) from exc
     return backend(tsig_key)

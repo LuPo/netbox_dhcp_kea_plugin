@@ -12,9 +12,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def api_client(db):
-    user = get_user_model().objects.create_superuser(
-        username="relay-admin", email="relay@example.com", password="x"
-    )
+    user = get_user_model().objects.create_superuser(username="relay-admin", email="relay@example.com", password="x")
     client = APIClient()
     client.force_authenticate(user=user)
     return client
@@ -33,12 +31,8 @@ def test_get_relay_config_ha_returns_all_peers(subnet_factory, dhcp_server_facto
     from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
     ha = DHCPHARelationship.objects.create(name="relay-ha", mode="hot-standby")
-    primary = dhcp_server_factory(
-        ip_suffix=30, ha_relationship=ha, ha_role="primary", ha_address="192.168.1.30"
-    )
-    dhcp_server_factory(
-        ip_suffix=31, ha_relationship=ha, ha_role="secondary", ha_address="192.168.1.31"
-    )
+    primary = dhcp_server_factory(ip_suffix=30, ha_relationship=ha, ha_role="primary", ha_address="192.168.1.30")
+    dhcp_server_factory(ip_suffix=31, ha_relationship=ha, ha_role="secondary", ha_address="192.168.1.31")
     subnet = subnet_factory(server=primary)
 
     cfg = subnet.get_relay_config()

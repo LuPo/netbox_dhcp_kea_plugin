@@ -583,10 +583,16 @@ class DHCPServer(NetBoxModel):
         help_text="Upper bound KEA will honour when a client requests a specific lease time.",
     )
     renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
     )
     rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
     )
     ddns_max_queue_size = models.PositiveIntegerField(
         null=True,
@@ -777,9 +783,7 @@ class DHCPServer(NetBoxModel):
         # set. This covers three cases: a fresh server, a template change, and
         # recovery when the back-reference was nulled (Service deleted with
         # on_delete=SET_NULL) but the template is still present.
-        if self.service_template and (
-            self.service_template != old_template or self.service_id is None
-        ):
+        if self.service_template and (self.service_template != old_template or self.service_id is None):
             self._create_service_from_template()
 
     def _create_service_from_template(self):
@@ -954,7 +958,9 @@ class DHCPServer(NetBoxModel):
             try:
                 ipaddress_module.ip_address(self.ha_address)
             except ValueError:
-                raise ValidationError({"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."}) from None
+                raise ValidationError(
+                    {"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."}
+                ) from None
 
         # Validate control socket configuration
         if self.ctrl_socket_http_enabled:
@@ -1320,9 +1326,7 @@ class DHCPServer(NetBoxModel):
                 "resolves the name before minting a certificate and refuses one that does not resolve."
             )
         elif record.status != "active":
-            advisories.append(
-                f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active."
-            )
+            advisories.append(f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active.")
         return advisories
 
     def get_ha_config(self, redact_secrets=False):
@@ -2589,7 +2593,7 @@ class ClientClass(NetBoxModel):
         blank=True,
         help_text=(
             'Arbitrary JSON object attached to the class as "user-context". Some hook '
-            'libraries read it for configuration — libdhcp_limits.so takes its limits '
+            "libraries read it for configuration — libdhcp_limits.so takes its limits "
             'from here, e.g. {"limits": {"rate-limit": "10 packets per second"}}.'
         ),
     )
@@ -2916,17 +2920,23 @@ class Subnet(NetBoxModel):
     prefix = models.OneToOneField(Prefix, on_delete=models.CASCADE, related_name="dhcp_config")
     server = models.ForeignKey(DHCPServer, on_delete=models.PROTECT, related_name="subnet_items")
     renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
     )
     rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
     )
     user_context = models.JSONField(
         null=True,
         blank=True,
         help_text=(
             'Arbitrary JSON object attached to the subnet as "user-context". Some hook '
-            'libraries read it for configuration — libdhcp_limits.so takes per-subnet '
+            "libraries read it for configuration — libdhcp_limits.so takes per-subnet "
             'limits from here, e.g. {"limits": {"address-limit": 50}}.'
         ),
     )
@@ -3461,10 +3471,7 @@ class Subnet(NetBoxModel):
             return entries
 
         # No IP Ranges: surface the computed pools (never "configured").
-        return [
-            PoolEntry(pool_range=pool["pool"], configured=False)
-            for pool in self.get_pools()
-        ]
+        return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools()]
 
     def _get_derived_reservations(self):
         """Reservations derived from device/VM IPs in this subnet's prefix.
@@ -4034,9 +4041,7 @@ class StaticReservation(NetBoxModel):
                 .exists()
             )
             if clash:
-                errors["mac_address"] = (
-                    "Another reservation in this subnet already uses this MAC address."
-                )
+                errors["mac_address"] = "Another reservation in this subnet already uses this MAC address."
 
         if errors:
             raise ValidationError(errors)
@@ -5809,9 +5814,7 @@ class DDNSDomain(NetBoxModel):
         nameserver that takes the domain's key on port 53.
         """
         overrides = self._server_overrides_by_nameserver()
-        return [
-            (ns, self._resolve_nameserver_ips(ns.name), overrides.get(ns.pk)) for ns in self.zone.nameservers.all()
-        ]
+        return [(ns, self._resolve_nameserver_ips(ns.name), overrides.get(ns.pk)) for ns in self.zone.nameservers.all()]
 
     def referenced_tsig_keys(self):
         """Every TSIG key this entry names: the domain's own and any per-server key."""

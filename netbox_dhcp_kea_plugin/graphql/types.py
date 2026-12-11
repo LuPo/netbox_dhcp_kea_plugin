@@ -71,13 +71,8 @@ class SubnetPoolEntryType:
 
     pool_range: str
     configured: bool
-    ip_range: (
-        Annotated["IPRangeType", strawberry.lazy("ipam.graphql.types")] | None
-    ) = None
-    config: (
-        Annotated["SubnetPoolType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
-        | None
-    ) = None
+    ip_range: Annotated["IPRangeType", strawberry.lazy("ipam.graphql.types")] | None = None
+    config: Annotated["SubnetPoolType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")] | None = None
 
 
 @strawberry_django.type(
@@ -101,12 +96,8 @@ class SubnetPoolEntryType:
 class DHCPServerType(NetBoxObjectType):
     name: str
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
-    service: (
-        Annotated["ServiceType", strawberry.lazy("ipam.graphql.types")] | None
-    )
-    subnet_items: list[
-        Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
-    ]
+    service: Annotated["ServiceType", strawberry.lazy("ipam.graphql.types")] | None
+    subnet_items: list[Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
 
 
 @strawberry_django.type(
@@ -126,11 +117,7 @@ class DHCPServerType(NetBoxObjectType):
 )
 class ClientClassType(NetBoxObjectType):
     name: str
-    servers: list[
-        Annotated[
-            "DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-        ]
-    ]
+    servers: list[Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
 
 
 @strawberry_django.type(
@@ -150,20 +137,9 @@ class ClientClassType(NetBoxObjectType):
 )
 class SubnetType(NetBoxObjectType):
     prefix: Annotated["PrefixType", strawberry.lazy("ipam.graphql.types")]
-    server: Annotated[
-        "DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-    ]
-    client_class: (
-        Annotated[
-            "ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-        ]
-        | None
-    )
-    subnet_pools: list[
-        Annotated[
-            "SubnetPoolType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-        ]
-    ]
+    server: Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
+    client_class: Annotated["ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")] | None
+    subnet_pools: list[Annotated["SubnetPoolType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
     static_reservations: list[
         Annotated[
             "StaticReservationType",
@@ -209,16 +185,9 @@ class SubnetType(NetBoxObjectType):
     pagination=True,
 )
 class SubnetPoolType(NetBoxObjectType):
-    subnet: Annotated[
-        "SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-    ]
+    subnet: Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
     ip_range: Annotated["IPRangeType", strawberry.lazy("ipam.graphql.types")]
-    client_class: (
-        Annotated[
-            "ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-        ]
-        | None
-    )
+    client_class: Annotated["ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")] | None
 
 
 @strawberry_django.type(
@@ -235,9 +204,7 @@ class SubnetPoolType(NetBoxObjectType):
     pagination=True,
 )
 class StaticReservationType(NetBoxObjectType):
-    subnet: Annotated[
-        "SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")
-    ]
+    subnet: Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
     mac_address: Annotated["MACAddressType", strawberry.lazy("dcim.graphql.types")]
 

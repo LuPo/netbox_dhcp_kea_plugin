@@ -46,7 +46,24 @@ def stork_enabled(_obj=None):
 
 
 # Words kept upper-case in labels derived from field names.
-_ACRONYMS = {"ha", "ip", "kea", "ddns", "d2", "pki", "fqdn", "http", "id", "ascii", "csv", "url", "vrf", "tsig", "ncr", "ttl"}
+_ACRONYMS = {
+    "ha",
+    "ip",
+    "kea",
+    "ddns",
+    "d2",
+    "pki",
+    "fqdn",
+    "http",
+    "id",
+    "ascii",
+    "csv",
+    "url",
+    "vrf",
+    "tsig",
+    "ncr",
+    "ttl",
+}
 
 
 class AttributesPanel(panels.ObjectAttributesPanel):
@@ -251,7 +268,6 @@ class HookGroupPanel(AttributesPanel):
     title = _("Hook Group")
     hide_when = {"d2_daemons": lambda obj: not ddns_enabled()}
 
-
     name = attrs.TextAttr("name")
     description = attrs.TextAttr("description")
     library_path = attrs.TextAttr("library_path", style="font-monospace")
@@ -274,7 +290,6 @@ class OptionDefinitionPanel(AttributesPanel):
         "record_types": lambda definition: not definition.record_types,
     }
 
-
     name = attrs.TextAttr("name")
     code = attrs.NumericAttr("code")
     option_type = attrs.ChoiceAttr("option_type", label=_("Type"))
@@ -291,7 +306,6 @@ class OptionDataPanel(AttributesPanel):
     title = _("Option Data")
     # The ASCII rendering only means something for hex (non-CSV) data.
     hide_when = {"ascii_data": lambda option: option.csv_format}
-
 
     distinctive_name = attrs.TextAttr("distinctive_name")
     definition = attrs.RelatedObjectAttr("definition", linkify=True)
@@ -330,7 +344,6 @@ class ClientClassPanel(AttributesPanel):
         "server_hostname": lambda cc: not cc.server_hostname,
         "boot_file_name": lambda cc: not cc.boot_file_name,
     }
-
 
     name = attrs.TextAttr("name")
     test_expression = attrs.TextAttr("test_expression", style="font-monospace")
@@ -381,7 +394,6 @@ class ClientClassKeaPanel(panels.ObjectPanel):
 class SubnetPanel(AttributesPanel):
     title = _("Prefix DHCP Configuration")
     hide_when = {"ddns_policy": lambda obj: not ddns_enabled()}
-
 
     prefix = attrs.RelatedObjectAttr("prefix", linkify=True)
     vrf = attrs.RelatedObjectAttr("prefix.vrf", linkify=True, label=_("VRF"))
@@ -453,7 +465,6 @@ class RedundantEvaluationClassesPanel(panels.ObjectPanel):
 class SubnetPoolPanel(AttributesPanel):
     title = _("Subnet Pool Configuration")
     hide_when = {"ddns_policy": lambda obj: not ddns_enabled()}
-
 
     subnet = attrs.RelatedObjectAttr("subnet", linkify=True)
     ip_range = attrs.RelatedObjectAttr("ip_range", linkify=True, label=_("IP Range"))
@@ -530,10 +541,7 @@ class HAProxyPanel(AttributesPanel):
 class HAAuthenticationPanel(AttributesPanel):
     title = hinted(
         _("HA Authentication"),
-        _(
-            "Shared by every member: each one's HA listener requires these credentials and presents them "
-            "to its peers."
-        ),
+        _("Shared by every member: each one's HA listener requires these credentials and presents them to its peers."),
     )
 
     ha_basic_auth_user = attrs.TextAttr("ha_basic_auth_user", label=_("Basic Auth User"))
@@ -611,7 +619,6 @@ class DHCPServerPanel(AttributesPanel):
         "http_socket": lambda server: not server.ctrl_socket_http_enabled,
         "ctrl_socket_unix_path": lambda server: not server.ctrl_socket_unix_enabled,
     }
-
 
     name = attrs.TextAttr("name")
     description = attrs.TextAttr("description")
@@ -717,9 +724,7 @@ class DHCPServerLeasePanel(AttributesPanel):
 class DHCPServerDDNSPanel(AttributesPanel):
     title = _("DDNS")
 
-    effective_d2_daemon = InheritedFromHAAttr(
-        "effective_d2_daemon", inherited=_ha_owns_ddns, label=_("D2 Daemon")
-    )
+    effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_ha_owns_ddns, label=_("D2 Daemon"))
     ddns_enable_updates = InheritedFromHAAttr(
         "ddns_enable_updates", inherited=_ha_owns_ddns, is_boolean=True, label=_("Updates Enabled")
     )
@@ -797,7 +802,6 @@ def kea_config_panel(element_id, title=None, **kwargs):
     )
 
 
-
 class ErrorListPanel(panels.Panel):
     """One danger alert listing the strings in a context list, if there are any."""
 
@@ -848,7 +852,10 @@ class D2NCRPanel(AttributesPanel):
     ncr_protocol = attrs.ChoiceAttr("ncr_protocol", label=_("NCR Protocol"))
     ncr_format = attrs.ChoiceAttr("ncr_format", label=_("NCR Format"))
     dns_server_timeout = DefaultedAttr(
-        "dns_server_timeout", format_string="{} ms", default_label=_("500 ms (KEA default)"), label=_("DNS Server Timeout")
+        "dns_server_timeout",
+        format_string="{} ms",
+        default_label=_("500 ms (KEA default)"),
+        label=_("DNS Server Timeout"),
     )
     servers = MethodListAttr("servers_using", linkify=True)
     hook_groups = attrs.RelatedObjectListAttr("hook_groups", linkify=True)
@@ -889,9 +896,7 @@ class DDNSPolicyFlagsPanel(AttributesPanel):
 
     ddns_send_updates = attrs.BooleanAttr("ddns_send_updates", label=_("Send Updates"))
     ddns_override_no_update = attrs.BooleanAttr("ddns_override_no_update", label=_("Override No Update"))
-    ddns_override_client_update = attrs.BooleanAttr(
-        "ddns_override_client_update", label=_("Override Client Update")
-    )
+    ddns_override_client_update = attrs.BooleanAttr("ddns_override_client_update", label=_("Override Client Update"))
     ddns_update_on_renew = attrs.BooleanAttr("ddns_update_on_renew", label=_("Update on Renew"))
     ddns_replace_client_name = attrs.ChoiceAttr("ddns_replace_client_name", label=_("Replace Client Name"))
 
@@ -920,7 +925,6 @@ class DDNSPolicyTTLPanel(AttributesPanel):
     ddns_ttl_max = attrs.NumericAttr("ddns_ttl_max", label=_("TTL Max"))
 
 
-
 class StorkServerPanel(AttributesPanel):
     title = _("Stork Server")
 
@@ -930,7 +934,9 @@ class StorkServerPanel(AttributesPanel):
     ip_address = attrs.TemplatedAttr(
         "ip_address", template_name="netbox_dhcp_kea_plugin/attrs/server_ip.html", label=_("IP Address")
     )
-    url = attrs.TemplatedAttr("url", template_name="netbox_dhcp_kea_plugin/attrs/external_link.html", label=_("Stork URL"))
+    url = attrs.TemplatedAttr(
+        "url", template_name="netbox_dhcp_kea_plugin/attrs/external_link.html", label=_("Stork URL")
+    )
     stork_version = attrs.TextAttr("stork_version", label=_("Version"))
     log_level = attrs.ChoiceAttr("log_level")
 

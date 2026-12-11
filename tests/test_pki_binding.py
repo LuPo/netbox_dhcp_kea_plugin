@@ -129,9 +129,7 @@ class TestPKIRecordBinding:
         """A typed identity is not a binding — nothing may be deleted for it."""
         from netbox_dns.models import Record
 
-        server = dhcp_server_factory(
-            name="kea-typed", ip_suffix=77, pki_fqdn="kea-bound.pki.example.net"
-        )
+        server = dhcp_server_factory(name="kea-typed", ip_suffix=77, pki_fqdn="kea-bound.pki.example.net")
 
         server.delete()
 
@@ -163,9 +161,7 @@ class TestPKIFormBinding:
         assert "pki_record" in form.fields
         assert "pki_fqdn" not in form.fields
 
-    def test_the_text_field_remains_without_the_dns_plugin(
-        self, dhcp_server_factory, settings, monkeypatch
-    ):
+    def test_the_text_field_remains_without_the_dns_plugin(self, dhcp_server_factory, settings, monkeypatch):
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", False)
@@ -208,14 +204,10 @@ class TestPKIRecordPickerFiltering:
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", True)
-        monkeypatch.setitem(
-            settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "pki_allowed_zone_suffixes", suffixes
-        )
+        monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "pki_allowed_zone_suffixes", suffixes)
         return DHCPServerForm(instance=server).fields["pki_record"]
 
-    def test_only_issuable_zones_are_offered(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_only_issuable_zones_are_offered(self, dhcp_server_factory, records, settings, monkeypatch):
         issuable, elsewhere, _ = records
         server = dhcp_server_factory(name="kea-filter", ip_suffix=81)
 
@@ -225,9 +217,7 @@ class TestPKIRecordPickerFiltering:
         assert issuable.pk in offered
         assert elsewhere.pk not in offered
 
-    def test_managed_records_are_never_offered(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_managed_records_are_never_offered(self, dhcp_server_factory, records, settings, monkeypatch):
         _, _, managed = records
         server = dhcp_server_factory(name="kea-filter-managed", ip_suffix=82)
 
@@ -235,9 +225,7 @@ class TestPKIRecordPickerFiltering:
 
         assert managed.pk not in set(field.queryset.values_list("pk", flat=True))
 
-    def test_the_dropdown_is_scoped_to_matching_zones(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_the_dropdown_is_scoped_to_matching_zones(self, dhcp_server_factory, records, settings, monkeypatch):
         """The dropdown is served over the REST API, so it filters by zone."""
         from netbox_dns.models import Zone
 
@@ -251,9 +239,7 @@ class TestPKIRecordPickerFiltering:
         assert elsewhere.zone_id not in zone_ids
         assert set(zone_ids) <= set(Zone.objects.values_list("pk", flat=True))
 
-    def test_no_configured_zones_offers_everything_unmanaged(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_no_configured_zones_offers_everything_unmanaged(self, dhcp_server_factory, records, settings, monkeypatch):
         issuable, elsewhere, managed = records
         server = dhcp_server_factory(name="kea-filter-off", ip_suffix=84)
 
@@ -264,9 +250,7 @@ class TestPKIRecordPickerFiltering:
         assert managed.pk not in offered
         assert "zone_id" not in field.query_params
 
-    def test_a_suffix_matching_no_zone_offers_nothing(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_a_suffix_matching_no_zone_offers_nothing(self, dhcp_server_factory, records, settings, monkeypatch):
         """Better an empty picker than one full of unsaveable choices."""
         server = dhcp_server_factory(name="kea-filter-none", ip_suffix=85)
 
@@ -275,9 +259,7 @@ class TestPKIRecordPickerFiltering:
         assert not field.queryset.exists()
         assert field.query_params["zone_id"] == [0]
 
-    def test_a_picked_record_still_validates(
-        self, dhcp_server_factory, records, settings, monkeypatch
-    ):
+    def test_a_picked_record_still_validates(self, dhcp_server_factory, records, settings, monkeypatch):
         """End to end: what the picker offers is what clean() accepts."""
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
         from tests.test_dhcpserver_form import _form_data
@@ -291,9 +273,7 @@ class TestPKIRecordPickerFiltering:
         )
         server = dhcp_server_factory(name="kea-filter-e2e", ip_suffix=86)
 
-        form = DHCPServerForm(
-            data=_form_data(server, pki_record=issuable.pk), instance=server
-        )
+        form = DHCPServerForm(data=_form_data(server, pki_record=issuable.pk), instance=server)
 
         assert form.is_valid(), form.errors
         assert form.cleaned_data["pki_fqdn"] == "kea-ok.pki.example.net"
@@ -311,9 +291,7 @@ class TestPKIIdentityOnServerView:
         return client.get(url)
 
     def test_the_name_is_rendered(self, client, admin_user, dhcp_server_factory):
-        server = dhcp_server_factory(
-            name="kea-view", ip_suffix=91, pki_fqdn="kea-view.pki.example.net"
-        )
+        server = dhcp_server_factory(name="kea-view", ip_suffix=91, pki_fqdn="kea-view.pki.example.net")
 
         response = self._get(client, admin_user, server)
 
@@ -325,9 +303,7 @@ class TestPKIIdentityOnServerView:
         """One row: the name itself is the link when it is bound."""
         from netbox_dns.models import Record
 
-        record = Record.objects.create(
-            zone=_make_zone(), name="kea-viewbound", type="A", value="192.0.2.92"
-        )
+        record = Record.objects.create(zone=_make_zone(), name="kea-viewbound", type="A", value="192.0.2.92")
         server = dhcp_server_factory(name="kea-viewbound", ip_suffix=92)
         server.pki_record_id = record.pk
         server.save()
@@ -348,9 +324,7 @@ class TestPKIIdentityOnServerView:
         another route — the API, an import, or before the integration was on.
         """
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", True)
-        server = dhcp_server_factory(
-            name="kea-viewtyped", ip_suffix=93, pki_fqdn="kea-viewtyped.pki.example.net"
-        )
+        server = dhcp_server_factory(name="kea-viewtyped", ip_suffix=93, pki_fqdn="kea-viewtyped.pki.example.net")
 
         response = self._get(client, admin_user, server)
 
@@ -364,9 +338,7 @@ class TestPKIIdentityOnServerView:
     ):
         """Every name is unbound then, so the marker would be noise everywhere."""
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", False)
-        server = dhcp_server_factory(
-            name="kea-viewnodns", ip_suffix=95, pki_fqdn="kea-viewnodns.pki.example.net"
-        )
+        server = dhcp_server_factory(name="kea-viewnodns", ip_suffix=95, pki_fqdn="kea-viewnodns.pki.example.net")
 
         response = self._get(client, admin_user, server)
 
@@ -383,7 +355,6 @@ class TestPKIIdentityOnServerView:
         assert b"PKI FQDN" in response.content
 
 
-
 @pytest.mark.django_db
 class TestPKIRecordPickerExcludesInactive:
     """A name that does not resolve cannot be certified.
@@ -392,17 +363,13 @@ class TestPKIRecordPickerExcludesInactive:
     one that does not, so an inactive record is not a usable identity.
     """
 
-    def test_an_inactive_record_is_not_offered(
-        self, dhcp_server_factory, settings, monkeypatch
-    ):
+    def test_an_inactive_record_is_not_offered(self, dhcp_server_factory, settings, monkeypatch):
         from netbox_dns.models import Record
 
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", True)
-        active = Record.objects.create(
-            zone=_make_zone(), name="kea-active", type="A", value="192.0.2.101"
-        )
+        active = Record.objects.create(zone=_make_zone(), name="kea-active", type="A", value="192.0.2.101")
         inactive = Record.objects.create(
             zone=_make_zone(),
             name="kea-inactive-pick",

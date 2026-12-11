@@ -48,9 +48,7 @@ class NetBoxDHCPKeaClientClassQuery:
 @strawberry.type(name="Query")
 class NetBoxDHCPKeaStaticReservationQuery:
     netbox_dhcp_kea_static_reservation: StaticReservationType = strawberry_django.field()
-    netbox_dhcp_kea_static_reservation_list: list[StaticReservationType] = (
-        strawberry_django.field()
-    )
+    netbox_dhcp_kea_static_reservation_list: list[StaticReservationType] = strawberry_django.field()
 
 
 # --- DDNS (registered only when enable_ddns is on; see graphql/__init__.py) ---

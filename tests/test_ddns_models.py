@@ -225,9 +225,7 @@ def test_ddnsdomain_to_kea_dict_omits_key_name_when_no_tsig(db, d2_daemon, name_
     assert d["name"].endswith(".")
 
 
-def test_ddnsdomain_to_kea_dict_includes_key_name_when_tsig_set(
-    db, d2_daemon, tsig_key, name_server
-):
+def test_ddnsdomain_to_kea_dict_includes_key_name_when_tsig_set(db, d2_daemon, tsig_key, name_server):
     from netbox_dhcp_kea_plugin.models import DDNSDomain
 
     zone = _make_zone("withkey.example.com")
@@ -309,9 +307,7 @@ def test_ddnspolicy_to_kea_overrides_drops_empty_strings(db):
 # ---------------------------------------------------------------------------
 
 
-def test_d2daemon_to_kea_dict_partitions_forward_and_reverse(
-    db, d2_daemon, name_server
-):
+def test_d2daemon_to_kea_dict_partitions_forward_and_reverse(db, d2_daemon, name_server):
     from netbox_dhcp_kea_plugin.models import DDNSDomain
 
     fwd_zone = _make_zone("fwd.example.com")
@@ -328,9 +324,7 @@ def test_d2daemon_to_kea_dict_partitions_forward_and_reverse(
     assert any("in-addr.arpa" in n for n in rev_names)
 
 
-def test_d2daemon_to_kea_dict_emits_unique_tsig_keys(
-    db, d2_daemon, tsig_key, name_server
-):
+def test_d2daemon_to_kea_dict_emits_unique_tsig_keys(db, d2_daemon, tsig_key, name_server):
     from netbox_dhcp_kea_plugin.models import DDNSDomain
 
     z1 = _make_zone("a.example.com")

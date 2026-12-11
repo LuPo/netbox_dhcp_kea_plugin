@@ -4,6 +4,8 @@ Fixtures are reused from test_ddns_models, which already builds a D2 daemon,
 a TSIG key and a zone with a resolvable nameserver.
 """
 
+# ruff: noqa: F811 — test parameters shadow the fixtures imported for pytest.
+
 import pytest
 from django.core.exceptions import ValidationError
 
@@ -77,14 +79,15 @@ class TestVaultSecretBackend:
         import base64
 
         secret = base64.b64encode(b"x" * 32).decode()  # HMAC-SHA256 natural length
-        key = self._key(
-            name="plain-key", secret_backend="plaintext", secret_ref="", secret_plaintext=secret
-        )
+        key = self._key(name="plain-key", secret_backend="plaintext", secret_ref="", secret_plaintext=secret)
 
         assert key.to_kea_dict()["secret"] == secret
 
     def test_the_daemon_reports_that_substitution_is_needed(
-        self, d2_daemon, forward_zone, name_server  # noqa: F811
+        self,
+        d2_daemon,
+        forward_zone,
+        name_server,  # noqa: F811
     ):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 
@@ -96,7 +99,11 @@ class TestVaultSecretBackend:
         assert d2_daemon.requires_secret_substitution(DDNSDomain.objects.all()) is True
 
     def test_a_plaintext_only_daemon_needs_no_substitution(
-        self, d2_daemon, forward_zone, name_server, tsig_key  # noqa: F811
+        self,
+        d2_daemon,
+        forward_zone,
+        name_server,
+        tsig_key,  # noqa: F811
     ):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 
@@ -143,13 +150,15 @@ class TestMissingKeaKeys:
         assert server.effective_ddns_block()["user-context"] == {"note": "primary"}
 
     def test_a_domain_carries_user_context(
-        self, d2_daemon, forward_zone, name_server  # noqa: F811
+        self,
+        d2_daemon,
+        forward_zone,
+        name_server,  # noqa: F811
     ):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 
         forward_zone.nameservers.add(name_server)
-        domain = DDNSDomain.objects.create(zone=forward_zone, user_context={"owner": "netops"}
-        )
+        domain = DDNSDomain.objects.create(zone=forward_zone, user_context={"owner": "netops"})
 
         assert domain.to_kea_dict()["user-context"] == {"owner": "netops"}
 
@@ -164,7 +173,10 @@ class TestDomainNeedsAResolvableNameserver:
     """
 
     def test_a_zone_with_a_resolvable_nameserver_is_valid(
-        self, d2_daemon, forward_zone, name_server  # noqa: F811
+        self,
+        d2_daemon,
+        forward_zone,
+        name_server,  # noqa: F811
     ):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 

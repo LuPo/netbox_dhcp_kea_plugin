@@ -81,7 +81,11 @@ def _normalize_name(name):
 
 
 def _overlaps(network_a, network_b):
-    return network_a.version == network_b.version and network_a.first <= network_b.last and network_b.first <= network_a.last
+    return (
+        network_a.version == network_b.version
+        and network_a.first <= network_b.last
+        and network_b.first <= network_a.last
+    )
 
 
 def applicable_domains(server):

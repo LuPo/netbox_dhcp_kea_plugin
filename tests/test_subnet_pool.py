@@ -880,9 +880,7 @@ class TestDHCPServerCollectsPoolConfig:
 class TestSubnetPoolFormIPRangeRestriction:
     """The ip_range picker must be restricted to the editing subnet's prefix."""
 
-    def test_queryset_limited_to_subnet_child_ranges(
-        self, pool_subnet, pool_ip_range, pool_ip_range_2
-    ):
+    def test_queryset_limited_to_subnet_child_ranges(self, pool_subnet, pool_ip_range, pool_ip_range_2):
         from netbox_dhcp_kea_plugin.forms import SubnetPoolForm
 
         # A range that belongs to a different prefix entirely.

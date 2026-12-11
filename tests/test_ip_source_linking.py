@@ -215,14 +215,18 @@ class TestToKeaDictIPSources:
             csv_format=True,
         )
         stale_pk = ip.pk
-        source = OptionDataIPSource.objects.create(option_data=opt, content_type=ipam_content_type, object_id=stale_pk, ordinal=0)
+        source = OptionDataIPSource.objects.create(
+            option_data=opt, content_type=ipam_content_type, object_id=stale_pk, ordinal=0
+        )
 
         # Remove the IP source link first (ProtectedError prevents direct IP deletion),
         # then delete the IP. Re-create the source with the now-stale object_id
         # so the GFK resolves to None.
         source.delete()
         ip.delete()
-        OptionDataIPSource.objects.create(option_data=opt, content_type=ipam_content_type, object_id=stale_pk, ordinal=0)
+        OptionDataIPSource.objects.create(
+            option_data=opt, content_type=ipam_content_type, object_id=stale_pk, ordinal=0
+        )
 
         # Refresh to clear cached GFK
         opt.refresh_from_db()

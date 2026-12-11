@@ -338,7 +338,6 @@ class TestDHCPServer:
         )
 
 
-
 @pytest.mark.django_db
 class TestOptionDefinitionFormDynamicFields:
     """Tests for dynamic record_types field in OptionDefinitionForm."""
