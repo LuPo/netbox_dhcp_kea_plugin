@@ -3699,9 +3699,10 @@ class Subnet(NetBoxModel):
         if option_data_list:
             result["option-data"] = option_data_list
 
-        # Add restricting client-class if set
+        # The restricting class. KEA 3.0 takes a list here; the singular
+        # client-class is deprecated and gone from KEA's newer grammar.
         if self.client_class:
-            result["client-class"] = self.client_class.name
+            result["client-classes"] = [self.client_class.name]
 
         # Add evaluate-additional-classes
         additional_class_names = [cc.name for cc in self.evaluate_additional_classes.all()]
@@ -3853,9 +3854,9 @@ class SubnetPool(NetBoxModel):
         Args:
             pool_dict: Dictionary with at least a 'pool' key. Modified in place.
         """
-        # Add restricting client-class
+        # The restricting class, as a list: see Subnet.to_kea_dict()
         if self.client_class:
-            pool_dict["client-class"] = self.client_class.name
+            pool_dict["client-classes"] = [self.client_class.name]
 
         # Add evaluate-additional-classes
         additional_names = [cc.name for cc in self.evaluate_additional_classes.all()]
@@ -5537,10 +5538,14 @@ class D2Daemon(NetBoxModel):
         if self.dns_server_timeout is not None:
             dhcp_ddns["dns-server-timeout"] = self.dns_server_timeout
         if self.control_socket_path:
-            dhcp_ddns["control-socket"] = {
-                "socket-type": "unix",
-                "socket-name": self.control_socket_path,
-            }
+            # KEA 3.0 takes a list; the singular control-socket is deprecated
+            # and gone from KEA's newer grammar.
+            dhcp_ddns["control-sockets"] = [
+                {
+                    "socket-type": "unix",
+                    "socket-name": self.control_socket_path,
+                }
+            ]
         tsig_keys = self.tsig_keys(domains)
         if tsig_keys:
             dhcp_ddns["tsig-keys"] = [key.to_kea_dict(redact_secret=redact_secrets) for key in tsig_keys]

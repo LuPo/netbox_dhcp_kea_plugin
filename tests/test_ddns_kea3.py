@@ -264,6 +264,17 @@ class TestD2DaemonValidation:
 
         self._daemon(control_socket_path=path).full_clean()
 
+    def test_the_socket_renders_as_a_control_sockets_list(self, d2_daemon):
+        # KEA's newer grammar has only the plural; 3.0 takes both
+        d2_daemon.control_socket_path = "/var/run/kea/kea-ddns-ctrl-socket"
+
+        config = d2_daemon.render([])["DhcpDdns"]
+
+        assert "control-socket" not in config
+        assert config["control-sockets"] == [
+            {"socket-type": "unix", "socket-name": "/var/run/kea/kea-ddns-ctrl-socket"}
+        ]
+
     def test_a_row_saved_before_the_checks_is_reported(self, d2_daemon):
         d2_daemon.ncr_protocol = "TCP"
         d2_daemon.control_socket_path = "/tmp/kea-dhcp-ddns-ctrl.sock"

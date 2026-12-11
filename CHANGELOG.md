@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed — subnets, pools and the D2 daemon used keys newer Kea refuses
+A subnet's or pool's restricting class rendered as `client-class`, and a D2 daemon's control socket as `control-socket`. Kea 3.0 deprecated both for the lists `client-classes` and `control-sockets`, and Kea's newer grammar no longer has the singular keys, so a configuration using them would fail `kea-dhcp4 -t` or `kea-dhcp-ddns -t` after an upgrade. The plugin now renders the lists, which Kea 3.0 already takes:
+
+```json
+"client-classes": ["VOIP_phones"]
+"control-sockets": [{"socket-type": "unix", "socket-name": "/var/run/kea/kea-ddns-ctrl-socket"}]
+```
+
+Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
+
 ### Changed — the Kea configuration panels fold
 The Kea JSON on the server's *KEA Configuration* tab, and in the other Kea JSON panels, was one long block of text. It is now a tree in which every object and array folds. The server's tab opens with `Dhcp4`'s sections folded and has *Expand all* and *Collapse all*; a folded subnet or class still shows its `subnet` or `name`. The other panels start fully open. *Copy* still copies the whole JSON, folded parts included. No JavaScript library is loaded: folding uses the browser's own `<details>` element.
 
