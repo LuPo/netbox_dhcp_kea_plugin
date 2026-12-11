@@ -119,6 +119,8 @@ The endpoint returns a complete `Dhcp4` dictionary including:
 - DDNS keys (`dhcp-ddns` block + `ddns-*` overrides) when `enable_ddns` is on and the server has a `d2_daemon` and/or `ddns_policy` set
 - a top-level `DhcpDdns` with this host's own `kea-dhcp-ddns` configuration, when the server uses a local D2 daemon with updates on
 
+The server's *KEA Configuration* tab shows the same configuration as a tree that folds. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, D2) fold the same way and start fully open.
+
 ### HA fields on DHCPServer
 
 When creating or updating DHCP servers via the API, HA peer connection details are split across discrete fields:
