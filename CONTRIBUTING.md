@@ -100,7 +100,12 @@ $ export NETBOX_PATH=~/netbox/netbox
 $ make test                          # whole suite, reusing the test database
 $ make test T=tests/test_models.py   # one file, or a node id
 $ make test K=test_pool STOP=1       # pytest -k, stop at the first failure
+$ make test N=8                      # on 8 workers (pytest-xdist)
+$ make test-fresh                    # rebuild the test database first
+$ make test-cov                      # with a coverage report in htmlcov/
 ```
+
+The test database is kept between runs, because building it runs every NetBox migration and takes minutes. Rebuild it with `make test-fresh` after a migration changes, or after switching to a branch whose migrations differ. With `N=`, each worker has a database of its own, which it builds on its first run.
 
 `make test` runs under the `configuration.py` of your NetBox checkout, so every plugin enabled there takes part. `make test-ci` runs the suite the way CI does: under `tests/netbox_configuration.py`, with only netbox-plugin-dns and this plugin enabled, in a database of its own (`test_netbox_ci`). It reads the connection from `NETBOX_DB_USER`, `NETBOX_DB_PASSWORD`, `NETBOX_DB_HOST`, `NETBOX_DB_PORT`, `NETBOX_REDIS_HOST`, `NETBOX_REDIS_PORT` and `NETBOX_REDIS_PASSWORD`, which default to user and password `netbox` on `localhost` with no Redis password:
 

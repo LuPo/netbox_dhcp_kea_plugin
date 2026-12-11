@@ -29,6 +29,9 @@ jobs:
             kea: kea-3-0
             kea-flags: ""
             tests: tests
+            # pytest-xdist workers: a runner has four CPUs
+            workers: 4
+            pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
           # Only the Kea check, on newer Kea. Kea 3.2 and later refuse an HTTP
           # control socket without TLS or authentication, and a TSIG secret
           # written into the configuration, which the plugin cannot render
@@ -40,12 +43,16 @@ jobs:
             kea: kea-3-2
             kea-flags: "-X"
             tests: tests/test_kea_config_check.py
+            workers: 0
+            pytest-args: ""
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
             kea: kea-dev
             kea-flags: "-X"
             tests: tests/test_kea_config_check.py
+            workers: 0
+            pytest-args: ""
 
     services:
       postgres:
@@ -95,6 +102,63 @@ jobs:
       - name: Install the plugin with its test extra
         run: pip install -e ".[test]"
 
+      # Building the test database runs every NetBox migration, which takes
+      # about five minutes. A dump of it is cached under a key made of what
+      # decides the schema: NetBox's tag, the netbox-dns release pip installed,
+      # and this plugin's migrations.
+      - name: Name the test database's cache
+        id: testdb
+        run: |
+          dns_version=$(pip show netbox-plugin-dns | sed -n 's/^Version: //p')
+          migrations=${{ hashFiles('netbox_dhcp_kea_plugin/migrations/*.py') }}
+          echo "key=testdb-v1-netbox-${{ matrix.netbox }}-dns-${dns_version}-${migrations}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the cached test database
+        id: testdb-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: testdb.dump
+          key: ${{ steps.testdb.outputs.key }}
+
+      - name: Load the cached test database
+        if: steps.testdb-cache.outputs.cache-hit == 'true'
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" createdb -U netbox test_netbox
+          docker exec -i "$POSTGRES" pg_restore -U netbox --no-owner -d test_netbox < testdb.dump
+
+      - name: Migrate a new test database
+        if: steps.testdb-cache.outputs.cache-hit != 'true'
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+          PYTHONPATH: ${{ github.workspace }}/netbox-src/netbox:${{ github.workspace }}
+          # The name pytest-django gives the test database of "netbox"
+          NETBOX_DB_NAME: test_netbox
+        run: |
+          docker exec "$POSTGRES" createdb -U netbox test_netbox
+          python netbox-src/netbox/manage.py migrate --no-input -v 0
+          docker exec "$POSTGRES" pg_dump -U netbox -Fc test_netbox > testdb.dump
+
+      # Saved now rather than at the end, so a run whose tests fail still keeps it
+      - name: Cache the new test database
+        if: steps.testdb-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: testdb.dump
+          key: ${{ steps.testdb.outputs.key }}
+
+      # pytest-django gives worker gwN the database test_netbox_gwN
+      - name: Copy the test database for each pytest-xdist worker
+        if: matrix.workers > 0
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          for worker in $(seq 0 $(( ${{ matrix.workers }} - 1 )))
+          do
+            docker exec "$POSTGRES" createdb -U netbox -T test_netbox "test_netbox_gw${worker}"
+          done
+
       - name: Install Kea from ISC's ${{ matrix.kea }} repository
         run: sudo .github/scripts/install-kea.sh ${{ matrix.kea }}
 
@@ -112,8 +176,11 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/netbox-src/netbox:${{ github.workspace }}
           # tests/test_kea_config_check.py passes these to kea-dhcp4 and kea-dhcp-ddns
           KEA_CHECK_FLAGS: ${{ matrix.kea-flags }}
+        # -n 0 runs in one process, on test_netbox itself
         run: >-
           python -m pytest ${{ matrix.tests }}
-          --create-db
+          --reuse-db
+          -n ${{ matrix.workers }}
+          ${{ matrix.pytest-args }}
           --no-header
           -q

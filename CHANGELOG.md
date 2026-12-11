@@ -12,6 +12,11 @@ A subnet's or pool's restricting class rendered as `client-class`, and a D2 daem
 
 Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
 
+### Development — faster tests
+- CI spent about five of its seven minutes building the test database, which runs every NetBox migration. It now caches a dump of the migrated database, keyed on NetBox's tag, the netbox-plugin-dns release and the plugin's migrations, and loads it in seconds. A change to any of them builds it once again.
+- CI runs the suite on four workers with `pytest-xdist`, now in the `test` extra. `make test N=<workers>` does the same locally; each worker builds its own test database on its first run.
+- Coverage is no longer measured on every run: `make test-cov` and CI measure it.
+
 ### Development — CI checks the rendered configuration with Kea
 `tests/test_kea_config_check.py` renders every server of the demo data and checks it with `kea-dhcp4 -T`, which also loads the hook libraries and parses their parameters, and every D2 configuration with `kea-dhcp-ddns -t`. It is skipped where Kea is not installed. CI installs Kea from ISC's packages (`.github/scripts/install-kea.sh`): the whole suite runs with Kea 3.0, and the check alone with Kea 3.2 and Kea's development version.
 

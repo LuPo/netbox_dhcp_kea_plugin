@@ -45,6 +45,10 @@ endif
 ifdef STOP
 	PYTEST_FLAGS += -x
 endif
+# pytest-xdist workers. Each builds its own test database on its first run.
+ifdef N
+	PYTEST_FLAGS += -n $(N)
+endif
 # Pass extra flags: make test EXTRA_FLAGS="--tb=long -s"
 EXTRA_FLAGS ?=
 PYTEST_FLAGS += $(EXTRA_FLAGS)
@@ -109,6 +113,8 @@ help: ## Show this help
 	@printf $(H_VAR)  "output"      "VERBOSE=1"                 "list each test by name (-v)"
 	@printf $(H_VAR)  ""            "STOP=1"                    "stop at the first failure (-x)"
 	@printf $(H_VAR)  ""            "EXTRA_FLAGS=\"...\""       "passed to pytest verbatim"
+	@printf $(H_VAR)  "speed"       "N=<workers>"               "run on N workers (pytest-xdist); each"
+	@printf $(H_VAR)  ""            ""                          "builds its own test database once"
 	@printf $(H_VAR)  "netbox"      "NETBOX_PATH=<path>"        "NetBox's netbox/ directory"
 	@printf $(H_VAR)  ""            ""                          "now: $(or $(NETBOX_PATH),unset)"
 	@printf $(H_VAR)  "test-ci"     "CI_DB_NAME=$(CI_DB_NAME)"  "tests run in test_<name>"
