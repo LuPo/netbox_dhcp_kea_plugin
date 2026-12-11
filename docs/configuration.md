@@ -123,10 +123,12 @@ PLUGINS_CONFIG = {
             "client_classes": 5,
             "dhcp_servers": 3,
             "ha_relationships": 1,
-            "dhcp_subnets": 5,
+            "dhcp_subnets": 5,          # At most 8: /26 blocks of 192.0.2.0/24 and 203.0.113.0/24
         },
     },
 }
 ```
 
-See [Usage — Demo data](usage.md#demo-data) for the CLI invocation.
+With `--destination`, the demo data goes on an existing server or HA relationship, and `dhcp_servers` and `ha_relationships` are not used. Stork and DDNS demo objects are created only with `enable_stork` and `enable_ddns` on.
+
+See [Usage — Demo data](usage.md#demo-data) for the CLI invocation and what the demo data contains.

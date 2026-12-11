@@ -16,15 +16,24 @@ from extras.models import Tag
 
 from netbox_dhcp_kea_plugin.models import (
     ClientClass,
+    D2Daemon,
+    DDNSDomain,
+    DDNSPolicy,
     DHCPHARelationship,
     DHCPServer,
     OptionData,
     OptionDefinition,
+    StaticReservation,
+    StorkAgentGroup,
+    StorkServer,
+    Subnet,
+    TSIGKey,
     VendorOptionSpace,
 )
 
 # Demo tag constants (must match the command)
 DEMO_TAG_SLUG = "dhcp-kea-demo-data"
+DEMO_DDNS_ZONE = "ddns-demo.example.com"
 
 
 class TestGenerateKeaDemoDataCommand:
@@ -534,98 +543,63 @@ class TestGenerateKeaDemoDataPrerequisites:
         assert 67 in template.ports
 
 
-class TestGenerateKeaDemoDataPrefixFiltering:
-    """Tests for prefix filtering in generate_kea_demo_data."""
+class TestGenerateKeaDemoDataPrefixes:
+    """Demo subnets go on documentation prefixes (RFC 5737), never on other prefixes."""
 
-    def test_filters_prefix_by_mask_length(self, db, settings, prefix_factory):
-        """Test that only prefixes with /22-/28 mask are selected."""
-        # Create prefixes with various mask lengths
-        prefix_factory(network="10.0.0.0/8")  # Too large
-        prefix_factory(network="10.1.0.0/16")  # Too large
-        prefix_factory(network="10.2.0.0/20")  # Too large
-        prefix_factory(network="10.3.0.0/22")  # Valid
-        prefix_factory(network="10.4.0.0/24")  # Valid
-        prefix_factory(network="10.5.0.0/28")  # Valid
-        prefix_factory(network="10.6.0.0/30")  # Too small
-        prefix_factory(network="10.7.0.0/32")  # Too small
+    def test_subnets_use_documentation_prefixes(self, settings, prefix_factory):
+        real = prefix_factory(network="10.4.0.0/24")
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=3)
 
-        settings.PLUGINS_CONFIG = {
-            "netbox_dhcp_kea_plugin": {
-                "demo_data": {
-                    "enabled": True,
-                    "vendor_option_spaces": 0,
-                    "option_definitions_per_space": 0,
-                    "option_data": 0,
-                    "client_classes": 0,
-                    "dhcp_servers": 0,
-                    "ha_relationships": 0,
-                    "dhcp_subnets": 10,
-                }
-            }
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        subnets = Subnet.objects.all()
+        assert {str(subnet.prefix.prefix) for subnet in subnets} == {
+            "192.0.2.0/26",
+            "192.0.2.64/26",
+            "192.0.2.128/26",
         }
+        for subnet in subnets:
+            assert is_demo(subnet.prefix)
+        assert not Subnet.objects.filter(prefix=real).exists()
 
-        # We can't directly test without DHCP servers, but we can verify the filtering logic
-        # by checking what prefixes would be selected
+    def test_prefix_with_a_real_subnet_is_skipped(self, settings, dhcp_server_factory, prefix_factory, subnet_factory):
+        server = dhcp_server_factory(name="real-server")
+        real = subnet_factory(server=server, prefix=prefix_factory(network="192.0.2.0/26"))
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=2)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", stdout=out)
+
+        assert "Skipping 192.0.2.0/26: already a DHCP subnet of real-server" in out.getvalue()
+        real.refresh_from_db()
+        assert real.server == server
+        assert not is_demo(real)
+        demo_subnets = Subnet.objects.exclude(pk=real.pk)
+        assert {str(subnet.prefix.prefix) for subnet in demo_subnets} == {"192.0.2.64/26", "192.0.2.128/26"}
+
+    def test_at_most_eight_subnets(self, db, settings):
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=10)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", stdout=out)
+
+        assert "10 subnets asked for, but there are 8 demo subnet prefixes" in out.getvalue()
+        assert Subnet.objects.count() == 8
+        assert Subnet.objects.filter(prefix__prefix="203.0.113.192/26").exists()
+
+    def test_purge_keeps_a_prefix_it_did_not_create(self, settings, prefix_factory):
         from ipam.models import Prefix
 
-        candidate_prefixes = Prefix.objects.filter(
-            prefix__family=4,
-            dhcp_config__isnull=True,
-        )
+        own = prefix_factory(network="192.0.2.0/26")
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=2)
+        call_command("generate_kea_demo_data", stdout=StringIO())
+        assert Subnet.objects.filter(prefix=own).exists()
 
-        valid_prefixes = []
-        for prefix in candidate_prefixes:
-            prefix_len = prefix.prefix.prefixlen
-            if 22 <= prefix_len <= 28:
-                valid_prefixes.append(prefix)
+        call_command("generate_kea_demo_data", "--purge-demo-data", stdout=StringIO())
 
-        # Should only have /22, /24, and /28
-        assert len(valid_prefixes) == 3
-        prefix_lens = [p.prefix.prefixlen for p in valid_prefixes]
-        assert 22 in prefix_lens
-        assert 24 in prefix_lens
-        assert 28 in prefix_lens
-        assert 8 not in prefix_lens
-        assert 30 not in prefix_lens
-
-    def test_excludes_overlapping_prefixes(self, db, settings, prefix_factory):
-        """Test that overlapping prefixes are excluded."""
-        # Create overlapping prefixes
-        prefix_factory(network="192.168.0.0/22")  # Parent
-        prefix_factory(network="192.168.0.0/24")  # Child - should be excluded
-        prefix_factory(network="192.168.1.0/24")  # Child - should be excluded
-        prefix_factory(network="172.16.0.0/24")  # Non-overlapping - should be included
-
-        from ipam.models import Prefix
-
-        candidate_prefixes = Prefix.objects.filter(
-            prefix__family=4,
-            dhcp_config__isnull=True,
-        )
-
-        # Apply the same filtering logic as the command
-        prefixes = []
-        for prefix in candidate_prefixes:
-            prefix_len = prefix.prefix.prefixlen
-            if prefix_len < 22 or prefix_len > 28:
-                continue
-
-            is_overlapping = False
-            for selected in prefixes:
-                if prefix.prefix in selected.prefix or selected.prefix in prefix.prefix:
-                    is_overlapping = True
-                    break
-
-            if not is_overlapping:
-                prefixes.append(prefix)
-
-        # Should have /22 and 172.16.0.0/24, but not the /24s under the /22
-        assert len(prefixes) == 2
-        prefix_strs = [str(p.prefix) for p in prefixes]
-        assert "192.168.0.0/22" in prefix_strs
-        assert "172.16.0.0/24" in prefix_strs
-        assert "192.168.0.0/24" not in prefix_strs
-        assert "192.168.1.0/24" not in prefix_strs
+        assert Prefix.objects.filter(pk=own.pk).exists()
+        assert not Prefix.objects.filter(prefix="192.0.2.64/26").exists()
+        assert not Subnet.objects.exists()
 
 
 class TestGenerateKeaDemoDataDHCPServers:
@@ -733,3 +707,424 @@ class TestGenerateKeaDemoDataHAAssignment:
             # Check roles are set
             for server in servers_in_ha:
                 assert server.ha_role in ["primary", "standby", "secondary", "backup"]
+
+
+def demo_settings(settings, plugin_settings=None, **counts):
+    """PLUGINS_CONFIG for the demo command: every count 0 apart from the given ones.
+
+    Other plugins keep their settings; netbox-dns reads its own when zones are saved.
+    """
+    demo_data = {
+        "enabled": True,
+        "vendor_option_spaces": 0,
+        "option_definitions_per_space": 0,
+        "option_data": 0,
+        "client_classes": 0,
+        "dhcp_servers": 0,
+        "ha_relationships": 0,
+        "dhcp_subnets": 0,
+    }
+    demo_data.update(counts)
+    return {
+        **settings.PLUGINS_CONFIG,
+        "netbox_dhcp_kea_plugin": {"demo_data": demo_data, **(plugin_settings or {})},
+    }
+
+
+# Stork and DDNS demo objects are created only with these features on
+STORK_AND_DDNS = {"enable_stork": True, "enable_ddns": True, "enable_netbox_dns": True}
+
+
+def is_demo(obj):
+    return obj.tags.filter(slug=DEMO_TAG_SLUG).exists()
+
+
+@pytest.fixture
+def ha_pair(db, dhcp_server_factory):
+    """An existing hot-standby pair, not demo data."""
+    relationship = DHCPHARelationship.objects.create(name="test-pair", mode="hot-standby")
+    primary = dhcp_server_factory(
+        name="pair-primary",
+        ip_suffix=41,
+        ha_relationship=relationship,
+        ha_role="primary",
+        ha_address="192.168.1.41",
+    )
+    standby = dhcp_server_factory(
+        name="pair-standby",
+        ip_suffix=42,
+        ha_relationship=relationship,
+        ha_role="standby",
+        ha_address="192.168.1.42",
+    )
+    return relationship, primary, standby
+
+
+# The first two demo subnets the command creates
+FIRST_DEMO_SUBNETS = ("192.0.2.0/26", "192.0.2.64/26")
+
+
+class TestGenerateKeaDemoDataDestination:
+    """--destination puts the demo data on an existing server or HA relationship."""
+
+    COUNTS = {
+        "option_data": 5,
+        "client_classes": 3,
+        "dhcp_servers": 3,
+        "ha_relationships": 1,
+        "dhcp_subnets": 2,
+    }
+
+    def test_ha_relationship_goes_to_its_primary(self, settings, ha_pair, db):
+        relationship, primary, standby = ha_pair
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", "--destination", "test-pair", stdout=out)
+
+        assert "through its primary 'pair-primary'" in out.getvalue()
+        # No servers or HA relationships of its own
+        assert DHCPServer.objects.count() == 2
+        assert DHCPHARelationship.objects.count() == 1
+        # Subnets, classes and global options all on the primary
+        assert Subnet.objects.filter(server=primary).count() == 2
+        assert not Subnet.objects.filter(server=standby).exists()
+        primary_classes = set(primary.client_classes.values_list("name", flat=True))
+        assert {"Demo-Per-Relay-Circuit", "Demo-Guest-Short-Lease"} <= primary_classes
+        assert not primary.client_classes.filter(only_in_additional_list=True).exists()
+        primary_options = set(primary.option_data.values_list("distinctive_name", flat=True))
+        assert {"demo-dns-servers-from-ipam", "demo-ntp-servers-from-ipam"} <= primary_options
+        # The destination itself is not demo data
+        for obj in (relationship, primary, standby):
+            obj.refresh_from_db()
+            assert not is_demo(obj)
+
+    def test_both_members_render_the_demo_data(self, settings, ha_pair, db):
+        _relationship, primary, standby = ha_pair
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", "--destination", "test-pair", stdout=StringIO())
+
+        for server in (primary, standby):
+            server.refresh_from_db()
+            dhcp4 = server.to_kea_dict()["Dhcp4"]
+            subnets = {subnet["subnet"]: subnet for subnet in dhcp4["subnet4"]}
+            assert set(FIRST_DEMO_SUBNETS) <= set(subnets)
+            reserved = {r["ip-address"] for r in subnets["192.0.2.0/26"].get("reservations", [])}
+            assert {"192.0.2.5", "192.0.2.6"} <= reserved
+            assert "Demo-Per-Relay-Circuit" in {c["name"] for c in dhcp4["client-classes"]}
+            dns = [o for o in dhcp4["option-data"] if o.get("name") == "domain-name-servers"]
+            assert dns
+            assert "198.51.100.53" in dns[0]["data"]
+
+    def test_member_name_goes_to_the_primary(self, settings, ha_pair, db):
+        _relationship, primary, _standby = ha_pair
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", "--destination", "pair-standby", stdout=out)
+
+        assert "the data goes to its primary 'pair-primary'" in out.getvalue()
+        assert Subnet.objects.filter(server=primary).count() == 2
+
+    def test_standalone_server(self, settings, dhcp_server_factory, db):
+        server = dhcp_server_factory(name="solo")
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", "--destination", "solo", stdout=StringIO())
+
+        assert DHCPServer.objects.count() == 1
+        assert Subnet.objects.filter(server=server).count() == 2
+
+    def test_unknown_name_stops_before_creating_anything(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, vendor_option_spaces=1, **self.COUNTS)
+
+        with pytest.raises(CommandError, match="No DHCP server or HA relationship is named 'nowhere'"):
+            call_command("generate_kea_demo_data", "--destination", "nowhere", stdout=StringIO())
+
+        assert not Tag.objects.filter(slug=DEMO_TAG_SLUG).exists()
+        assert not VendorOptionSpace.objects.exists()
+
+    def test_name_of_both_a_server_and_a_relationship_fails(self, settings, dhcp_server_factory):
+        DHCPHARelationship.objects.create(name="twice", mode="hot-standby")
+        dhcp_server_factory(name="twice")
+        settings.PLUGINS_CONFIG = demo_settings(settings)
+
+        with pytest.raises(CommandError, match="both a DHCP server and an HA relationship"):
+            call_command("generate_kea_demo_data", "--destination", "twice", stdout=StringIO())
+
+    def test_relationship_without_primary_fails(self, settings):
+        DHCPHARelationship.objects.create(name="no-primary", mode="hot-standby")
+        settings.PLUGINS_CONFIG = demo_settings(settings)
+
+        with pytest.raises(CommandError, match="has no primary"):
+            call_command("generate_kea_demo_data", "--destination", "no-primary", stdout=StringIO())
+
+    def test_existing_global_option_is_kept(self, settings, ha_pair, db):
+        _relationship, primary, _standby = ha_pair
+        dns = OptionDefinition.objects.get(name="domain-name-servers", is_standard=True, vendor_option_space=None)
+        own = OptionData.objects.create(distinctive_name="site-dns", definition=dns, data="192.0.2.53")
+        primary.option_data.add(own)
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", "--destination", "test-pair", stdout=out)
+
+        names = set(primary.option_data.values_list("distinctive_name", flat=True))
+        assert "site-dns" in names
+        assert "demo-dns-servers-from-ipam" not in names
+        assert "demo-ntp-servers-from-ipam" in names
+        assert "keeping it instead of demo-dns-servers-from-ipam" in out.getvalue()
+
+    def test_destination_settings_are_left_alone(self, settings, ha_pair, db):
+        relationship, primary, standby = ha_pair
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", "--destination", "test-pair", stdout=StringIO())
+
+        for server in (primary, standby):
+            server.refresh_from_db()
+            assert server.stork_agent_group is None
+            assert server.d2_daemon is None
+            assert not server.hook_groups.exists()
+        # The demo DDNS domain covers the pair, through the relationship
+        assert DDNSDomain.objects.get().ha_relationship == relationship
+
+    def test_purge_keeps_the_destination(self, settings, ha_pair, db):
+        relationship, primary, standby = ha_pair
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+        call_command("generate_kea_demo_data", "--destination", "test-pair", stdout=StringIO())
+
+        call_command("generate_kea_demo_data", "--purge-demo-data", stdout=StringIO())
+
+        assert set(DHCPServer.objects.values_list("name", flat=True)) == {"pair-primary", "pair-standby"}
+        assert DHCPHARelationship.objects.get() == relationship
+        assert not Subnet.objects.exists()
+        assert not primary.client_classes.exists()
+        assert not primary.option_data.exists()
+        assert not DDNSDomain.objects.exists()
+
+    def test_dry_run_creates_nothing(self, settings, ha_pair, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", "--destination", "test-pair", "--dry-run", stdout=out)
+
+        from ipam.models import Prefix
+
+        assert "DRY RUN" in out.getvalue()
+        assert "[DRY-RUN] Would create config for: 192.0.2.0/26" in out.getvalue()
+        assert not Subnet.objects.exists()
+        assert not ClientClass.objects.exists()
+        # The prerequisites are rolled back too
+        assert not Tag.objects.filter(slug=DEMO_TAG_SLUG).exists()
+        assert not Prefix.objects.filter(prefix="198.51.100.0/24").exists()
+        assert not Prefix.objects.filter(prefix="192.0.2.0/26").exists()
+
+
+class TestGenerateKeaDemoDataFeatures:
+    """The demo data shows the plugin's features."""
+
+    COUNTS = {
+        "option_data": 5,
+        "client_classes": 3,
+        "dhcp_servers": 2,
+        "ha_relationships": 1,
+        "dhcp_subnets": 2,
+    }
+
+    def test_feature_objects(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        assert ClientClass.objects.get(name="Demo-Per-Relay-Circuit").template_test
+        guest = ClientClass.objects.get(name="Demo-Guest-Short-Lease")
+        assert guest.valid_lifetime == 900
+        assert guest.user_context == {"limits": {"rate-limit": "10 packets per second"}}
+        delivery = ClientClass.objects.get(name="Demo-Branch-Office-Options")
+        assert delivery.only_in_additional_list
+
+        # Global options whose addresses come from IPAM
+        dns = OptionData.objects.get(distinctive_name="demo-dns-servers-from-ipam")
+        assert dns.ip_sources.count() == 2
+        value = dns.to_kea_dict()["data"]
+        assert "198.51.100.53" in value
+        assert "198.51.100.54" in value
+
+        # Subnet settings
+        first, second = (Subnet.objects.get(prefix__prefix=network) for network in FIRST_DEMO_SUBNETS)
+        assert delivery in first.evaluate_additional_classes.all()
+        assert first.user_context
+        assert first.renew_timer < first.rebind_timer < first.valid_lifetime
+        assert second.reservations_in_subnet is True
+        assert second.reservations_out_of_pool is False
+
+        # Two reservations per subnet, below the pools, all demo data
+        reservations = StaticReservation.objects.all()
+        assert reservations.count() == 4
+        for reservation in reservations:
+            assert is_demo(reservation)
+            assert is_demo(reservation.ip_address)
+            assert str(reservation.mac_address.mac_address).upper().startswith("00:00:5E:00:53")
+
+        for server in DHCPServer.objects.all():
+            assert server.ctrl_socket_type == "http"
+
+        # Stork and DDNS are off in these settings
+        assert not StorkServer.objects.exists()
+        assert not DDNSPolicy.objects.exists()
+
+    def test_counts_of_zero_skip_feature_objects(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=1)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        assert not ClientClass.objects.exists()
+        assert not OptionData.objects.filter(distinctive_name__endswith="-from-ipam").exists()
+        assert not OptionData.objects.filter(ip_sources__isnull=False).exists()
+
+    def test_reservations_skip_addresses_in_ipam(self, settings, db):
+        from ipam.models import IPAddress
+
+        taken = IPAddress.objects.create(address="192.0.2.5/26", description="a device")
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", stdout=out)
+
+        assert "Skipping 192.0.2.5: already in IPAM" in out.getvalue()
+        assert not StaticReservation.objects.filter(ip_address=taken).exists()
+        assert StaticReservation.objects.count() == 3
+
+    def test_stork_and_ddns(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        group = StorkAgentGroup.objects.get(name="Demo Stork Agents")
+        assert group.stork_server == StorkServer.objects.get(name="demo-stork")
+        policy = DDNSPolicy.objects.get(name="Demo DDNS policy")
+        d2_daemon = D2Daemon.objects.get(name="demo-d2")
+        for server in DHCPServer.objects.all():
+            assert server.stork_agent_group == group
+            assert server.d2_daemon == d2_daemon
+            assert server.ddns_enable_updates
+        domain = DDNSDomain.objects.get()
+        assert domain.ha_relationship == DHCPHARelationship.objects.get()
+        assert domain.tsig_key == TSIGKey.objects.get(name="demo-ddns-key.")
+        assert Subnet.objects.get(prefix__prefix=FIRST_DEMO_SUBNETS[0]).ddns_policy == policy
+
+    def test_purge_removes_stork_and_ddns(self, settings, db):
+        from netbox_dns.models import NameServer, Zone
+
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        call_command("generate_kea_demo_data", "--purge-demo-data", stdout=StringIO())
+
+        for model in (
+            StaticReservation,
+            DDNSDomain,
+            DDNSPolicy,
+            D2Daemon,
+            TSIGKey,
+            StorkAgentGroup,
+            StorkServer,
+            DHCPServer,
+            Subnet,
+        ):
+            assert not model.objects.exists(), model.__name__
+        assert not Zone.objects.filter(name="ddns-demo.example.com").exists()
+        assert not NameServer.objects.filter(name="ns1.ddns-demo.example.com").exists()
+
+    def test_addresses_are_documentation_addresses(self, db, settings):
+        import ipaddress
+        import re
+
+        settings.PLUGINS_CONFIG = demo_settings(
+            settings,
+            vendor_option_spaces=10,
+            option_definitions_per_space=5,
+            option_data=100,
+            client_classes=10,
+            dhcp_servers=1,
+            dhcp_subnets=1,
+        )
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
+        values = [option.to_kea_dict()["data"] for option in OptionData.objects.all()]
+        values += [str(c.next_server) for c in ClientClass.objects.exclude(next_server=None)]
+        assert any("198.51.100." in value for value in values)
+        for value in values:
+            for address in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", value):
+                assert any(ipaddress.ip_address(address) in network for network in documentation), value
+
+
+def required_nameserver_field(default=None):
+    """A required custom field on netbox-dns name servers, as some installs have."""
+    from core.models import ObjectType
+    from extras.models import CustomField
+    from netbox_dns.models import NameServer
+
+    field = CustomField.objects.create(name="provider_name", type="text", required=True, default=default)
+    field.object_types.set([ObjectType.objects.get_for_model(NameServer)])
+    return field
+
+
+class TestGenerateKeaDemoDataRefusals:
+    """Objects NetBox refuses don't stop the run or leave half of it behind."""
+
+    COUNTS = {"dhcp_servers": 2, "ha_relationships": 1, "dhcp_subnets": 1}
+
+    def test_ddns_is_skipped_when_a_required_custom_field_has_no_default(self, db, settings):
+        from netbox_dns.models import NameServer, Zone
+
+        required_nameserver_field()
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", stdout=out)
+
+        assert "Skipped the DDNS demo, none of it was kept" in out.getvalue()
+        assert "Missing required custom field 'provider_name'" in out.getvalue()
+        assert f"ns1.{DEMO_DDNS_ZONE}" in out.getvalue()
+        for model in (NameServer, Zone, TSIGKey, D2Daemon, DDNSPolicy, DDNSDomain):
+            assert not model.objects.exists(), model.__name__
+        # The rest of the demo data is there
+        assert "Demo data generation complete" in out.getvalue()
+        assert Subnet.objects.count() == 1
+        assert StorkServer.objects.exists()
+        for server in DHCPServer.objects.all():
+            assert server.d2_daemon is None
+
+    def test_custom_field_defaults_are_filled_in(self, db, settings):
+        from netbox_dns.models import NameServer
+
+        required_nameserver_field(default="demo-provider")
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=STORK_AND_DDNS, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        nameserver = NameServer.objects.get(name=f"ns1.{DEMO_DDNS_ZONE}")
+        assert nameserver.custom_field_data["provider_name"] == "demo-provider"
+        assert DDNSDomain.objects.exists()
+
+    def test_a_failed_run_leaves_nothing(self, db, settings, monkeypatch):
+        from netbox_dhcp_kea_plugin.management.commands.generate_kea_demo_data import Command
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("step failed")
+
+        monkeypatch.setattr(Command, "create_static_reservations", fail)
+        settings.PLUGINS_CONFIG = demo_settings(settings, option_data=3, client_classes=2, **self.COUNTS)
+
+        with pytest.raises(RuntimeError, match="step failed"):
+            call_command("generate_kea_demo_data", stdout=StringIO())
+
+        assert not Tag.objects.filter(slug=DEMO_TAG_SLUG).exists()
+        assert not DHCPServer.objects.exists()
+        assert not Subnet.objects.exists()
+        assert not ClientClass.objects.exists()

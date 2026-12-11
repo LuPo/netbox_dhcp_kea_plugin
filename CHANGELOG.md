@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Added — demo data on an existing server or HA pair
+`generate_kea_demo_data --destination NAME` puts the demo data on an existing DHCP server or HA relationship instead of creating servers and HA relationships. An HA relationship, or a non-primary member of one, resolves to its primary, which the members take their configuration from; a name that matches no server or relationship, or both, stops the command before anything is created. The destination gets the demo subnets, client classes and global options, keeps a global option it already has with the same space and code, and is not tagged, so `--purge-demo-data` leaves it in place. Its hook groups, Stork agent group and DDNS settings are not changed.
+
+### Added — the demo data covers more of the plugin
+- Global options whose addresses come from IPAM addresses (IP sources).
+- A template client class, a class with its own lease lifetime and a rate limit in `user-context`, and a class evaluated only through a subnet's additional classes.
+- Subnet timers, `user-context` and reservation flags set on the subnet.
+- Static reservations with MAC addresses from the documentation range.
+- An HTTP control socket on the demo servers.
+- With `enable_stork`, a Stork server and agent group; with `enable_ddns`, a netbox-dns zone, a TSIG key, a D2 daemon, a DDNS policy and a DDNS domain.
+
+`--clear` and `--purge-demo-data` remove these as well.
+
+### Changed — the demo data uses documentation addresses
+The demo subnets used to go on existing IPv4 prefixes from /22 to /28 without a DHCP configuration, which in a real IPAM are real networks. They now go on /26 blocks of `192.0.2.0/24` and `203.0.113.0/24` (RFC 5737), which the command creates and removes with the demo data, so `dhcp_subnets` is at most 8. A block that already is a DHCP subnet outside the demo data is skipped.
+
+The addresses in the demo option values and the PXE class's next server moved from private ranges to `198.51.100.0/24`, the demo management network.
+
+### Fixed — the demo data command skipped some subnets
+A subnet's maximum lifetime was picked at random apart from its valid lifetime, so about one subnet in nine got a maximum below the valid lifetime, failed validation and was left out with a warning. The maximum is now at least the valid lifetime.
+
+### Fixed — a demo data run that failed left half of its data behind
+The command now runs in one transaction, so a run that stops on an error saves nothing. `--purge-demo-data` does too.
+
+### Fixed — a dry run of the demo data command saved some objects
+`--dry-run` still created the demo tag, a manufacturer, a cluster type and a cluster, the management prefix and a service template. A dry run is now rolled back, so it saves nothing.
+
 ### Added — the REST API can create option definitions in a vendor option space, and option data
 Vendor options could only be entered in the UI or by CSV import: `vendor_option_space` on `option-definitions/` was read-only, and on `option-data/` so were `definition`, `vendor_option_space` and `data`, which left nothing to create an option data from.
 

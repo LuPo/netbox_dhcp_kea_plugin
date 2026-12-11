@@ -773,6 +773,9 @@ The plugin ships a management command to generate demo data for testing:
 # Generate demo data
 python manage.py generate_kea_demo_data --force
 
+# Put the demo data on an existing server or HA relationship
+python manage.py generate_kea_demo_data --force --destination test-pair
+
 # Clear and regenerate
 python manage.py generate_kea_demo_data --clear --force
 
@@ -783,4 +786,32 @@ python manage.py generate_kea_demo_data --dry-run
 python manage.py generate_kea_demo_data --purge-demo-data
 ```
 
-Quantities are configured through `PLUGINS_CONFIG['demo_data']` — see [Configuration — Demo data](configuration.md#demo-data).
+Quantities are configured through `PLUGINS_CONFIG['demo_data']` — see [Configuration — Demo data](configuration.md#demo-data). Every object the command creates is tagged `dhcp-kea-demo-data`; `--clear` and `--purge-demo-data` delete only tagged objects.
+
+### What the demo data contains
+
+- Vendor option spaces, option definitions and option data, sent as standard options, in option 43 and in VIVSO (option 125).
+- Global options whose addresses come from IPAM addresses (IP sources): two DNS servers and an NTP server in `198.51.100.0/24`.
+- Client classes, including:
+    - a template class that spawns one subclass per relay agent circuit ID;
+    - a class with its own lease lifetime, and a rate limit in `user-context`;
+    - a class evaluated only where a subnet lists it in its additional classes.
+- DHCP servers on virtual machines, with an HTTP control socket on `127.0.0.1:8000`, and an HA relationship.
+- Subnets on /26 blocks of the documentation networks `192.0.2.0/24` and `203.0.113.0/24` (RFC 5737), at most 8, with pools, timers, `user-context` and reservation flags set on the subnet. The command creates these prefixes in IPAM and removes them again with the demo data; a block that already is a DHCP subnet outside the demo data is skipped.
+- Static reservations: IPAM addresses paired with MAC addresses from the documentation range `00:00:5E:00:53:xx`, below the pools.
+- Hook groups.
+- With `enable_stork`: a Stork server, and an agent group with the Prometheus exporter, linked to the demo servers.
+- With `enable_ddns`: a netbox-dns zone `ddns-demo.example.com`, a TSIG key, a D2 daemon, a DDNS policy on a subnet, and a DDNS domain.
+
+The feature client classes are created when `client_classes` is above 0, and the IPAM-sourced global options when `option_data` is above 0.
+
+The command runs in one transaction, so a run that stops on an error saves nothing. Custom field defaults are filled in on the objects it creates. When NetBox still refuses a DDNS demo object, for example because netbox-dns name servers have a required custom field without a default, the DDNS demo is skipped with a warning naming the object, and the rest of the demo data is created.
+
+### On an existing server or HA pair
+
+`--destination NAME` puts the demo data on an existing DHCP server or HA relationship, instead of creating servers and HA relationships:
+
+- An HA relationship's demo data goes on its primary, which the other members take their subnets, classes and global options from. Naming a standby or secondary member does the same. A relationship without a primary is refused; name one of its servers instead.
+- The demo subnets, client classes and global options are added to the server. A global option the server already has (same option space and code) is kept, and the demo one is skipped.
+- The server's own settings are not changed: it gets no hook groups, Stork agent group or D2 daemon. With `enable_ddns`, the demo DDNS domain is scoped to the HA relationship, or to the server when it is not in one.
+- The destination is not tagged, so `--purge-demo-data` removes the demo data from it and leaves the server and the relationship in place.
