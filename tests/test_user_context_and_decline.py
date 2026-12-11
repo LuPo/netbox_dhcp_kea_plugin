@@ -260,7 +260,7 @@ class TestRouterIPWithAnUnsavedPrefix:
 
 @pytest.mark.django_db
 class TestLeaseTimers:
-    """T1/T2 at all three levels KEA accepts them: global, subnet, client class."""
+    """T1/T2 globally and per subnet. KEA refuses them in a client class, which takes only lifetimes."""
 
     def test_the_global_lifetimes_are_editable(self, dhcp_server_factory):
         """They were hardcoded at 3600/7200 before, so defaults must not move."""
@@ -301,22 +301,55 @@ class TestLeaseTimers:
         assert "renew-timer" not in result
         assert "rebind-timer" not in result
 
-    def test_client_class_timers_are_emitted_when_set(self):
-        """Per-class lifetimes need KEA 1.9.5 or later."""
+    def test_a_client_class_takes_a_lifetime_but_no_timers(self):
+        """KEA refuses renew-timer and rebind-timer in a client class."""
         from netbox_dhcp_kea_plugin.models import ClientClass
 
-        cls = ClientClass.objects.create(
-            name="short-lease",
-            test_expression="pkt4.msgtype == 4",
-            valid_lifetime=600,
-            renew_timer=150,
-            rebind_timer=300,
-        )
+        cls = ClientClass.objects.create(name="short-lease", test_expression="pkt4.msgtype == 4", valid_lifetime=600)
 
         result = cls.to_kea_dict()
 
         assert result["valid-lifetime"] == 600
-        assert (result["renew-timer"], result["rebind-timer"]) == (150, 300)
+        assert not hasattr(cls, "renew_timer")
+        assert not hasattr(cls, "rebind_timer")
+
+    def test_a_client_class_renders_only_keys_kea_accepts(self, option_data):
+        """Every key of a fully set class is one of client_class_param in KEA's dhcp4_parser.yy."""
+        from netbox_dhcp_kea_plugin.models import ClientClass
+
+        kea_client_class_keys = {
+            "name",
+            "test",
+            "template-test",
+            "only-in-additional-list",
+            "option-def",
+            "option-data",
+            "next-server",
+            "server-hostname",
+            "boot-file-name",
+            "user-context",
+            "comment",
+            "valid-lifetime",
+            "min-valid-lifetime",
+            "max-valid-lifetime",
+            "offer-lifetime",
+        }
+        cls = ClientClass.objects.create(
+            name="everything-set",
+            test_expression="option[60].hex == 'x'",
+            valid_lifetime=600,
+            user_context={"note": "x"},
+            only_in_additional_list=True,
+            next_server="192.0.2.69",
+            server_hostname="boot.example.com",
+            boot_file_name="pxelinux.0",
+        )
+        cls.option_data.add(option_data)
+
+        result = cls.to_kea_dict()
+
+        assert "option-def" in result
+        assert set(result) <= kea_client_class_keys
 
     def test_a_client_class_without_timers_emits_none(self):
         from netbox_dhcp_kea_plugin.models import ClientClass
@@ -366,16 +399,6 @@ class TestLeaseTimerOrdering:
         server.rebind_timer = 1800
 
         server.clean()
-
-    def test_a_class_with_no_lifetime_only_checks_the_timers(self):
-        """valid_lifetime is optional on a class, so that half is skipped."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        ClientClass(name="partial", test_expression="", renew_timer=100, rebind_timer=200).clean()
-
-        bad = ClientClass(name="partial-bad", test_expression="", renew_timer=300, rebind_timer=200)
-        with pytest.raises(ValidationError):
-            bad.clean()
 
     def test_the_subnet_is_checked_too(self, subnet_factory):
         subnet = subnet_factory()

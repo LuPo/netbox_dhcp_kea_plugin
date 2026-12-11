@@ -657,8 +657,6 @@ class ClientClassSerializer(NetBoxModelSerializer):
             "test_expression",
             "template_test",
             "valid_lifetime",
-            "renew_timer",
-            "rebind_timer",
             "user_context",
             "description",
             "servers",

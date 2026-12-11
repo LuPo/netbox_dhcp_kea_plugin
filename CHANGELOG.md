@@ -29,6 +29,9 @@ The command now runs in one transaction, so a run that stops on an error saves n
 ### Fixed — a dry run of the demo data command saved some objects
 `--dry-run` still created the demo tag, a manufacturer, a cluster type and a cluster, the management prefix and a service template. A dry run is now rolled back, so it saves nothing.
 
+### Fixed — a client class with renew or rebind timers made Kea refuse the configuration
+Kea does not take `renew-timer` or `rebind-timer` in a client class, only `valid-lifetime`, `min-valid-lifetime`, `max-valid-lifetime` and `offer-lifetime`, so a class with either timer set failed `kea-dhcp4 -t` with `got unexpected keyword "renew-timer" in client-classes map`. 0.10.2 added them on the claim that Kea had taken them since 1.9.5, which was wrong. `renew_timer` and `rebind_timer` are removed from client classes: the model, the form, the REST API and the detail page. Their values are dropped. The server's and the subnet's timers stay.
+
 ### Fixed — a subnet or pool could use a client class its server doesn't have
 The subnet form offers only the additional classes assigned to the subnet's server, but the REST API, CSV import and bulk edit took any class. The server's configuration then used a class missing from the server's client classes. A subnet's or pool's `client_class` and `evaluate_additional_classes` now have to be classes assigned to the subnet's server (for an HA pair, its primary). Any other is refused, naming the class and the server; the REST API answers `400`.
 

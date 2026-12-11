@@ -1754,8 +1754,6 @@ class Command(BaseCommand):
                 "fields": {
                     "test_expression": "option[77].text == 'guest'",
                     "valid_lifetime": 900,
-                    "renew_timer": 450,
-                    "rebind_timer": 787,
                     "user_context": {"limits": {"rate-limit": "10 packets per second"}},
                     "description": (
                         "Guests (user class 'guest'): 15-minute leases, and a rate limit in user-context "

@@ -2539,12 +2539,7 @@ class ClientClass(NetBoxModel):
             "values. Requires KEA 1.9.5 or later. Leave blank to inherit."
         ),
     )
-    renew_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Renew timer (T1)", help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1."
-    )
-    rebind_timer = models.PositiveIntegerField(
-        null=True, blank=True, verbose_name="Rebind timer (T2)", help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing."
-    )
+    # No renew or rebind timer: KEA refuses renew-timer and rebind-timer in a client class.
     template_test = models.BooleanField(
         default=False,
         verbose_name="Template class",
@@ -2596,7 +2591,6 @@ class ClientClass(NetBoxModel):
     def clean(self):
         super().clean()
         validate_user_context(self.user_context)
-        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
 
         if self.template_test and not self.test_expression:
             raise ValidationError(
@@ -2818,10 +2812,6 @@ class ClientClass(NetBoxModel):
 
         if self.valid_lifetime is not None:
             result["valid-lifetime"] = self.valid_lifetime
-        if self.renew_timer is not None:
-            result["renew-timer"] = self.renew_timer
-        if self.rebind_timer is not None:
-            result["rebind-timer"] = self.rebind_timer
 
         # Add only-in-additional-list flag if set
         if self.only_in_additional_list:

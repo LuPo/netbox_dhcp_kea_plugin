@@ -341,18 +341,18 @@ next `DHCPDISCOVER` is answered with a *fresh* address, and so on.
 
 ### Lease timers
 
-`valid-lifetime`, `renew-timer` (T1) and `rebind-timer` (T2) can be set at **three** levels,
-and Kea resolves them in this order: **client class → subnet → global**. All three are
-modelled:
+`valid-lifetime` can be set at **three** levels, and Kea resolves it in this order:
+**client class → subnet → global**. `renew-timer` (T1) and `rebind-timer` (T2) can be set
+globally and per subnet only: Kea refuses them in a client class.
 
 | Level | Fields |
 |---|---|
 | `DHCPServer` (global) | `valid_lifetime` (default 3600), `max_valid_lifetime` (7200), `renew_timer`, `rebind_timer` |
 | `Subnet` | `valid_lifetime`, `max_lifetime`, `renew_timer`, `rebind_timer` |
-| `ClientClass` | `valid_lifetime`, `renew_timer`, `rebind_timer` — needs Kea 1.9.5+ |
+| `ClientClass` | `valid_lifetime` — needs Kea 1.9.5+ |
 
-The timers are optional at every level; left blank, nothing is emitted and the client picks
-its own T1/T2 from the lease time.
+The timers are optional; left blank, nothing is emitted and the client picks its own T1/T2
+from the lease time.
 
 !!! warning "Set the parameters, not the options"
 
