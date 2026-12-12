@@ -289,25 +289,31 @@ class OptionDefinitionImportForm(NetBoxModelImportForm):
             if space in ("dhcp4", "dhcp6", "vendor-encapsulated-options-space"):
                 self.cleaned_data["option_space"] = space
             else:
-                # Try to look up as vendor option space
-                try:
-                    vendor_space = VendorOptionSpace.objects.get(name=space)
-                    self.cleaned_data["vendor_option_space"] = vendor_space
-                except VendorOptionSpace.DoesNotExist:
-                    # Default to dhcp4 if space not found
-                    self.cleaned_data["option_space"] = "dhcp4"
+                # Any other space is a vendor option space; a typo must not land the definition in dhcp4
+                vendor_space = VendorOptionSpace.objects.filter(name=space).first()
+                if vendor_space is None:
+                    raise forms.ValidationError({"space": f"No vendor option space is named '{space}'."})
+                self.cleaned_data["vendor_option_space"] = vendor_space
+
+        # The checks below use the values the definition will have: an update keeps what its row
+        # leaves out (NetBox drops those fields), and a new definition without option_space gets
+        # the default, dhcp4.
+        def saved_value(name):
+            if name in self.cleaned_data:
+                return self.cleaned_data[name]
+            return getattr(self.instance, name)
 
         # Ensure option_type is set
-        if not self.cleaned_data.get("option_type"):
+        if not saved_value("option_type"):
             raise forms.ValidationError({"option_type": "This field is required (or use 'type' for KEA JSON format)."})
 
         # Prevent importing definitions that would conflict with standard options
-        code = self.cleaned_data.get("code")
-        option_space = self.cleaned_data.get("option_space", "dhcp4")
-        vendor_option_space = self.cleaned_data.get("vendor_option_space")
+        code = saved_value("code")
+        option_space = saved_value("option_space") or self.instance.option_space
+        vendor_option_space = saved_value("vendor_option_space")
 
         if not vendor_option_space:
-            existing = standard_option_using_code(code, option_space)
+            existing = standard_option_using_code(code, option_space, exclude_pk=self.instance.pk)
             if existing:
                 raise forms.ValidationError(
                     f"Cannot import: option code {code} in {option_space} space is a standard DHCP option ({existing.name})."

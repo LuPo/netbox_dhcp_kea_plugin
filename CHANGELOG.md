@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — the option definition CSV import
+- A row without an `option_space` column skipped the check that a definition outside a vendor option space doesn't take a standard option's code, so it could import a custom dhcp4 definition on a standard code, which the edit form and the API refuse and Kea rejects. The row gets `dhcp4`, the default, and the check.
+- A `space` that is neither `dhcp4`, `dhcp6` nor a vendor option space's name put the definition in `dhcp4`. It is now refused: `No vendor option space is named '...'`.
+- Updating a definition (a row with `id`) that left out `option_type` failed with a server error, and one in a vendor option space that left out the space columns could be refused as a clash with a standard option. Both now use the definition's own values for what the row leaves out.
+
 ### Changed — hook libraries load from Kea's own hooks directory
 Kea 3.0 and later load hook libraries only from their hooks directory, and refuse any other: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. That directory differs between platforms, so a hook group's old default, RHEL's `/usr/lib64/kea/hooks`, failed on Debian and Ubuntu.
 
