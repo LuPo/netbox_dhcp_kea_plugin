@@ -504,6 +504,8 @@ class DHCPServerSerializer(NetBoxModelSerializer):
     d2_daemon = serializers.SerializerMethodField()
     effective_d2_daemon = serializers.SerializerMethodField()
     ddns_policy = serializers.SerializerMethodField()
+    # kea_version as stored (blank follows the setting); this is what the server runs.
+    effective_kea_version = serializers.CharField(read_only=True)
 
     class Meta:
         model = DHCPServer
@@ -513,6 +515,8 @@ class DHCPServerSerializer(NetBoxModelSerializer):
             "display",
             "name",
             "description",
+            "kea_version",
+            "effective_kea_version",
             "ip_address",
             "status",
             "service_template",
@@ -916,6 +920,7 @@ class DHCPHARelationshipSerializer(NetBoxModelSerializer):
     )
     servers = NestedDHCPServerSerializer(many=True, read_only=True)
     d2_daemon = serializers.SerializerMethodField()
+    effective_kea_version = serializers.CharField(read_only=True)
 
     class Meta:
         model = DHCPHARelationship
@@ -925,6 +930,8 @@ class DHCPHARelationshipSerializer(NetBoxModelSerializer):
             "display",
             "name",
             "mode",
+            "kea_version",
+            "effective_kea_version",
             "heartbeat_delay",
             "max_response_delay",
             "max_ack_delay",

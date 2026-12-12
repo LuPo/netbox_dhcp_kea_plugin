@@ -1,0 +1,2 @@
+{{ object.effective_kea_version }}
+{% if object.ha_relationship_id %}<span class="badge text-bg-info float-end">from HA relationship</span>{% elif not object.kea_version %}<span class="badge text-bg-secondary float-end">plugin default</span>{% endif %}

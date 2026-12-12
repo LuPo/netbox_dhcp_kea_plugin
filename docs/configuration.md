@@ -14,6 +14,7 @@ PLUGINS_CONFIG = {
         "menu_name": "DHCP KEA",
         "enable_stork": True,
         "enable_netbox_dns": False,
+        "default_kea_version": "3.0",
         "enable_ddns": False,
         "pki_allowed_zone_suffixes": [],
         "ddns_secret_backend": "plaintext",
@@ -49,6 +50,7 @@ Every setting is optional; omitted keys fall back to their default. The values a
 | `menu_name` | `"DHCP KEA"` | Label used for the plugin menu. |
 | `enable_stork` | `True` | Toggle ISC Stork monitoring integration. When `False`, all Stork-related menu entries, form fields, filters, API endpoints, and UI affordances are hidden. |
 | `enable_netbox_dns` | `False` | Toggle the [`netbox-plugin-dns`](https://github.com/peteeckel/netbox-plugin-dns) integration: DNS A / AAAA / CNAME records as IP sources on `OptionData`, and the DNS record picker for a server's `pki_fqdn`. Required for `enable_ddns`. With it off, those fields fall back to plain values. netbox-plugin-dns itself must still be installed and enabled — see [Installation](installation.md). |
+| `default_kea_version` | `"3.0"` | The Kea version a DHCP server runs when neither it nor its HA relationship sets `kea_version`: a release train such as `"3.2"`, or a full version such as `"3.2.1"`. NetBox refuses to start with anything else. A server's API shows the result as `effective_kea_version`; the deployment installs Kea from it. See [Kea version](usage.md#kea-version). |
 | `enable_ddns` | `False` | Toggle the optional Kea 3.0+ Dynamic DNS subsystem (D2 daemons, TSIG keys, DDNS domains, DDNS policies). Requires `enable_netbox_dns: True`. |
 | `ddns_secret_backend` | `"plaintext"` | The backend a new `TSIGKey` starts with: the add form's choice, and the API's when a request leaves `secret_backend` out. `"plaintext"` reads the secret from the NetBox database; `"vault"` emits a reference for the deployment to substitute. |
 | `ddns_secret_reference_template` | `"${BAO:{ref}}"` | How a `vault`-backed TSIG key, or an HA basic-auth password with the `vault` backend, renders its secret. `{ref}` is replaced with the key's `secret_ref`. NetBox never contacts the secret store, so this only has to match whatever performs the substitution on the target. See [TSIG secrets](usage.md#tsig-secrets-stored-or-referenced). |

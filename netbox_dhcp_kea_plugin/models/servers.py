@@ -6,11 +6,13 @@ import re
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress, Service, ServiceTemplate
 from netbox.models import NetBoxModel
+from netbox.plugins import get_plugin_config
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
@@ -35,6 +37,18 @@ HA_TLS_UNSUPPORTED = (
     "doesn't set, so Kea refuses the https:// peer URLs. Leave it off, and enable the HA reverse proxy on "
     "the relationship for TLS."
 )
+
+
+# A release train ("3.0") or a full version ("3.2.1")
+KEA_VERSION_PATTERN = r"^[0-9]+\.[0-9]+(\.[0-9]+)?$"
+kea_version_validator = RegexValidator(
+    KEA_VERSION_PATTERN, "Enter a release train such as 3.0, or a full version such as 3.2.1."
+)
+
+
+def default_kea_version():
+    """The Kea version a server with a blank kea_version runs."""
+    return get_plugin_config("netbox_dhcp_kea_plugin", "default_kea_version")
 
 
 def order_client_classes(classes):
@@ -79,6 +93,17 @@ class DHCPServer(NetBoxModel):
 
     name = models.CharField(max_length=100, unique=True)
     description = models.CharField(max_length=200, blank=True)
+    kea_version = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        validators=[kea_version_validator],
+        verbose_name="Kea version",
+        help_text=(
+            "Release train (3.0) or full version (3.2.1) this server runs. Blank uses the plugin's "
+            "default. In an HA relationship, set it on the relationship instead."
+        ),
+    )
     ip_address = models.ForeignKey(
         IPAddress,
         on_delete=models.PROTECT,
@@ -697,6 +722,23 @@ class DHCPServer(NetBoxModel):
             self._validate_stork_port_conflicts()
 
         self._validate_ha_change_keeps_objects_served()
+        self._validate_kea_version_in_ha()
+
+    def _validate_kea_version_in_ha(self):
+        """In an HA relationship the relationship holds the Kea version, for both peers.
+
+        Peers run the same Kea, and a pair is upgraded with one edit on the
+        relationship; a version of the server's own would be ignored.
+        """
+        if self.ha_relationship_id and self.kea_version:
+            raise ValidationError(
+                {
+                    "kea_version": (
+                        f"This server is in HA relationship '{self.ha_relationship}', which sets the Kea "
+                        "version for both peers. Leave this blank and set it on the relationship."
+                    )
+                }
+            )
 
     def _held_objects_summary(self):
         """What this server holds itself, as text for a message; empty when it holds nothing."""
@@ -997,6 +1039,17 @@ class DHCPServer(NetBoxModel):
     def requires_secret_substitution(self):
         """Whether this server's Dhcp4 config carries a reference for the deployment to substitute."""
         return bool(self.ha_relationship_id and self.ha_relationship.requires_secret_substitution)
+
+    @property
+    def effective_kea_version(self):
+        """The Kea version this server runs.
+
+        In an HA relationship, the relationship's; otherwise the server's own.
+        Blank falls back to the plugin's default_kea_version.
+        """
+        if self.ha_relationship_id:
+            return self.ha_relationship.effective_kea_version
+        return self.kea_version or default_kea_version()
 
     @property
     def effective_d2_daemon(self):

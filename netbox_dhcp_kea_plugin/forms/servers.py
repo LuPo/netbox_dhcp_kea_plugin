@@ -110,6 +110,7 @@ class DHCPServerForm(NetBoxModelForm):
                 "description",
                 "ip_address",
                 "status",
+                "kea_version",
                 "service_template",
                 "tags",
                 name="General",
@@ -172,6 +173,7 @@ class DHCPServerForm(NetBoxModelForm):
             "description",
             "ip_address",
             "status",
+            "kea_version",
             "service_template",
             "option_data",
             "reservations_global",
@@ -521,6 +523,7 @@ class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "description",
             "ip_address",
             "status",
+            "kea_version",
             "service_template",
             "ha_relationship",
             "ha_role",
@@ -547,6 +550,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
 
     description = forms.CharField(max_length=200, required=False)
     status = forms.ChoiceField(choices=[("", "---------")] + list(DeviceStatusChoices), required=False)
+    kea_version = forms.CharField(max_length=20, required=False, label="Kea version")
     service_template = DynamicModelChoiceField(
         queryset=ServiceTemplate.objects.all(), required=False, query_params={"tag": "dhcp"}
     )
@@ -569,7 +573,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
 
     model = DHCPServer
     fieldsets = (
-        FieldSet("status", "description", "service_template", name="General"),
+        FieldSet("status", "kea_version", "description", "service_template", name="General"),
         FieldSet(
             "ha_relationship",
             "ha_role",
@@ -593,7 +597,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
             name="Reservations",
         ),
     )
-    nullable_fields = ("description", "service_template", "ha_relationship", "stork_agent_group")
+    nullable_fields = ("description", "kea_version", "service_template", "ha_relationship", "stork_agent_group")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

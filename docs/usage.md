@@ -121,6 +121,21 @@ The endpoint returns a complete `Dhcp4` dictionary including:
 
 The server's *KEA Configuration* tab shows the same configuration as a tree that folds. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, D2) fold the same way and start fully open.
 
+### Kea version
+
+Each DHCP server records the Kea version it runs, in `kea_version`: a release train such as `3.0`, or a full version such as `3.2.1`. Leave it blank to follow the [`default_kea_version`](configuration.md#core-settings) setting, which defaults to `3.0`.
+
+In an HA relationship the relationship holds the version, for every member, and a member's own `kea_version` must stay blank. Peers run the same Kea, so a pair is upgraded with one edit on the relationship. The deployment then upgrades the hosts one at a time.
+
+The server API returns both values:
+
+| Field | Description |
+|---|---|
+| `kea_version` | The server's own value, as stored. Blank means the HA relationship or the default decides. |
+| `effective_kea_version` | *(read-only)* The version the server runs: its HA relationship's, its own, or the default, in that order. A deployment installs Kea from this one. |
+
+A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders doesn't depend on the version.
+
 ### HA fields on DHCPServer
 
 When creating or updating DHCP servers via the API, HA peer connection details are split across discrete fields:
