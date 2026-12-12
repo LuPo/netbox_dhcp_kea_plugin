@@ -67,14 +67,14 @@ It depends entirely on what you want Kea to *do*. A control socket is **not** re
 
 | Use case | Control socket | Why |
 |---|---|---|
-| Plain DHCP leasing | Not needed | `kea-dhcp4` / `kea-dhcp6` serve leases with no command channel at all. |
-| **High Availability** | Required (HTTP) | HA peers communicate over HTTP. Each peer's `high-availability` config references the other's control-channel URL; lease updates and HA state sync flow through it. Without an HTTP socket, HA cannot form. |
+| Plain DHCP leasing | Not needed | `kea-dhcp4` serves leases with no command channel at all. |
+| **High Availability** | Not needed with the dedicated listener | HA peers communicate over HTTP. With the relationship's multi-threading and dedicated listener on, the defaults, each server's HA hook listens on its own `ha_address:ha_port`, apart from any control socket, and lease updates and HA state sync flow through it. |
 | **Stork monitoring** | Required (Unix or HTTP) | The Stork agent connects to the daemon's control socket to pull config and statistics — a Unix socket is the usual local choice. Without it, Stork sees nothing. |
 | **Live management** — `config-reload`, lease commands, statistics via the command API | Required | All command-channel operations go through it. If you only push a full config file and restart the service, you don't need it. |
 
 !!! note "HA port vs. control-socket port"
 
-    In Kea 3.0, HA peers connect to each other's HTTP **control socket** endpoint. Make sure each server's HA peer URL (`ha_url`) points at a reachable HTTP control socket on the partner. The plugin forces `ha_port` and `ctrl_socket_http_port` to differ, which assumes a multi-listener setup — confirm this matches how your peers actually reach one another.
+    Each peer URL (`ha_url`) is the HA hook's own listener, `ha_address:ha_port`, which the dedicated listener provides. The plugin refuses an `ha_port` equal to `ctrl_socket_http_port`, as both would bind it. Without the dedicated listener, Kea takes HA traffic on the HTTP control socket instead, so keep the relationship's multi-threading and dedicated listener on.
 
 D2 daemons have their own separate control socket (`control_socket_path`) — see [Dynamic DNS (DDNS)](#dynamic-dns-ddns).
 
@@ -97,8 +97,8 @@ Defaults are configurable through `PLUGINS_CONFIG` — see [Configuration — Mo
 ### `reservations-in-subnet`
 
 Controls whether Kea looks for **subnet-scoped** host reservations (reservations attached to a
-specific subnet) when servicing a request. Left at its default of `True`, the plugin emits each
-subnet's reservations inside that subnet's config block. Those reservations are discovered
+specific subnet) when servicing a request. The plugin emits each subnet's reservations inside
+that subnet's config block unless `reservations-global` is in effect, whatever this flag says. Those reservations are discovered
 automatically from NetBox — IP addresses assigned to device/VM interfaces and flagged Primary or
 OOB (see [DHCP reservations](#dhcp-reservations)) — and, where configured, from explicit
 host-reservation records. Set it to `False` only if a subnet should ignore subnet-level
@@ -115,9 +115,10 @@ relative to the dynamic pools:
 - **`False`** — reservations **may sit inside** a pool, so Kea must check each in-pool lease
   against the reservation list before handing it out.
 
-The plugin's reservations are **out-of-pool by construction**: infrastructure addresses come from
-device/VM Primary/OOB IPs (which live outside the dynamic ranges), and explicit
-host-reservation addresses are taken from the prefix's out-of-pool space. Keeping
+The plugin keeps its reservations **out of the pools** where it can. A computed pool leaves out
+every address already in IPAM, and a static reservation inside an IP Range pool is refused
+while the subnet enforces out-of-pool reservations. Derived reservations aren't checked: keep
+device and VM Primary/OOB IPs outside the IP Ranges used as pools. Keeping
 `reservations-out-of-pool=True` therefore matches how the plugin models addressing and is the
 recommended default. Only flip a subnet to `False` if you deliberately intend to reserve an
 address that falls **inside** one of its dynamic pools.
@@ -168,7 +169,7 @@ A vendor's suboptions are defined in a **Vendor Option Space** and reach the cli
 ### Option 43
 
 - **Attached to a client class** — the option 43 container and its definition are written only for option data on a client class. On a subnet, a pool or a server the suboption is rendered without them.
-- **One definition per class** — each class carries its own `vendor-encapsulated-options` definition (`option-def` inside the class, which Kea accepts for option 43 only), encapsulating the class's vendor space. Classes for different vendors therefore coexist on one server. The suboption definitions stay in the global `option-def`.
+- **One definition per class** — each class carries its own `vendor-encapsulated-options` definition (`option-def` inside the class, which Kea accepts for option 43), encapsulating the class's vendor space. Classes for different vendors therefore coexist on one server. The suboption definitions stay in the global `option-def`.
 - **One vendor space per class** — a client class can deliver a single vendor option space through option 43. The form and the REST API refuse option data from two.
 - **Kea's built-in space** — a class whose option data use `vendor-encapsulated-options-space` gets no definition of its own; Kea's covers it.
 
@@ -188,7 +189,7 @@ Option Data values are validated against the option definition's type when CSV f
 
 ### IP source linking
 
-For IP-typed options (e.g. `routers`, `ntp-servers`), you can link to NetBox objects instead of typing IPs into the Data field:
+For IP-typed options (e.g. `routers`, `ntp-servers`), the form takes the addresses from NetBox objects and has no Data field; CSV import and the REST API still accept typed addresses in `data`:
 
 - **IPAM IP addresses** — link to NetBox IPAM `IPAddress` rows.
 - **DNS A / AAAA records** — link to `netbox-plugin-dns` `Record` rows (requires `enable_netbox_dns: True`).
@@ -196,12 +197,11 @@ For IP-typed options (e.g. `routers`, `ntp-servers`), you can link to NetBox obj
 
 When IP sources are linked:
 
-- The Data field is hidden in the form.
 - IPs are resolved from the linked objects at Kea config-generation time.
 - Changes to the linked address propagate automatically (no Django signals — the relationship is read at render time).
 - Array-type options support multiple sources ordered by `ordinal`.
 - Every source has to give addresses of the option's family: an IPv6 address in an `ipv4-address` option, or the reverse, is refused, as KEA would refuse the whole configuration. A CNAME is checked by what it resolves to when the option data is saved.
-- If every linked source is deleted, the option falls back to the manual Data field.
+- A linked IP address or DNS record can't be deleted while an option uses it. If the sources resolve to no address, the option falls back to its stored `data`.
 
 Enable netbox-dns integration:
 
@@ -233,9 +233,9 @@ The plugin auto-discovers reservations from NetBox IP address assignments:
 
 - **Native objects** — `ip_address` references an `ipam.IPAddress`, `mac_address` a `dcim.MACAddress` (which may be a standalone MAC with no interface assignment). The reserved IP must fall within the subnet's prefix.
 - **One MAC per subnet** — a database constraint plus validation prevent two reservations sharing the same MAC within a subnet (Kea rejects duplicate `hw-address` entries).
-- **Hostname** — an optional per-reservation `hostname`; when blank it falls back to the IP's DNS name. Emitted as the Kea `hostname`.
+- **Hostname** — an optional per-reservation `hostname`; when blank it falls back to the first label of the IP's DNS name. Emitted as the Kea `hostname`.
 - **Sync metadata** — `source` (a free-form origin tag, e.g. `nac`), `external_id` (the record's identifier in the originating system — globally unique), and `last_synced` support keeping reservations in step with an external source of truth.
-- **In the UI** — managed under **DHCP Configuration → Static Reservations**, and surfaced (with a **Static** badge) alongside derived entries in each subnet's **Reservations** tab. The subnet form's IP-address picker is scoped to the selected subnet's prefix.
+- **In the UI** — managed under **DHCP Configuration → Static Reservations**, and surfaced (with a **Static** badge) alongside derived entries in each subnet's **Reservations** tab. The reservation form's IP-address picker is scoped to the selected subnet's prefix.
 
 ### Allocate-and-reserve provisioning
 
@@ -273,7 +273,7 @@ To disable Stork entirely, set `enable_stork: False` in `PLUGINS_CONFIG`.
 
 ## Dynamic DNS (DDNS)
 
-Optional Kea 3.0+ DDNS support — models the `kea-dhcp-ddns` (D2) configuration surface and the `ddns-*` policy knobs `kea-dhcp4`/`kea-dhcp6` render at server / subnet / pool scope.
+Optional Kea 3.0+ DDNS support — models the `kea-dhcp-ddns` (D2) configuration surface and the `ddns-*` policy knobs `kea-dhcp4` renders at server / subnet / pool scope.
 
 Gated by `enable_ddns: True` and requires `enable_netbox_dns: True` (zones and nameservers are sourced from `netbox-plugin-dns`; TSIG keys are plugin-local).
 
@@ -287,7 +287,7 @@ Gated by `enable_ddns: True` and requires `enable_netbox_dns: True` (zones and n
 
 ### HA-pair precedence
 
-When a `DHCPServer` belongs to an HA relationship and the relationship has its own `d2_daemon` or `ddns_policy` set, the relationship's value wins (peers must agree on the D2 target and the policy knobs). Sender IP and port stay per-server because the local source endpoint is always per-host. The DHCPServer detail page surfaces the effective values with an "inherited from HA relationship" badge.
+When a `DHCPServer` belongs to an HA relationship and the relationship has its own `d2_daemon` or `ddns_policy` set, the relationship's value wins (peers must agree on the D2 target and the policy knobs). Sender IP and port stay per-server because the local source endpoint is always per-host. The detail page of a primary or standalone server shows the effective values, with an "inherited from HA relationship" badge.
 
 ### Derived D2 domains
 
@@ -307,7 +307,7 @@ Set `listener_mode: local` on the `D2Daemon` used by an HA pair, then deploy `ke
 
 No Python-side merging of override hierarchies. Each non-null `DDNSPolicy.to_kea_overrides()` is emitted verbatim at the JSON level the policy is attached to:
 
-- server-level → `Dhcp4` / `Dhcp6` root
+- server-level → `Dhcp4` root
 - subnet-level → subnet dict
 - pool-level → pool dict (Kea 2.7.6+)
 
@@ -320,7 +320,7 @@ Kea resolves the precedence chain itself when processing packets. Client classes
 
 ## NetBox integration
 
-- DHCP configuration tab on Prefix detail pages.
+- DHCP Configuration panel on Prefix detail pages.
 - Direct integration with NetBox's Prefix API (adds the `dhcp_config` field).
 - Full REST API surface for every model.
 - Tag support on every model.

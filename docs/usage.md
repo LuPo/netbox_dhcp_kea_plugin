@@ -107,23 +107,23 @@ Generate a Kea-compatible configuration for a DHCP server:
 GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/
 ```
 
-The endpoint returns a complete `Dhcp4` dictionary including:
+The endpoint returns a `Dhcp4` dictionary including the items below. Its `interfaces-config` is a placeholder, `["*"]`: set the interfaces in the deployment.
 
 - Global options
 - Client class definitions
 - Subnet configurations with pools
-- Host reservations (auto-discovered from NetBox IP assignments with MAC addresses, merged with explicit static reservations)
+- Host reservations: the subnet's static reservations, and with its *Auto Reservations* on, the primary and OOB IPs of device and VM interfaces in its prefix. A static reservation wins on the same IP, and an entry without a MAC address is left out.
 - Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
-- DDNS keys (`dhcp-ddns` block + `ddns-*` overrides) when `enable_ddns` is on and the server has a `d2_daemon` and/or `ddns_policy` set
+- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. They render whatever `enable_ddns` says: turning it off hides the DDNS fields but keeps what is set.
 - a top-level `DhcpDdns` with this host's own `kea-dhcp-ddns` configuration, when the server uses a local D2 daemon with updates on
 
-The server's *KEA Configuration* tab shows the same configuration as a tree that folds. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, D2) fold the same way and start fully open.
+The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a tree that folds; a local D2's `DhcpDdns` is on its *D2 Configuration* tab. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, option definition, option data, D2) fold by clicking a line too, and start fully open; they have no *Expand all* or *Collapse all*.
 
 ### HA fields on DHCPServer
 
-When creating or updating DHCP servers via the API, HA peer connection details are split across discrete fields:
+When updating DHCP servers via the API (`PATCH`), HA peer connection details are split across discrete fields. The API can't create a server or put it in a relationship: `ip_address`, `service_template` and `ha_relationship` are read-only there. Do both in the UI or by CSV import.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -170,8 +170,8 @@ The answer is the relationship, with `moved` counting what changed hands:
 }
 ```
 
-!!! note "Deploy both members afterwards"
-    The change is made in NetBox only. Both servers' generated configurations change — each names the other's role — so deploy both.
+!!! note "Deploy every member afterwards"
+    The change is made in NetBox only. Every member's generated configuration changes — each lists all members with their roles — so deploy every member.
 
 ### HA reverse proxy
 
@@ -217,9 +217,9 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 | `public_address` / `public_port` | Where Envoy binds for inbound HA traffic — the member's own `ha_address` / `ha_port`. |
 | `internal_address` / `internal_port` | Where Kea's own HA listener binds. Always loopback, on the same port. |
 | `ctrl_port` | The HTTP control-socket port to publish, or `null` when the control-socket proxy is off. |
-| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when `stork_proxy_enabled` is off. The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
+| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when `stork_proxy_enabled` is off or the server has no Stork agent group. The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
 | `peers[].name` | The peer `DHCPServer`'s name. |
-| `peers[].egress_port` | Loopback port Kea dials to reach that peer; base port plus an index over peers **ordered by name**, so it does not move when a server is added. |
+| `peers[].egress_port` | Loopback port Kea dials to reach that peer; base port plus an index over peers **ordered by name**. It is the same on every render for the same members, but a new peer whose name sorts earlier moves the later peers' ports. |
 | `peers[].upstream_address` / `upstream_port` | The peer's public endpoint, for reference. Envoy dials `fqdn`. |
 | `peers[].fqdn` | The peer's PKI identity — the egress cluster address, and the exact SAN to accept. |
 | `peers[].sni` | The TLS SNI to send. Identical to `fqdn`; it is **never** an address. |
@@ -245,7 +245,7 @@ It is published per peer in the `ha_proxy` plan as `peers[].fqdn` (and as `peers
 | Action | Result |
 |---|---|
 | Delete a bound DNS record | **Refused** — the error names the servers using it. A certificate pinned to a name nothing serves would fail, and PKI onboarding refuses names that do not resolve. |
-| Delete the DHCP server | The bound record is deleted with it, unless another server is bound to the same one. |
+| Delete the DHCP server | The bound record is deleted with it, unless another DHCP server or a Stork server is bound to the same one. |
 | Rename the bound record | `pki_fqdn` is re-derived, so the published pin cannot drift from the certificate. |
 
 The binding is a soft reference rather than a database foreign key, so the integrity above is supplied by signals, not by the database.
@@ -259,7 +259,7 @@ The binding is a soft reference rather than a database foreign key, so the integ
     The optional `pki_allowed_zone_suffixes` plugin setting lists the zones your CA will issue certificates for. It is **empty by default**, which turns the restriction off entirely. Once you set it:
 
     - The **record picker only offers records in those zones**, so you cannot pick a name that would then be refused. If no zone matches, the picker is empty rather than full of unusable choices.
-    - A `pki_fqdn` outside them is **rejected at save time**, with an error naming the zones and pointing at the setting. That covers the API, imports and scripts, which have no picker.
+    - A `pki_fqdn` outside them is **rejected at save time**, with an error naming the zones and pointing at the setting. That covers the API, imports, and scripts that call `full_clean()`, which have no picker. `save()` alone doesn't validate.
     - A zone matches by whole labels: `kea-a.pki.example.net` is in `pki.example.net`, `kea-a.evilpki.example.net` is not.
 
     Adding a zone to your CA means adding it here too.
@@ -321,9 +321,9 @@ A reference needs no permission: it is not a secret.
 |---|---|
 | `endpoint_type` | `dns` (default) or `ip` — how agents address this server. |
 | `endpoint_record_id` | The netbox-plugin-dns record the name is bound to, with `enable_netbox_dns` on. |
-| `endpoint_fqdn` | The name agents dial. Derived from the bound record; normalised lower-case with any trailing dot stripped. |
+| `endpoint_fqdn` | The name agents dial: the bound record's name, or one typed in when no record is bound. Normalised lower-case with any trailing dot stripped. |
 
-With `endpoint_type: dns` the name is taken from the bound record, falling back to the `dns_name` on the IPAM address. That fallback keeps existing deployments working, but it is deliberately the *second* choice: IPAM's `dns_name` records the **host**, which is not necessarily the **service** name the certificate was issued for. Preferring it silently is how a URL that looks correct fails verification.
+With `endpoint_type: dns` the name is taken from the bound record, then from a name typed into `endpoint_fqdn`, falling back to the `dns_name` on the IPAM address. That fallback keeps existing deployments working, but it is deliberately the *second* choice: IPAM's `dns_name` records the **host**, which is not necessarily the **service** name the certificate was issued for. Preferring it silently is how a URL that looks correct fails verification.
 
 Saving with `endpoint_type: dns` and no name available anywhere is rejected — there would be nothing to render.
 
@@ -513,8 +513,8 @@ rendered config — and means there is no token, credential or renewal to manage
     Substitute first, then validate the substituted file.
 
     The D2 daemon's REST representation carries `requires_secret_substitution`, so a
-    deployment can check it before fetching the config, and the configuration tabs show a
-    banner.
+    deployment can check it before fetching the config, and the configuration panels show an
+    info icon after their title.
 
     A `vault` key's `secret_ref` must match the
     [`ddns_secret_reference_pattern`](configuration.md#core-settings) setting. The default is
@@ -626,14 +626,15 @@ Responses:
 - **`200 OK`** — an `external_id` that already exists; the body is the **existing** reservation,
   unchanged (safe to retry).
 - **`400 Bad Request`** — no out-of-pool capacity, the MAC is already reserved in that subnet, or
-  the payload is invalid. The body is `{"errors": …}`.
+  the MAC is invalid: the body is `{"errors": …}`. A payload that is missing a field or names an
+  unknown subnet gets the usual per-field body, such as `{"subnet": ["…"]}`.
 
 ```json
 {
   "id": 87,
   "url": "https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/static-reservations/87/",
   "display": "192.0.2.2/24 → 00:53:00:11:22:33",
-  "subnet": { "id": 12, "prefix": "192.0.2.0/24" },
+  "subnet": { "id": 12, "display": "192.0.2.0/24" },
   "ip_address": { "id": 904, "address": "192.0.2.2/24" },
   "mac_address": { "id": 511, "mac_address": "00:53:00:11:22:33" },
   "hostname": "printer-lobby",
@@ -833,7 +834,7 @@ python manage.py generate_kea_demo_data --force --seed 1
 python manage.py generate_kea_demo_data --clear --force
 
 # Preview without creating
-python manage.py generate_kea_demo_data --dry-run
+python manage.py generate_kea_demo_data --dry-run --force
 
 # Remove all demo data
 python manage.py generate_kea_demo_data --purge-demo-data
