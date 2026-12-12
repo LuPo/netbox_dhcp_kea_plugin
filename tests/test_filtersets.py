@@ -247,3 +247,80 @@ def test_server_filters_follow_the_enabled_features(settings):
 
     assert not {"stork_agent_group", "d2_daemon", "ddns_policy"} & set(off)
     assert {"stork_agent_group", "d2_daemon", "ddns_policy"} <= set(on)
+
+
+# --- Stork and DDNS ---
+
+
+def make_zone(name):
+    """A netbox-dns zone; it needs an SOA name server."""
+    from netbox_dns.models import NameServer, View, Zone
+
+    view, _ = View.objects.get_or_create(name="default")
+    soa, _ = NameServer.objects.get_or_create(name="ns-soa.example.com")
+    return Zone.objects.create(name=name, view=view, soa_mname=soa, soa_rname="hostmaster.example.com")
+
+
+def test_stork_searches():
+    from netbox_dhcp_kea_plugin.models import StorkAgentGroup, StorkServer
+
+    def stork_server(name, address, version):
+        return StorkServer.objects.create(
+            name=name,
+            ip_address=IPAddress.objects.create(address=address),
+            stork_version=version,
+            endpoint_type="ip",
+        )
+
+    north = stork_server("stork-north", "192.0.2.31/24", "2.2.0")
+    south = stork_server("stork-south", "192.0.2.32/24", "2.4.0")
+    lab = StorkAgentGroup.objects.create(name="lab-agents", description="test bench")
+    StorkAgentGroup.objects.create(name="campus-agents")
+
+    assert_search(filtersets.StorkServerFilterSet, StorkServer.objects.all(), "NORTH", north)
+    assert_search(filtersets.StorkServerFilterSet, StorkServer.objects.all(), "2.4", south)
+    assert_search(filtersets.StorkAgentGroupFilterSet, StorkAgentGroup.objects.all(), "bench", lab)
+
+
+def test_ddns_searches():
+    from netbox_dns.models import NameServer
+
+    from netbox_dhcp_kea_plugin.models import D2Daemon, DDNSDomain, DDNSPolicy, DDNSServerOverride, TSIGKey
+
+    key = TSIGKey.objects.create(name="d2.example.com.", description="update key")
+    TSIGKey.objects.create(name="other.example.com.")
+    d2 = D2Daemon.objects.create(name="d2-north", ip_address=IPAddress.objects.create(address="192.0.2.41/24"))
+    D2Daemon.objects.create(name="d2-south", ip_address=IPAddress.objects.create(address="192.0.2.42/24"))
+    policy = DDNSPolicy.objects.create(name="campus-updates")
+    DDNSPolicy.objects.create(name="lab-updates")
+    domain = DDNSDomain.objects.create(zone=make_zone("example.com"))
+    other_domain = DDNSDomain.objects.create(zone=make_zone("example.net"))
+    override = DDNSServerOverride.objects.create(
+        ddns_domain=domain, nameserver=NameServer.objects.create(name="ns1.example.com")
+    )
+    DDNSServerOverride.objects.create(
+        ddns_domain=other_domain, nameserver=NameServer.objects.create(name="ns2.example.net")
+    )
+
+    assert_search(filtersets.TSIGKeyFilterSet, TSIGKey.objects.all(), "update key", key)
+    assert_search(filtersets.D2DaemonFilterSet, D2Daemon.objects.all(), "north", d2)
+    assert_search(filtersets.DDNSPolicyFilterSet, DDNSPolicy.objects.all(), "campus", policy)
+    assert_search(filtersets.DDNSDomainFilterSet, DDNSDomain.objects.all(), "example.net", other_domain)
+    assert_search(filtersets.DDNSServerOverrideFilterSet, DDNSServerOverride.objects.all(), "ns1", override)
+
+
+def test_ddns_domain_scope_and_search_by_server(dhcp_server_factory):
+    from netbox_dhcp_kea_plugin.models import DDNSDomain
+
+    server = dhcp_server_factory(name="dhcp-north")
+    relationship = DHCPHARelationship.objects.create(name="north-pair", mode="hot-standby")
+    on_server = DDNSDomain.objects.create(zone=make_zone("server.example.com"), dhcp_server=server)
+    on_pair = DDNSDomain.objects.create(zone=make_zone("pair.example.com"), ha_relationship=relationship)
+    everywhere = DDNSDomain.objects.create(zone=make_zone("all.example.com"))
+    queryset = DDNSDomain.objects.all()
+
+    assert found(filtersets.DDNSDomainFilterSet, {"scope": DDNSDomain.SCOPE_SERVER}, queryset) == {on_server.pk}
+    assert found(filtersets.DDNSDomainFilterSet, {"scope": DDNSDomain.SCOPE_HA}, queryset) == {on_pair.pk}
+    assert found(filtersets.DDNSDomainFilterSet, {"scope": DDNSDomain.SCOPE_GLOBAL}, queryset) == {everywhere.pk}
+    assert_search(filtersets.DDNSDomainFilterSet, queryset, "dhcp-north", on_server)
+    assert_search(filtersets.DDNSDomainFilterSet, queryset, "north-pair", on_pair)
