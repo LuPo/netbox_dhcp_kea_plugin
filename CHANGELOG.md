@@ -47,6 +47,9 @@ The 6100-line `models.py` is now `models/`, one module per area: `servers`, `sub
 
 `forms.py` and `views.py` are split the same way, into `forms/` and `views/`. The forms are now grouped by model rather than by kind (import, edit, filter), and `netbox_dhcp_kea_plugin.forms` still exports every form. `netbox_dhcp_kea_plugin.views` imports its modules, which registers every view as before; the registered views and the URLs come out the same and in the same order.
 
+### Development — subnet and pool rules only in the models
+`SubnetForm` and `SubnetPoolForm` repeated rules that `Subnet.clean()` and `SubnetPool.clean()` already enforce: a pool's IP range within the subnet's prefix, a restricting class that isn't also an additional class, and a restricting class with "only in additional list" that nothing would evaluate. The form copies are gone. The model sees the classes a form is about to save, so the errors still show on the same fields with the same text, and `tests/test_subnet_form_validation.py` checks that. One difference: the model stops at the first broken rule, so a form that breaks two of them shows one error at a time.
+
 ### Development — formatted and linted, and CI checks it
 - The code is formatted with `ruff format` and passes `ruff check`. The formatting is one commit, listed in `.git-blame-ignore-revs`.
 - A *Lint* job runs the pre-commit hooks on every file, so ruff's release is pinned in one place, `.pre-commit-config.yaml`.
