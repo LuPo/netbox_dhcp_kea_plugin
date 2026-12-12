@@ -473,7 +473,18 @@ class OptionData(NetBoxModel):
         if self.code:
             result["code"] = self.code
 
-        # Add data — resolve from IP sources if linked, otherwise use manual entry
+        result["data"] = self.kea_data()
+
+        # Add optional fields
+        if self.always_send:
+            result["always-send"] = True
+        if not self.csv_format:
+            result["csv-format"] = False
+
+        return result
+
+    def kea_data(self):
+        """The data Kea gets: assembled from the record fields and IP sources when the option has them."""
         ip_sources = self.ip_sources.order_by("ordinal")
 
         if self.record_manual_fields and self.definition and self.definition.option_type == "record":
@@ -495,8 +506,8 @@ class OptionData(NetBoxModel):
                                 parts.append(ip)
                 else:
                     parts.append(self.record_manual_fields.get(str(i), ""))
-            result["data"] = ", ".join(parts)
-        elif ip_sources.exists():
+            return ", ".join(parts)
+        if ip_sources.exists():
             resolved = [self._resolve_ip(src.ip_source) for src in ip_sources]
             # Flatten (CNAME sources may resolve to multiple comma-separated IPs)
             # and deduplicate while preserving order.
@@ -510,19 +521,9 @@ class OptionData(NetBoxModel):
                         seen.add(ip)
                         unique_ips.append(ip)
             if unique_ips:
-                result["data"] = ", ".join(unique_ips)
-            else:
-                result["data"] = self.data  # fallback if all sources deleted
-        else:
-            result["data"] = self.data
-
-        # Add optional fields
-        if self.always_send:
-            result["always-send"] = True
-        if not self.csv_format:
-            result["csv-format"] = False
-
-        return result
+                return ", ".join(unique_ips)
+            return self.data  # fallback if all sources deleted
+        return self.data
 
     @staticmethod
     def _resolve_ip(obj):

@@ -105,31 +105,50 @@ def _attach_ns_to_zone(zone, ns):
 # ---------------------------------------------------------------------------
 
 
-def test_tsig_key_clean_accepts_valid_base64():
+def plaintext_key(secret, algorithm="HMAC-SHA256"):
     from netbox_dhcp_kea_plugin.models import TSIGKey
 
-    key = TSIGKey(
-        name="ok.",
-        algorithm="HMAC-SHA256",
-        secret_backend="plaintext",
-        secret_plaintext=base64.b64encode(b"1234567890").decode(),
-    )
+    return TSIGKey(name="key.example.com.", algorithm=algorithm, secret_backend="plaintext", secret_plaintext=secret)
+
+
+def test_tsig_key_keeps_a_secret_of_another_length():
+    """Kea accepts any length, so a key the DNS server already has is kept as it is."""
+    secret = base64.b64encode(b"1234567890").decode()
+    key = plaintext_key(secret)
+
     key.full_clean()
 
+    assert key.secret_plaintext == secret
 
-def test_tsig_key_clean_regenerates_for_non_base64():
-    from netbox_dhcp_kea_plugin.models import TSIGKey
 
-    key = TSIGKey(
-        name="bad.",
-        algorithm="HMAC-SHA256",
-        secret_backend="plaintext",
-        secret_plaintext="not!base64!!",
-    )
+def test_tsig_key_refuses_a_secret_that_is_not_base64():
+    """It used to be replaced with a random secret, which the DNS server doesn't have."""
+    key = plaintext_key("not!base64!!")
+
+    with pytest.raises(ValidationError) as exc:
+        key.full_clean()
+
+    assert "Not a base64 TSIG secret" in exc.value.message_dict["secret_plaintext"][0]
+
+
+def test_tsig_key_takes_the_secret_out_of_a_pasted_key_statement():
+    secret = base64.b64encode(b"x" * 32).decode()
+    # tsig-keygen's output, on one line as a password field keeps it
+    key = plaintext_key(f'key "key.example.com" {{\talgorithm hmac-sha256;\tsecret "{secret}";}};')
+
     key.full_clean()
-    assert key.secret_plaintext != "not!base64!!"
-    decoded = base64.b64decode(key.secret_plaintext, validate=True)
-    assert len(decoded) == 32  # HMAC-SHA256 natural length
+
+    assert key.secret_plaintext == secret
+
+
+def test_tsig_key_refuses_a_pasted_key_statement_with_another_algorithm():
+    secret = base64.b64encode(b"x" * 64).decode()
+    key = plaintext_key(f'key "key.example.com" {{ algorithm hmac-sha512; secret "{secret}"; }};')
+
+    with pytest.raises(ValidationError) as exc:
+        key.full_clean()
+
+    assert "uses hmac-sha512, and this key HMAC-SHA256" in exc.value.message_dict["secret_plaintext"][0]
 
 
 def test_tsig_key_clean_rejects_oversize_digest_bits():

@@ -181,6 +181,8 @@ This is all-or-nothing by design. A relationship proxied on one member only fail
 
 Each server keeps its own `ha_egress_base_port` (default `18080`) — one consecutive loopback port per peer, ordered by peer name — because which local ports are free is a per-host question. `ha_tls` must be off on a member whose relationship enables the proxy.
 
+Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, with `ha_tls` off. Turning the proxy on is refused until they all have them, and the error lists what each member lacks. Once it is on, a member saved without one is refused, and the relationship's page lists any member that lacks one.
+
 `DHCPServer.ha_proxy_enabled` is still readable in the API as a read-only field inherited from the relationship, alongside the computed `ha_proxy` plan that Ansible consumes.
 
 #### The `ha_proxy` plan

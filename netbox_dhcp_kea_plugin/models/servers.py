@@ -642,16 +642,7 @@ class DHCPServer(NetBoxModel):
 
         # Validate this server against the relationship's reverse-proxy setting
         if self.ha_proxy_enabled:
-            errors = {}
-            if not self.ha_address:
-                errors["ha_address"] = "HA address is required when the HA reverse proxy is enabled."
-            if not self.ha_egress_base_port:
-                errors["ha_egress_base_port"] = "An egress base port is required when the HA reverse proxy is enabled."
-            if self.ha_tls:
-                errors["ha_tls"] = (
-                    "Leave HA TLS disabled: this server's HA relationship enables the reverse proxy, so KEA "
-                    "speaks plain HTTP to the proxy over loopback and the proxy owns the TLS connection."
-                )
+            errors = self.proxy_problems()
             if errors:
                 raise ValidationError(errors)
 
@@ -893,19 +884,36 @@ class DHCPServer(NetBoxModel):
                     "cannot carry an address (RFC 6066), so a certificate can never match one."
                 )
 
-        # Without an identity the proxy cannot be configured at all, so fail here
-        # rather than let the deployment render something that cannot handshake.
-        if self.ha_proxy_enabled and not fqdn:
-            errors["pki_fqdn"] = (
-                "A PKI identity is required when the HA relationship enables the reverse proxy: "
-                "peers pin each other by this exact name, and Envoy dials it as the SNI."
-            )
-
         if errors:
             raise ValidationError(errors)
 
         if fqdn:
             self._check_pki_fqdn_against_dns(fqdn)
+
+    def proxy_problems(self):
+        """What this server lacks to sit behind an HA reverse proxy, by field.
+
+        The server's clean() checks it when its relationship has the proxy on, and the
+        relationship checks every member when it turns the proxy on.
+        """
+        problems = {}
+        if not self.ha_address:
+            problems["ha_address"] = "HA address is required when the HA reverse proxy is enabled."
+        if not self.ha_egress_base_port:
+            problems["ha_egress_base_port"] = "An egress base port is required when the HA reverse proxy is enabled."
+        if self.ha_tls:
+            problems["ha_tls"] = (
+                "Leave HA TLS disabled: this server's HA relationship enables the reverse proxy, so KEA "
+                "speaks plain HTTP to the proxy over loopback and the proxy owns the TLS connection."
+            )
+        # Without an identity the proxy cannot be configured at all, so fail here
+        # rather than let the deployment render something that cannot handshake.
+        if not self.normalize_pki_fqdn(self.pki_fqdn):
+            problems["pki_fqdn"] = (
+                "A PKI identity is required when the HA relationship enables the reverse proxy: "
+                "peers pin each other by this exact name, and Envoy dials it as the SNI."
+            )
+        return problems
 
     def _check_pki_fqdn_against_dns(self, fqdn):
         """Enforce the configured issuable zones.

@@ -16,6 +16,15 @@ A new object's checkbox column left out of a CSV import was saved as false, even
 
 Objects imported before keep false. Check them if their CSV left the column out.
 
+### Fixed — a client class sent option data without its IP sources
+A client class wrote its option data's stored value, where a server and a subnet assemble it from the IP sources and record fields. Option data with IP sources went out with whatever value was typed by hand, and a record option with an IP field went out empty. A class now sends the same data as a server or a subnet. Its *KEA Configuration Preview* in ASCII still decodes hex data. (#74)
+
+### Fixed — turning on the HA reverse proxy didn't check the members
+A member of a relationship with the proxy needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, with `ha_tls` off. Its own form checks that, but turning the proxy on in the relationship checked none of its members. It is now refused until every member is ready, and the error lists what each lacks. With the proxy on, the relationship's page lists a member that lacks one. (#75)
+
+### Fixed — a pasted TSIG secret was silently replaced
+A secret that wasn't base64 of the algorithm's exact length was replaced with a random one on save, without a word: a pasted `tsig-keygen` key statement, a typo, or a valid key of another length. The DNS server didn't have the new secret, so every update failed with BADSIG. Now the secret of a pasted key statement is kept, a secret of any length is kept, and anything else that isn't base64 is refused, as is a key statement for another algorithm. A secret is generated only when the field is empty. Check keys that were created by pasting: their secret may not be the DNS server's. (#76)
+
 ### Fixed — a new HA standby kept the client classes chosen for it
 An HA standby takes its client classes from the primary, so client classes chosen when adding a standby go to the primary. They stayed on the standby instead, where Kea's configuration ignores them, and the page didn't show its note about the move. They now go to the primary, and the note shows. A standby added before keeps them: assign them to its primary.
 

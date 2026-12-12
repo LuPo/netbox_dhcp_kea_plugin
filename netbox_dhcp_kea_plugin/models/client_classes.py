@@ -235,8 +235,8 @@ class ClientClass(NetBoxModel):
         Get option-data list for KEA configuration.
 
         Args:
-            ascii_format: If True, use ascii_data and csv-format=true;
-                         If False, use raw data and csv-format=false
+            ascii_format: If True, show hex data decoded to ASCII, for the preview;
+                         If False, the data Kea gets
 
         Returns:
             List of option-data dictionaries
@@ -275,11 +275,11 @@ class ClientClass(NetBoxModel):
             if opt.code:
                 opt_dict["code"] = opt.code
 
-            # Use ascii_data or raw data based on format
-            if ascii_format:
+            # What Kea gets, as the server and subnets render it; the ASCII preview decodes hex data
+            if ascii_format and not opt.csv_format:
                 opt_dict["data"] = opt.ascii_data
             else:
-                opt_dict["data"] = opt.data
+                opt_dict["data"] = opt.kea_data()
 
             # Use the actual csv_format value from the database
             # Only include csv-format in output if it's False (KEA default is True)
@@ -298,8 +298,8 @@ class ClientClass(NetBoxModel):
         Return a dictionary representation for KEA client-class configuration.
 
         Args:
-            ascii_format: If True, use ascii_data and csv-format=true;
-                         If False, use raw data and csv-format=false
+            ascii_format: If True, show hex data decoded to ASCII, for the preview;
+                         If False, the data Kea gets
 
         Returns:
             Dictionary suitable for KEA client-class configuration

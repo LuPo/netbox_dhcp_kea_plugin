@@ -230,6 +230,43 @@ class TestHAProxyValidation:
 
         assert "ha_address" in exc.value.message_dict
 
+    def test_turning_the_proxy_on_checks_every_member(self, ha_pair):
+        """A member's own clean() runs only when it is saved, so the relationship checks them."""
+        relationship, primary, standby = ha_pair
+        primary.ha_tls = True
+        primary.save()
+        standby.pki_fqdn = ""
+        standby.save()
+        relationship.ha_proxy_enabled = True
+
+        with pytest.raises(ValidationError) as exc:
+            relationship.full_clean()
+
+        problems = exc.value.message_dict["ha_proxy_enabled"]
+        assert len(problems) == 2
+        assert problems[0].startswith("kea-a: Leave HA TLS disabled")
+        assert problems[1].startswith("kea-b: A PKI identity is required")
+
+    def test_turning_the_proxy_on_with_ready_members_is_accepted(self, ha_pair):
+        relationship, _, _ = ha_pair
+        relationship.ha_proxy_enabled = True
+
+        relationship.full_clean()
+
+    def test_a_relationship_with_the_proxy_on_reports_a_member_that_is_not_ready(self, ha_pair):
+        """Once the proxy is on, other edits stay possible and the detail page lists the problem."""
+        relationship, primary, _ = ha_pair
+        relationship.ha_proxy_enabled = True
+        relationship.save()
+        primary.ha_egress_base_port = None
+        primary.save()
+        relationship.description = "edited"
+
+        relationship.full_clean()
+        assert relationship.configuration_errors() == [
+            "kea-a: An egress base port is required when the HA reverse proxy is enabled."
+        ]
+
     def test_control_socket_proxy_requires_a_loopback_bind(self, ha_pair):
         _, primary, _ = ha_pair
         primary.ctrl_socket_type = "http"

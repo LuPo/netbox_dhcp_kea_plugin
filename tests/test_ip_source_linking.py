@@ -688,3 +688,64 @@ class TestOptionDataFormSourceCount:
 
         assert not form.is_valid()
         assert "not an array" in form.non_field_errors()[0]
+
+
+class TestClientClassOptionData:
+    """A client class sends an option's data as the server and subnets do."""
+
+    @staticmethod
+    def _class_data(opt):
+        """The option's data in a class's Kea entry and in its ASCII preview."""
+        from netbox_dhcp_kea_plugin.models import ClientClass
+
+        client_class = ClientClass.objects.create(name="class-with-sources")
+        client_class.option_data.add(opt)
+        return tuple(client_class.to_kea_dict(ascii_format=ascii)["option-data"][0]["data"] for ascii in (False, True))
+
+    def test_ip_sources_are_resolved(self, ipv4_array_definition, ip_address_factory, ipam_content_type):
+        from netbox_dhcp_kea_plugin.models import OptionData, OptionDataIPSource
+
+        ip = ip_address_factory("192.0.2.10/24")
+        opt = OptionData.objects.create(
+            distinctive_name="class-servers",
+            definition=ipv4_array_definition,
+            option_space="dhcp4",
+            delivery_type="standard",
+            data="192.0.2.99",
+            csv_format=True,
+        )
+        OptionDataIPSource.objects.create(option_data=opt, content_type=ipam_content_type, object_id=ip.pk, ordinal=0)
+
+        assert self._class_data(opt) == ("192.0.2.10", "192.0.2.10")
+
+    def test_a_record_is_assembled(self, record_ipv4_definition, ip_address_factory, ipam_content_type):
+        """The form stores a record with an IP field with empty data, for config generation to assemble."""
+        from netbox_dhcp_kea_plugin.models import OptionData, OptionDataIPSource
+
+        ip = ip_address_factory("192.0.2.20/24")
+        opt = OptionData.objects.create(
+            distinctive_name="class-record",
+            definition=record_ipv4_definition,
+            option_space="dhcp4",
+            delivery_type="standard",
+            data="",
+            csv_format=True,
+            record_manual_fields={"0": "true"},
+        )
+        OptionDataIPSource.objects.create(option_data=opt, content_type=ipam_content_type, object_id=ip.pk, ordinal=0)
+
+        assert self._class_data(opt)[0] == "true, 192.0.2.20"
+
+    def test_the_ascii_preview_decodes_hex_data(self, ipv4_definition):
+        from netbox_dhcp_kea_plugin.models import OptionData
+
+        opt = OptionData.objects.create(
+            distinctive_name="class-hex",
+            definition=ipv4_definition,
+            option_space="dhcp4",
+            delivery_type="standard",
+            data="68656C6C6F",
+            csv_format=False,
+        )
+
+        assert self._class_data(opt) == ("68656C6C6F", "hello")
