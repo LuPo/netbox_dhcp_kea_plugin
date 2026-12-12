@@ -1,0 +1,561 @@
+{
+  "Dhcp4": {
+    "interfaces-config": {
+      "interfaces": [
+        "*"
+      ]
+    },
+    "valid-lifetime": 3600,
+    "max-valid-lifetime": 7200,
+    "reservations-global": false,
+    "reservations-in-subnet": true,
+    "reservations-out-of-pool": true,
+    "control-sockets": [
+      {
+        "socket-type": "http",
+        "socket-address": "127.0.0.1",
+        "socket-port": 8000
+      }
+    ],
+    "option-data": [
+      {
+        "space": "dhcp4",
+        "name": "domain-name-servers",
+        "code": 6,
+        "data": "198.51.100.53, 198.51.100.54"
+      },
+      {
+        "space": "dhcp4",
+        "name": "domain-name",
+        "code": 15,
+        "data": "example.com"
+      },
+      {
+        "space": "dhcp4",
+        "name": "ntp-servers",
+        "code": 42,
+        "data": "198.51.100.123"
+      }
+    ],
+    "option-def": [
+      {
+        "name": "tftp-server",
+        "code": 1,
+        "type": "ipv4-address",
+        "space": "cisco-ucm"
+      },
+      {
+        "name": "call-manager",
+        "code": 2,
+        "type": "ipv4-address",
+        "space": "cisco-ucm"
+      },
+      {
+        "name": "firmware-path",
+        "code": 3,
+        "type": "string",
+        "space": "cisco-ucm"
+      },
+      {
+        "name": "vlan-id",
+        "code": 4,
+        "type": "uint16",
+        "space": "cisco-ucm"
+      },
+      {
+        "name": "locale",
+        "code": 5,
+        "type": "string",
+        "space": "cisco-ucm"
+      },
+      {
+        "name": "printer-name",
+        "code": 1,
+        "type": "string",
+        "space": "hp-printers"
+      },
+      {
+        "name": "print-server",
+        "code": 2,
+        "type": "ipv4-address",
+        "space": "hp-printers"
+      },
+      {
+        "name": "config-url",
+        "code": 3,
+        "type": "string",
+        "space": "hp-printers"
+      },
+      {
+        "name": "firmware-url",
+        "code": 4,
+        "type": "string",
+        "space": "hp-printers"
+      },
+      {
+        "name": "snmp-community",
+        "code": 5,
+        "type": "string",
+        "space": "hp-printers"
+      },
+      {
+        "name": "UCIdentifier",
+        "code": 1,
+        "type": "string",
+        "space": "microsoft-uc"
+      },
+      {
+        "name": "URLScheme",
+        "code": 2,
+        "type": "string",
+        "space": "microsoft-uc"
+      },
+      {
+        "name": "WebServerFqdn",
+        "code": 3,
+        "type": "string",
+        "space": "microsoft-uc"
+      },
+      {
+        "name": "WebServerPort",
+        "code": 4,
+        "type": "uint16",
+        "space": "microsoft-uc"
+      },
+      {
+        "name": "CertProvRelPath",
+        "code": 5,
+        "type": "string",
+        "space": "microsoft-uc"
+      },
+      {
+        "name": "printer-name",
+        "code": 1,
+        "type": "string",
+        "space": "vendor-11"
+      },
+      {
+        "name": "print-server",
+        "code": 2,
+        "type": "ipv4-address",
+        "space": "vendor-11"
+      },
+      {
+        "name": "config-url",
+        "code": 3,
+        "type": "string",
+        "space": "vendor-11"
+      },
+      {
+        "name": "firmware-url",
+        "code": 4,
+        "type": "string",
+        "space": "vendor-11"
+      },
+      {
+        "name": "snmp-community",
+        "code": 5,
+        "type": "string",
+        "space": "vendor-11"
+      }
+    ],
+    "client-classes": [
+      {
+        "name": "Cisco-UC-Phones",
+        "test": "option[60].text == 'Cisco UC Phone'",
+        "option-def": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": "cisco-ucm"
+          }
+        ],
+        "option-data": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43
+          },
+          {
+            "name": "tftp-server",
+            "space": "cisco-ucm",
+            "code": 1,
+            "data": "198.51.100.69"
+          },
+          {
+            "name": "call-manager",
+            "space": "cisco-ucm",
+            "code": 2,
+            "data": "198.51.100.70"
+          },
+          {
+            "name": "firmware-path",
+            "space": "cisco-ucm",
+            "code": 3,
+            "data": "/firmware/sip78xx.12-5-1SR3-1.loads"
+          },
+          {
+            "name": "vlan-id",
+            "space": "cisco-ucm",
+            "code": 4,
+            "data": "100"
+          },
+          {
+            "name": "locale",
+            "space": "cisco-ucm",
+            "code": 5,
+            "data": "en_US"
+          },
+          {
+            "name": "log-servers",
+            "space": "dhcp4",
+            "code": 7,
+            "data": "198.51.100.50"
+          },
+          {
+            "name": "domain-name",
+            "space": "dhcp4",
+            "code": 15,
+            "data": "example.com"
+          },
+          {
+            "name": "ntp-servers",
+            "space": "dhcp4",
+            "code": 42,
+            "data": "198.51.100.123"
+          }
+        ]
+      },
+      {
+        "name": "Demo-Guest-Short-Lease",
+        "test": "option[77].text == 'guest'",
+        "user-context": {
+          "limits": {
+            "rate-limit": "10 packets per second"
+          }
+        },
+        "valid-lifetime": 900
+      },
+      {
+        "name": "Demo-Per-Relay-Circuit",
+        "template-test": "relay4[1].hex"
+      },
+      {
+        "name": "HP-Printers-Option43",
+        "test": "substring(option[60].text, 0, 2) == 'HP'",
+        "option-def": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": "hp-printers"
+          }
+        ],
+        "option-data": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43
+          },
+          {
+            "name": "printer-name",
+            "space": "hp-printers",
+            "code": 1,
+            "data": "HP-LaserJet-Office"
+          },
+          {
+            "name": "print-server",
+            "space": "hp-printers",
+            "code": 2,
+            "data": "198.51.100.130"
+          },
+          {
+            "name": "config-url",
+            "space": "hp-printers",
+            "code": 3,
+            "data": "http://printserver.example.com/config"
+          },
+          {
+            "name": "firmware-url",
+            "space": "hp-printers",
+            "code": 4,
+            "data": "http://printserver.example.com/firmware"
+          },
+          {
+            "name": "snmp-community",
+            "space": "hp-printers",
+            "code": 5,
+            "data": "public"
+          },
+          {
+            "name": "log-servers",
+            "space": "dhcp4",
+            "code": 7,
+            "data": "198.51.100.50"
+          },
+          {
+            "name": "ntp-servers",
+            "space": "dhcp4",
+            "code": 42,
+            "data": "198.51.100.123"
+          }
+        ]
+      },
+      {
+        "name": "HP-Printers-VIVSO",
+        "test": "substring(option[60].text, 0, 2) == 'HP'",
+        "only-in-additional-list": true,
+        "option-data": [
+          {
+            "name": "vivso-suboptions",
+            "data": "11"
+          },
+          {
+            "name": "printer-name",
+            "space": "vendor-11",
+            "code": 1,
+            "data": "HP-LaserJet-Office"
+          },
+          {
+            "name": "print-server",
+            "space": "vendor-11",
+            "code": 2,
+            "data": "198.51.100.130"
+          },
+          {
+            "name": "config-url",
+            "space": "vendor-11",
+            "code": 3,
+            "data": "http://printserver.example.com/config"
+          },
+          {
+            "name": "firmware-url",
+            "space": "vendor-11",
+            "code": 4,
+            "data": "http://printserver.example.com/firmware"
+          },
+          {
+            "name": "snmp-community",
+            "space": "vendor-11",
+            "code": 5,
+            "data": "public"
+          },
+          {
+            "name": "domain-name",
+            "space": "dhcp4",
+            "code": 15,
+            "data": "example.com"
+          }
+        ]
+      },
+      {
+        "name": "Microsoft-Lync-Clients",
+        "test": "option[60].text == 'MS-UC-Client'",
+        "option-def": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43,
+            "type": "empty",
+            "encapsulate": "microsoft-uc"
+          }
+        ],
+        "option-data": [
+          {
+            "name": "vendor-encapsulated-options",
+            "code": 43
+          },
+          {
+            "name": "UCIdentifier",
+            "space": "microsoft-uc",
+            "code": 1,
+            "data": "MS-UC-Client"
+          },
+          {
+            "name": "URLScheme",
+            "space": "microsoft-uc",
+            "code": 2,
+            "data": "https"
+          },
+          {
+            "name": "WebServerFqdn",
+            "space": "microsoft-uc",
+            "code": 3,
+            "data": "lyncpool.example.com"
+          },
+          {
+            "name": "WebServerPort",
+            "space": "microsoft-uc",
+            "code": 4,
+            "data": "443"
+          },
+          {
+            "name": "CertProvRelPath",
+            "space": "microsoft-uc",
+            "code": 5,
+            "data": "/CertProv/CertProvisioningService.svc"
+          },
+          {
+            "name": "domain-name-servers",
+            "space": "dhcp4",
+            "code": 6,
+            "data": "198.51.100.53,198.51.100.54"
+          },
+          {
+            "name": "domain-name",
+            "space": "dhcp4",
+            "code": 15,
+            "data": "example.com"
+          }
+        ]
+      },
+      {
+        "name": "PXE-Boot-Clients",
+        "test": "option[60].text == 'PXEClient'",
+        "option-data": [
+          {
+            "name": "domain-name",
+            "space": "dhcp4",
+            "code": 15,
+            "data": "example.com"
+          },
+          {
+            "name": "tftp-server-name",
+            "space": "dhcp4",
+            "code": 66,
+            "data": "tftp.example.com"
+          }
+        ],
+        "next-server": "198.51.100.69",
+        "boot-file-name": "pxelinux.0"
+      }
+    ],
+    "subnet4": [
+      {
+        "id": 2,
+        "subnet": "192.0.2.64/26",
+        "valid-lifetime": 7200,
+        "max-valid-lifetime": 7200,
+        "pools": [
+          {
+            "pool": "192.0.2.74 - 192.0.2.89",
+            "client-classes": [
+              "Cisco-UC-Phones"
+            ]
+          },
+          {
+            "pool": "192.0.2.95 - 192.0.2.110",
+            "client-classes": [
+              "HP-Printers-VIVSO"
+            ],
+            "option-data": [
+              {
+                "space": "vendor-11",
+                "name": "config-url",
+                "code": 3,
+                "data": "http://printserver.example.com/config"
+              }
+            ]
+          }
+        ],
+        "option-data": [
+          {
+            "space": "cisco-ucm",
+            "name": "vlan-id",
+            "code": 4,
+            "data": "100"
+          },
+          {
+            "space": "dhcp4",
+            "name": "routers",
+            "code": 3,
+            "data": "192.0.2.65"
+          }
+        ],
+        "evaluate-additional-classes": [
+          "HP-Printers-Option43",
+          "HP-Printers-VIVSO",
+          "Microsoft-Lync-Clients"
+        ],
+        "reservations-in-subnet": true,
+        "reservations-out-of-pool": false,
+        "reservations": [
+          {
+            "ip-address": "192.0.2.69",
+            "hw-address": "00:00:5e:00:53:03",
+            "hostname": "demo-host-3"
+          },
+          {
+            "ip-address": "192.0.2.70",
+            "hw-address": "00:00:5e:00:53:04",
+            "hostname": "demo-host-4"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "subnet": "192.0.2.192/26",
+        "valid-lifetime": 3600,
+        "max-valid-lifetime": 7200,
+        "pools": [
+          {
+            "pool": "192.0.2.202 - 192.0.2.217",
+            "client-classes": [
+              "Cisco-UC-Phones"
+            ]
+          },
+          {
+            "pool": "192.0.2.223 - 192.0.2.238",
+            "client-classes": [
+              "HP-Printers-VIVSO"
+            ],
+            "option-data": [
+              {
+                "space": "microsoft-uc",
+                "name": "WebServerPort",
+                "code": 4,
+                "data": "443"
+              },
+              {
+                "space": "vendor-11",
+                "name": "printer-name",
+                "code": 1,
+                "data": "HP-LaserJet-Office"
+              }
+            ]
+          }
+        ],
+        "option-data": [
+          {
+            "space": "dhcp4",
+            "name": "routers",
+            "code": 3,
+            "data": "192.0.2.193"
+          }
+        ],
+        "evaluate-additional-classes": [
+          "HP-Printers-Option43",
+          "HP-Printers-VIVSO",
+          "PXE-Boot-Clients"
+        ]
+      }
+    ],
+    "dhcp-ddns": {
+      "enable-updates": true,
+      "server-ip": "127.0.0.1",
+      "server-port": 53001,
+      "ncr-protocol": "UDP",
+      "ncr-format": "JSON"
+    }
+  },
+  "DhcpDdns": {
+    "ip-address": "127.0.0.1",
+    "port": 53001,
+    "ncr-protocol": "UDP",
+    "ncr-format": "JSON",
+    "forward-ddns": {
+      "ddns-domains": []
+    },
+    "reverse-ddns": {
+      "ddns-domains": []
+    }
+  }
+}

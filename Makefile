@@ -90,6 +90,7 @@ help: ## Show this help
 	@printf $(H_CMD)  "make test-ci"       "Tests under the NetBox configuration CI uses"
 	@printf $(H_NOTE) "test-ci loads tests/netbox_configuration.py instead of your configuration.py, so"
 	@printf $(H_NOTE) "only netbox_dns and this plugin are installed: what a fresh deployment sees."
+	@printf $(H_CMD)  "make snapshots"     "Rewrite the demo data's configuration snapshots"
 	@printf $(H_SECT) "DOCS"
 	@printf $(H_CMD)  "make docs"          "Live preview of the documentation site"
 	@printf $(H_CMD)  "make docs-build"    "Build the site into site/"
@@ -164,6 +165,13 @@ test-ci: ## Run the tests under the NetBox configuration CI uses
 	PYTHONPATH=$(NETBOX_PATH):$(PROJECT_DIR):$(PYTHONPATH) \
 	python -m pytest $(PYTEST_TARGET)
 	@printf '$(GREEN)✔ Tests passed under $(CI_CONFIG).$(RESET)\n'
+
+.PHONY: snapshots
+snapshots: ## Rewrite the demo data's configuration snapshots in tests/snapshots/
+	UPDATE_SNAPSHOTS=1 \
+	NETBOX_PATH=$(NETBOX_PATH) PYTHONPATH=$(NETBOX_PATH):$(PYTHONPATH) \
+	python -m pytest tests/test_demo_config_snapshot.py $(PYTEST_FLAGS)
+	@printf '$(GREEN)✔ Snapshots rewritten.$(RESET) Review them with git diff tests/snapshots/\n'
 
 # ---------------------------------------------------------------------------
 # Docs
