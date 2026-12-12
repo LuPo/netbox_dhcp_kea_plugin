@@ -21,6 +21,9 @@ Only the hooks the plugin ships are standard, so `is_standard` in a hook import 
 ### Changed — the demo data uses open source hooks only
 The demo data's "Extended DHCP4 Hooks" group had "Config Backend Commands" (`libdhcp_cb_cmds.so`), a premium hook that ISC's `isc-kea-hooks` package doesn't ship, so Kea refused the demo configuration on a plain install. The group now has "Class Commands" (`libdhcp_class_cmds.so`) in its place. Demo data generated before keeps the old hook; `generate_kea_demo_data --clear` recreates it.
 
+### Changed — `generate_kea_demo_data` stops on an error
+The command printed a warning when it failed to create an object and carried on, so a broken run could still end with "Demo data generation complete!". It now stops with the error, and since the run is one transaction, none of it is kept. An object that NetBox refuses on a validation rule, such as a required custom field with no default, is still skipped with a message, as before.
+
 ### Fixed — subnets, pools and the D2 daemon used keys newer Kea refuses
 A subnet's or pool's restricting class rendered as `client-class`, and a D2 daemon's control socket as `control-socket`. Kea 3.0 deprecated both for the lists `client-classes` and `control-sockets`, and Kea's newer grammar no longer has the singular keys, so a configuration using them would fail `kea-dhcp4 -t` or `kea-dhcp-ddns -t` after an upgrade. The plugin now renders the lists, which Kea 3.0 already takes:
 

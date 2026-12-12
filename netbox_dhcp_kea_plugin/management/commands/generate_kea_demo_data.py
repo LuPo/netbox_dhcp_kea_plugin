@@ -827,47 +827,41 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create: {distinctive_name}")
                 continue
 
-            try:
-                option_data, created = OptionData.objects.get_or_create(
-                    distinctive_name=distinctive_name,
-                    defaults={
-                        "definition": definition,
-                        "vendor_option_space": space,
-                        "delivery_type": delivery_type,
-                        "data": data,
-                        "description": f"{definition.description}",
-                    },
-                )
-                if created:
-                    self.tag_object(option_data, demo_tag)
-                created_option_data.append(option_data)
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {distinctive_name} = {data}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {distinctive_name}: {e}"))
+            option_data, created = OptionData.objects.get_or_create(
+                distinctive_name=distinctive_name,
+                defaults={
+                    "definition": definition,
+                    "vendor_option_space": space,
+                    "delivery_type": delivery_type,
+                    "data": data,
+                    "description": f"{definition.description}",
+                },
+            )
+            if created:
+                self.tag_object(option_data, demo_tag)
+            created_option_data.append(option_data)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {distinctive_name} = {data}")
 
             # For hp-printers, also create VIVSO variant
             if space.name == "hp-printers":
                 distinctive_name_vivso = f"demo-{space.name}-{definition.name}-vivso"
                 if not dry_run:
-                    try:
-                        option_data_vivso, created = OptionData.objects.get_or_create(
-                            distinctive_name=distinctive_name_vivso,
-                            defaults={
-                                "definition": definition,
-                                "vendor_option_space": space,
-                                "delivery_type": "vivso",
-                                "data": data,
-                                "description": f"{definition.description} (VIVSO)",
-                            },
-                        )
-                        if created:
-                            self.tag_object(option_data_vivso, demo_tag)
-                        created_option_data.append(option_data_vivso)
-                        status = "Created" if created else "Already exists"
-                        self.stdout.write(f"  {status}: {distinctive_name_vivso} = {data} (VIVSO)")
-                    except Exception as e:
-                        self.stdout.write(self.style.WARNING(f"  Failed to create {distinctive_name_vivso}: {e}"))
+                    option_data_vivso, created = OptionData.objects.get_or_create(
+                        distinctive_name=distinctive_name_vivso,
+                        defaults={
+                            "definition": definition,
+                            "vendor_option_space": space,
+                            "delivery_type": "vivso",
+                            "data": data,
+                            "description": f"{definition.description} (VIVSO)",
+                        },
+                    )
+                    if created:
+                        self.tag_object(option_data_vivso, demo_tag)
+                    created_option_data.append(option_data_vivso)
+                    status = "Created" if created else "Already exists"
+                    self.stdout.write(f"  {status}: {distinctive_name_vivso} = {data} (VIVSO)")
 
         # Create standard (builtin) option data
         self.stdout.write("\n  Creating standard DHCP option data...")
@@ -876,36 +870,32 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create: {std_opt['distinctive_name']}")
                 continue
 
-            try:
-                # Find the standard option definition
-                std_definition = OptionDefinition.objects.filter(
-                    name=std_opt["definition_name"],
-                    is_standard=True,
-                ).first()
+            std_definition = OptionDefinition.objects.filter(
+                name=std_opt["definition_name"],
+                is_standard=True,
+            ).first()
 
-                if not std_definition:
-                    self.stdout.write(
-                        self.style.WARNING(f"  Standard option '{std_opt['definition_name']}' not found, skipping")
-                    )
-                    continue
-
-                option_data, created = OptionData.objects.get_or_create(
-                    distinctive_name=std_opt["distinctive_name"],
-                    defaults={
-                        "definition": std_definition,
-                        "vendor_option_space": None,
-                        "delivery_type": "standard",
-                        "data": std_opt["data"],
-                        "description": std_opt["description"],
-                    },
+            if not std_definition:
+                self.stdout.write(
+                    self.style.WARNING(f"  Standard option '{std_opt['definition_name']}' not found, skipping")
                 )
-                if created:
-                    self.tag_object(option_data, demo_tag)
-                created_option_data.append(option_data)
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {std_opt['distinctive_name']} = {std_opt['data']}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {std_opt['distinctive_name']}: {e}"))
+                continue
+
+            option_data, created = OptionData.objects.get_or_create(
+                distinctive_name=std_opt["distinctive_name"],
+                defaults={
+                    "definition": std_definition,
+                    "vendor_option_space": None,
+                    "delivery_type": "standard",
+                    "data": std_opt["data"],
+                    "description": std_opt["description"],
+                },
+            )
+            if created:
+                self.tag_object(option_data, demo_tag)
+            created_option_data.append(option_data)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {std_opt['distinctive_name']} = {std_opt['data']}")
 
         return created_option_data
 
@@ -1003,52 +993,49 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create: {template['name']}")
                 continue
 
-            try:
-                client_class, created = ClientClass.objects.get_or_create(
-                    name=template["name"],
-                    defaults={
-                        "test_expression": template["test_expression"],
-                        "description": template["description"],
-                        "next_server": template.get("next_server"),
-                        "server_hostname": template.get("server_hostname", ""),
-                        "boot_file_name": template.get("boot_file_name", ""),
-                        "only_in_additional_list": template.get("only_in_additional_list", False),
-                    },
-                )
+            client_class, created = ClientClass.objects.get_or_create(
+                name=template["name"],
+                defaults={
+                    "test_expression": template["test_expression"],
+                    "description": template["description"],
+                    "next_server": template.get("next_server"),
+                    "server_hostname": template.get("server_hostname", ""),
+                    "boot_file_name": template.get("boot_file_name", ""),
+                    "only_in_additional_list": template.get("only_in_additional_list", False),
+                },
+            )
 
-                # Add option data to the class
-                if created:
-                    self.tag_object(client_class, demo_tag)
+            # Add option data to the class
+            if created:
+                self.tag_object(client_class, demo_tag)
 
-                    options_to_add = []
+                options_to_add = []
 
-                    # Add vendor-specific options (all options from that vendor space)
-                    vendor_space_name = template.get("vendor_space")
-                    delivery_type = template.get("delivery_type")
-                    if vendor_space_name:
-                        vendor_options = [
-                            opt
-                            for opt in option_data_list
-                            if opt.vendor_option_space
-                            and opt.vendor_option_space.name == vendor_space_name
-                            and (delivery_type is None or opt.delivery_type == delivery_type)
-                        ]
-                        options_to_add.extend(vendor_options)
+                # Add vendor-specific options (all options from that vendor space)
+                vendor_space_name = template.get("vendor_space")
+                delivery_type = template.get("delivery_type")
+                if vendor_space_name:
+                    vendor_options = [
+                        opt
+                        for opt in option_data_list
+                        if opt.vendor_option_space
+                        and opt.vendor_option_space.name == vendor_space_name
+                        and (delivery_type is None or opt.delivery_type == delivery_type)
+                    ]
+                    options_to_add.extend(vendor_options)
 
-                    # Add standard options specified in the template
-                    for std_opt_name in template.get("standard_options", []):
-                        if std_opt_name in option_data_by_name:
-                            options_to_add.append(option_data_by_name[std_opt_name])
+                # Add standard options specified in the template
+                for std_opt_name in template.get("standard_options", []):
+                    if std_opt_name in option_data_by_name:
+                        options_to_add.append(option_data_by_name[std_opt_name])
 
-                    if options_to_add:
-                        client_class.option_data.set(options_to_add)
-                        self.stdout.write(f"    Added {len(options_to_add)} option data entries")
+                if options_to_add:
+                    client_class.option_data.set(options_to_add)
+                    self.stdout.write(f"    Added {len(options_to_add)} option data entries")
 
-                created_classes.append(client_class)
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {client_class.name}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {template['name']}: {e}"))
+            created_classes.append(client_class)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {client_class.name}")
 
         return created_classes
 
@@ -1080,21 +1067,18 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create: {template['name']}")
                 continue
 
-            try:
-                relationship, created = DHCPHARelationship.objects.get_or_create(
-                    name=template["name"],
-                    defaults={
-                        "mode": template["mode"],
-                        "description": template["description"],
-                    },
-                )
-                if created:
-                    self.tag_object(relationship, demo_tag)
-                created_relationships.append(relationship)
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {relationship.name}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {template['name']}: {e}"))
+            relationship, created = DHCPHARelationship.objects.get_or_create(
+                name=template["name"],
+                defaults={
+                    "mode": template["mode"],
+                    "description": template["description"],
+                },
+            )
+            if created:
+                self.tag_object(relationship, demo_tag)
+            created_relationships.append(relationship)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {relationship.name}")
 
         return created_relationships
 
@@ -1142,91 +1126,85 @@ class Command(BaseCommand):
                 )
                 continue
 
-            try:
-                # Calculate IP address from management prefix (198.51.100.0/24 - TEST-NET-2)
-                ip_address_str = f"198.51.100.{template['ip_offset']}/24"
+            ip_address_str = f"198.51.100.{template['ip_offset']}/24"
 
-                # Create or get the VirtualMachine
-                vm, vm_created = VirtualMachine.objects.get_or_create(
-                    name=f"vm-{template['name']}",
-                    defaults={
-                        "cluster": cluster,
-                        "status": "active",
-                        "description": f"Demo VM for {template['description']}",
-                    },
-                )
-                if vm_created:
-                    self.tag_object(vm, demo_tag)
-                    self.stdout.write(f"    Created VM: {vm.name}")
+            # Create or get the VirtualMachine
+            vm, vm_created = VirtualMachine.objects.get_or_create(
+                name=f"vm-{template['name']}",
+                defaults={
+                    "cluster": cluster,
+                    "status": "active",
+                    "description": f"Demo VM for {template['description']}",
+                },
+            )
+            if vm_created:
+                self.tag_object(vm, demo_tag)
+                self.stdout.write(f"    Created VM: {vm.name}")
 
-                # Create or get the VMInterface
-                interface, iface_created = VMInterface.objects.get_or_create(
-                    virtual_machine=vm,
-                    name="eth0",
-                    defaults={
-                        "enabled": True,
-                        "description": "Management interface",
-                    },
-                )
-                if iface_created:
-                    self.tag_object(interface, demo_tag)
-                    self.stdout.write(f"    Created Interface: {interface.name}")
+            # Create or get the VMInterface
+            interface, iface_created = VMInterface.objects.get_or_create(
+                virtual_machine=vm,
+                name="eth0",
+                defaults={
+                    "enabled": True,
+                    "description": "Management interface",
+                },
+            )
+            if iface_created:
+                self.tag_object(interface, demo_tag)
+                self.stdout.write(f"    Created Interface: {interface.name}")
 
-                # Create or get the IPAddress and assign to interface
-                ip_address, ip_created = IPAddress.objects.get_or_create(
-                    address=ip_address_str,
-                    defaults={
-                        "description": f"Management IP for {template['name']}",
-                        "assigned_object_type": ContentType.objects.get_for_model(VMInterface),
-                        "assigned_object_id": interface.pk,
-                    },
-                )
-                if ip_created:
-                    self.tag_object(ip_address, demo_tag)
-                    self.stdout.write(f"    Created IP: {ip_address.address}")
-                elif ip_address.assigned_object_id != interface.pk:
-                    # Update assignment if IP exists but not assigned to this interface
-                    ip_address.assigned_object_type = ContentType.objects.get_for_model(VMInterface)
-                    ip_address.assigned_object_id = interface.pk
-                    ip_address.save()
+            # Create or get the IPAddress and assign to interface
+            ip_address, ip_created = IPAddress.objects.get_or_create(
+                address=ip_address_str,
+                defaults={
+                    "description": f"Management IP for {template['name']}",
+                    "assigned_object_type": ContentType.objects.get_for_model(VMInterface),
+                    "assigned_object_id": interface.pk,
+                },
+            )
+            if ip_created:
+                self.tag_object(ip_address, demo_tag)
+                self.stdout.write(f"    Created IP: {ip_address.address}")
+            elif ip_address.assigned_object_id != interface.pk:
+                # Update assignment if IP exists but not assigned to this interface
+                ip_address.assigned_object_type = ContentType.objects.get_for_model(VMInterface)
+                ip_address.assigned_object_id = interface.pk
+                ip_address.save()
 
-                # Set as primary IP for the VM
-                if vm.primary_ip4 != ip_address:
-                    vm.primary_ip4 = ip_address
-                    vm.save()
-                    self.stdout.write(f"    Set primary IP for {vm.name}: {ip_address.address}")
+            # Set as primary IP for the VM
+            if vm.primary_ip4 != ip_address:
+                vm.primary_ip4 = ip_address
+                vm.save()
+                self.stdout.write(f"    Set primary IP for {vm.name}: {ip_address.address}")
 
-                # Create the DHCP Server
-                server, created = DHCPServer.objects.get_or_create(
-                    name=template["name"],
-                    defaults={
-                        "ip_address": ip_address,
-                        "service_template": service_template,
-                        "description": template["description"],
-                        "status": "active",
-                        # HTTP command channel on loopback, apart from the HA port (8080)
-                        "ctrl_socket_type": "http",
-                        "ctrl_socket_http_address": "127.0.0.1",
-                        "ctrl_socket_http_port": 8000,
-                    },
-                )
+            # Create the DHCP Server
+            server, created = DHCPServer.objects.get_or_create(
+                name=template["name"],
+                defaults={
+                    "ip_address": ip_address,
+                    "service_template": service_template,
+                    "description": template["description"],
+                    "status": "active",
+                    # HTTP command channel on loopback, apart from the HA port (8080)
+                    "ctrl_socket_type": "http",
+                    "ctrl_socket_http_address": "127.0.0.1",
+                    "ctrl_socket_http_port": 8000,
+                },
+            )
 
-                # Add client classes to the server (via ClientClass.servers reverse relation)
-                if created:
-                    self.tag_object(server, demo_tag)
-                    if client_classes:
-                        classes_to_add = self.rng.sample(
-                            client_classes, min(self.rng.randint(1, 3), len(client_classes))
-                        )
-                        for client_class in classes_to_add:
-                            client_class.servers.add(server)
+            # Add client classes to the server (via ClientClass.servers reverse relation)
+            if created:
+                self.tag_object(server, demo_tag)
+                if client_classes:
+                    classes_to_add = self.rng.sample(client_classes, min(self.rng.randint(1, 3), len(client_classes)))
+                    for client_class in classes_to_add:
+                        client_class.servers.add(server)
 
-                # Store server with its intended role (None means standalone/no HA)
-                created_servers.append((server, template["role"]))
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {server.name} ({ip_address.address})")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {template['name']}: {e}"))
+            # Store server with its intended role (None means standalone/no HA)
+            created_servers.append((server, template["role"]))
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {server.name} ({ip_address.address})")
 
         return created_servers
 
@@ -1261,32 +1239,25 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create HookGroup: {config['name']}")
                 continue
 
-            try:
-                hook_group, created = HookGroup.objects.get_or_create(
-                    name=config["name"],
-                    defaults={"description": config["description"]},
-                )
+            hook_group, created = HookGroup.objects.get_or_create(
+                name=config["name"],
+                defaults={"description": config["description"]},
+            )
 
-                if created:
-                    self.tag_object(hook_group, demo_tag)
+            if created:
+                self.tag_object(hook_group, demo_tag)
 
-                    # Add standard hooks to the group
-                    for hook_name in config["hook_names"]:
-                        try:
-                            hook = Hook.objects.get(name=hook_name)
-                            hook_group.hooks.add(hook)
-                            self.stdout.write(f"    Added hook '{hook_name}' to '{config['name']}'")
-                        except Hook.DoesNotExist:
-                            self.stdout.write(self.style.WARNING(f"    Hook '{hook_name}' not found - skipping"))
+                # Add standard hooks to the group
+                for hook_name in config["hook_names"]:
+                    hook = Hook.objects.get(name=hook_name)
+                    hook_group.hooks.add(hook)
+                    self.stdout.write(f"    Added hook '{hook_name}' to '{config['name']}'")
 
-                    self.stdout.write(f"  Created: {hook_group.name}")
-                else:
-                    self.stdout.write(f"  Already exists: {hook_group.name}")
+                self.stdout.write(f"  Created: {hook_group.name}")
+            else:
+                self.stdout.write(f"  Already exists: {hook_group.name}")
 
-                created_groups.append(hook_group)
-
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create {config['name']}: {e}"))
+            created_groups.append(hook_group)
 
         # Assign first hook group to the first server (if any)
         if created_groups and servers and not dry_run:
@@ -1333,18 +1304,14 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would assign {server.name} to {ha_relationship.name} as {role}")
                 continue
 
-            try:
-                # Refresh server from DB to ensure ip_address is properly loaded
-                server.refresh_from_db()
-                server.ha_relationship = ha_relationship
-                server.ha_role = role
-                server.ha_address = str(server.ip_address.address.ip)
-                server.ha_port = 8080
-                server.ha_tls = False
-                server.save()
-                self.stdout.write(f"  Assigned {server.name} to {ha_relationship.name} as {role}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to assign {server.name} to HA: {e}"))
+            server.refresh_from_db()
+            server.ha_relationship = ha_relationship
+            server.ha_role = role
+            server.ha_address = str(server.ip_address.address.ip)
+            server.ha_port = 8080
+            server.ha_tls = False
+            server.save()
+            self.stdout.write(f"  Assigned {server.name} to {ha_relationship.name} as {role}")
 
     def create_dhcp_subnets(
         self, count, prefixes, servers_with_roles, option_data_list, client_classes, demo_tag, dry_run=False
@@ -1388,40 +1355,35 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create config for: {prefix}")
                 continue
 
-            try:
-                server = primary_servers[i % len(primary_servers)]
-                valid_lifetime = self.rng.choice([3600, 7200, 14400])
+            server = primary_servers[i % len(primary_servers)]
+            valid_lifetime = self.rng.choice([3600, 7200, 14400])
 
-                config, created = Subnet.objects.get_or_create(
-                    prefix=prefix,
-                    defaults={
-                        "server": server,
-                        "valid_lifetime": valid_lifetime,
-                        # A subnet refuses a max lifetime below its valid lifetime
-                        "max_lifetime": self.rng.choice([m for m in (7200, 14400, 28800) if m >= valid_lifetime]),
-                        "routers_option_offset": 1,
-                    },
-                )
+            config, created = Subnet.objects.get_or_create(
+                prefix=prefix,
+                defaults={
+                    "server": server,
+                    "valid_lifetime": valid_lifetime,
+                    # A subnet refuses a max lifetime below its valid lifetime
+                    "max_lifetime": self.rng.choice([m for m in (7200, 14400, 28800) if m >= valid_lifetime]),
+                    "routers_option_offset": 1,
+                },
+            )
 
-                # Add option data and client classes
-                if created:
-                    self.tag_object(config, demo_tag)
-                    if option_data_list:
-                        options_to_add = self.rng.sample(
-                            option_data_list, min(self.rng.randint(0, 2), len(option_data_list))
-                        )
-                        config.option_data.set(options_to_add)
-                    if client_classes:
-                        classes_to_add = self.rng.sample(
-                            client_classes, min(self.rng.randint(0, 2), len(client_classes))
-                        )
-                        config.evaluate_additional_classes.set(classes_to_add)
+            # Add option data and client classes
+            if created:
+                self.tag_object(config, demo_tag)
+                if option_data_list:
+                    options_to_add = self.rng.sample(
+                        option_data_list, min(self.rng.randint(0, 2), len(option_data_list))
+                    )
+                    config.option_data.set(options_to_add)
+                if client_classes:
+                    classes_to_add = self.rng.sample(client_classes, min(self.rng.randint(0, 2), len(client_classes)))
+                    config.evaluate_additional_classes.set(classes_to_add)
 
-                created_configs.append(config)
-                status = "Created" if created else "Already exists"
-                self.stdout.write(f"  {status}: {prefix} -> {config.server.name}")
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create config for {prefix}: {e}"))
+            created_configs.append(config)
+            status = "Created" if created else "Already exists"
+            self.stdout.write(f"  {status}: {prefix} -> {config.server.name}")
 
         return created_configs
 
@@ -1472,158 +1434,150 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [DRY-RUN] Would create IP ranges and pools for: {subnet}")
                 continue
 
-            try:
-                # Calculate pool boundaries within the prefix, leaving room for
-                # the router (.1) and some headroom at the top
-                network_addr = int(prefix_network.network)
-                broadcast_addr = int(prefix_network.broadcast)
-                usable_start = network_addr + 10  # Skip .0-.9 (network, router, static)
-                usable_end = broadcast_addr - 5  # Leave .251-.255 (broadcast, reserved)
-                usable_size = usable_end - usable_start
+            network_addr = int(prefix_network.network)
+            broadcast_addr = int(prefix_network.broadcast)
+            usable_start = network_addr + 10  # Skip .0-.9 (network, router, static)
+            usable_end = broadcast_addr - 5  # Leave .251-.255 (broadcast, reserved)
+            usable_size = usable_end - usable_start
 
-                if usable_size < 30:
-                    self.stdout.write(f"  Skipping {subnet}: not enough usable space for demo pools")
-                    continue
+            if usable_size < 30:
+                self.stdout.write(f"  Skipping {subnet}: not enough usable space for demo pools")
+                continue
 
-                # Split usable space into 2-3 pools with gaps between them
-                pool_count = 2 if usable_size < 100 else 3
-                pool_size = usable_size // (pool_count + 1)  # +1 for gaps
-                gap_size = max(5, pool_size // 4)
+            # Split usable space into 2-3 pools with gaps between them
+            pool_count = 2 if usable_size < 100 else 3
+            pool_size = usable_size // (pool_count + 1)  # +1 for gaps
+            gap_size = max(5, pool_size // 4)
 
-                ip_ranges = []
-                current_start = usable_start
-                for p_idx in range(pool_count):
-                    pool_end = min(current_start + pool_size - 1, usable_end)
-                    if pool_end <= current_start:
-                        break
+            ip_ranges = []
+            current_start = usable_start
+            for p_idx in range(pool_count):
+                pool_end = min(current_start + pool_size - 1, usable_end)
+                if pool_end <= current_start:
+                    break
 
-                    start_ip = netaddr.IPAddress(current_start)
-                    end_ip = netaddr.IPAddress(pool_end)
-                    prefix_len = prefix_network.prefixlen
+                start_ip = netaddr.IPAddress(current_start)
+                end_ip = netaddr.IPAddress(pool_end)
+                prefix_len = prefix_network.prefixlen
 
-                    ip_range, range_created = IPRange.objects.get_or_create(
-                        start_address=netaddr.IPNetwork(f"{start_ip}/{prefix_len}"),
-                        end_address=netaddr.IPNetwork(f"{end_ip}/{prefix_len}"),
-                        defaults={
-                            "description": f"Demo pool {p_idx + 1} for {subnet.prefix}",
-                        },
+                ip_range, range_created = IPRange.objects.get_or_create(
+                    start_address=netaddr.IPNetwork(f"{start_ip}/{prefix_len}"),
+                    end_address=netaddr.IPNetwork(f"{end_ip}/{prefix_len}"),
+                    defaults={
+                        "description": f"Demo pool {p_idx + 1} for {subnet.prefix}",
+                    },
+                )
+                if range_created:
+                    self.tag_object(ip_range, demo_tag)
+                ip_ranges.append(ip_range)
+                self.stdout.write(f"    Created IP Range: {str(start_ip)} - {str(end_ip)}")
+
+                current_start = pool_end + gap_size + 1
+
+            if not ip_ranges:
+                continue
+
+            # --- Pool configuration scenarios ---
+            # We demonstrate several patterns across the pools:
+            #
+            # Pool 0 (first pool): Restricted by a normal class (globally
+            #   evaluated, so no special subnet config needed).
+            #
+            # Pool 1 (second pool): Restricted by an only_in_additional_list
+            #   class — requires the parent subnet to list the class in
+            #   evaluate_additional_classes so KEA evaluates it before pool
+            #   selection. Also gets pool-level option data.
+            #
+            # Pool 2 (third pool, if exists): No restriction, but has
+            #   evaluate_additional_classes at pool level to trigger extra
+            #   class evaluation for clients in this pool.
+
+            for p_idx, ip_range in enumerate(ip_ranges):
+                pool_kwargs = {
+                    "subnet": subnet,
+                    "ip_range": ip_range,
+                }
+                pool_eval_classes = []
+                pool_description = ""
+
+                if p_idx == 0 and normal_classes:
+                    # Scenario 1: Normal class as pool restriction
+                    restricting_class = self.rng.choice(normal_classes)
+                    pool_kwargs["client_class"] = restricting_class
+                    pool_description = f"Restricted to '{restricting_class.name}' (globally evaluated class)"
+                    self.stdout.write(f"    Pool {p_idx + 1}: restricted by normal class '{restricting_class.name}'")
+
+                elif p_idx == 1 and only_additional_classes:
+                    # Scenario 2: only_in_additional_list class as pool restriction
+                    # Must add to subnet's evaluate_additional_classes first!
+                    restricting_class = self.rng.choice(only_additional_classes)
+                    pool_kwargs["client_class"] = restricting_class
+
+                    # Ensure the parent subnet evaluates this class
+                    subnet.evaluate_additional_classes.add(restricting_class)
+                    self.stdout.write(
+                        f"    Pool {p_idx + 1}: restricted by only-in-additional "
+                        f"class '{restricting_class.name}' "
+                        f"(added to subnet evaluate-additional-classes)"
                     )
-                    if range_created:
-                        self.tag_object(ip_range, demo_tag)
-                    ip_ranges.append(ip_range)
-                    self.stdout.write(f"    Created IP Range: {str(start_ip)} - {str(end_ip)}")
+                    pool_description = (
+                        f"Restricted to '{restricting_class.name}' "
+                        f"(only-in-additional-list — subnet triggers evaluation)"
+                    )
 
-                    current_start = pool_end + gap_size + 1
+                    # Also add pool-level option data
+                    if option_data_list:
+                        pool_opts = self.rng.sample(
+                            option_data_list,
+                            min(self.rng.randint(1, 2), len(option_data_list)),
+                        )
 
-                if not ip_ranges:
-                    continue
-
-                # --- Pool configuration scenarios ---
-                # We demonstrate several patterns across the pools:
-                #
-                # Pool 0 (first pool): Restricted by a normal class (globally
-                #   evaluated, so no special subnet config needed).
-                #
-                # Pool 1 (second pool): Restricted by an only_in_additional_list
-                #   class — requires the parent subnet to list the class in
-                #   evaluate_additional_classes so KEA evaluates it before pool
-                #   selection. Also gets pool-level option data.
-                #
-                # Pool 2 (third pool, if exists): No restriction, but has
-                #   evaluate_additional_classes at pool level to trigger extra
-                #   class evaluation for clients in this pool.
-
-                for p_idx, ip_range in enumerate(ip_ranges):
-                    pool_kwargs = {
-                        "subnet": subnet,
-                        "ip_range": ip_range,
-                    }
-                    pool_eval_classes = []
-                    pool_description = ""
-
-                    if p_idx == 0 and normal_classes:
-                        # Scenario 1: Normal class as pool restriction
-                        restricting_class = self.rng.choice(normal_classes)
-                        pool_kwargs["client_class"] = restricting_class
-                        pool_description = f"Restricted to '{restricting_class.name}' (globally evaluated class)"
+                elif p_idx == 2:
+                    # Scenario 3: No restriction, but pool-level evaluate-additional
+                    if only_additional_classes:
+                        pool_eval_classes = self.rng.sample(
+                            only_additional_classes,
+                            min(1, len(only_additional_classes)),
+                        )
+                        class_names = ", ".join(c.name for c in pool_eval_classes)
                         self.stdout.write(
-                            f"    Pool {p_idx + 1}: restricted by normal class '{restricting_class.name}'"
+                            f"    Pool {p_idx + 1}: no restriction, evaluate-additional classes: [{class_names}]"
                         )
-
-                    elif p_idx == 1 and only_additional_classes:
-                        # Scenario 2: only_in_additional_list class as pool restriction
-                        # Must add to subnet's evaluate_additional_classes first!
-                        restricting_class = self.rng.choice(only_additional_classes)
-                        pool_kwargs["client_class"] = restricting_class
-
-                        # Ensure the parent subnet evaluates this class
-                        subnet.evaluate_additional_classes.add(restricting_class)
-                        self.stdout.write(
-                            f"    Pool {p_idx + 1}: restricted by only-in-additional "
-                            f"class '{restricting_class.name}' "
-                            f"(added to subnet evaluate-additional-classes)"
-                        )
-                        pool_description = (
-                            f"Restricted to '{restricting_class.name}' "
-                            f"(only-in-additional-list — subnet triggers evaluation)"
-                        )
-
-                        # Also add pool-level option data
-                        if option_data_list:
-                            pool_opts = self.rng.sample(
-                                option_data_list,
-                                min(self.rng.randint(1, 2), len(option_data_list)),
-                            )
-
-                    elif p_idx == 2:
-                        # Scenario 3: No restriction, but pool-level evaluate-additional
-                        if only_additional_classes:
-                            pool_eval_classes = self.rng.sample(
-                                only_additional_classes,
-                                min(1, len(only_additional_classes)),
-                            )
-                            class_names = ", ".join(c.name for c in pool_eval_classes)
-                            self.stdout.write(
-                                f"    Pool {p_idx + 1}: no restriction, evaluate-additional classes: [{class_names}]"
-                            )
-                            pool_description = f"Open pool with additional class evaluation: {class_names}"
-                        else:
-                            pool_description = "Open pool (no restrictions)"
-                            self.stdout.write(f"    Pool {p_idx + 1}: open (no restrictions)")
+                        pool_description = f"Open pool with additional class evaluation: {class_names}"
                     else:
                         pool_description = "Open pool (no restrictions)"
                         self.stdout.write(f"    Pool {p_idx + 1}: open (no restrictions)")
+                else:
+                    pool_description = "Open pool (no restrictions)"
+                    self.stdout.write(f"    Pool {p_idx + 1}: open (no restrictions)")
 
-                    pool_kwargs["description"] = pool_description
+                pool_kwargs["description"] = pool_description
 
-                    subnet_pool, pool_created = SubnetPool.objects.get_or_create(
-                        subnet=subnet,
-                        ip_range=ip_range,
-                        defaults={k: v for k, v in pool_kwargs.items() if k not in ("subnet", "ip_range")},
-                    )
+                subnet_pool, pool_created = SubnetPool.objects.get_or_create(
+                    subnet=subnet,
+                    ip_range=ip_range,
+                    defaults={k: v for k, v in pool_kwargs.items() if k not in ("subnet", "ip_range")},
+                )
 
-                    if pool_created:
-                        self.tag_object(subnet_pool, demo_tag)
+                if pool_created:
+                    self.tag_object(subnet_pool, demo_tag)
 
-                        # Set evaluate_additional_classes M2M
-                        if pool_eval_classes:
-                            subnet_pool.evaluate_additional_classes.set(pool_eval_classes)
+                    # Set evaluate_additional_classes M2M
+                    if pool_eval_classes:
+                        subnet_pool.evaluate_additional_classes.set(pool_eval_classes)
 
-                        # Set pool-level option data for scenario 2
-                        if p_idx == 1 and option_data_list:
-                            pool_opts = self.rng.sample(
-                                option_data_list,
-                                min(self.rng.randint(1, 2), len(option_data_list)),
-                            )
-                            subnet_pool.option_data.set(pool_opts)
-                            self.stdout.write(f"      Added {len(pool_opts)} pool-level option data entries")
+                    # Set pool-level option data for scenario 2
+                    if p_idx == 1 and option_data_list:
+                        pool_opts = self.rng.sample(
+                            option_data_list,
+                            min(self.rng.randint(1, 2), len(option_data_list)),
+                        )
+                        subnet_pool.option_data.set(pool_opts)
+                        self.stdout.write(f"      Added {len(pool_opts)} pool-level option data entries")
 
-                    created_pools.append(subnet_pool)
+                created_pools.append(subnet_pool)
 
-                self.stdout.write(f"  Configured {len(ip_ranges)} pool(s) for {subnet}")
-
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"  Failed to create pools for {subnet}: {e}"))
+            self.stdout.write(f"  Configured {len(ip_ranges)} pool(s) for {subnet}")
 
         return created_pools
 
@@ -2232,14 +2186,11 @@ class Command(BaseCommand):
         self.stdout.write(f"  - DHCP Subnets: {config['dhcp_subnets']}")
         self.stdout.write("")
 
-        # One transaction: a run that fails half-way leaves nothing behind, and a dry run is
-        # rolled back as a whole (its prerequisites step still creates the demo tag, a cluster
-        # and the management prefix)
+        # One transaction: a run that fails half-way, on any error, leaves nothing behind, and a
+        # dry run is rolled back as a whole (its prerequisites step still creates the demo tag, a
+        # cluster and the management prefix)
         with transaction.atomic():
             self.generate(config, destination, clear=clear, dry_run=dry_run)
-            # A database error caught along the way aborts the transaction, and committing
-            # it would then save nothing without a word; a query here raises instead
-            Tag.objects.exists()
             if dry_run:
                 transaction.set_rollback(True)
         if dry_run:
