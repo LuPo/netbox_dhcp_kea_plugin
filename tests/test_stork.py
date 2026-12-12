@@ -1262,7 +1262,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: False if key == "enable_stork" else None,
         ):
             form = DHCPServerForm(instance=dhcp_server)
@@ -1275,7 +1275,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: True if key == "enable_stork" else None,
         ):
             form = DHCPServerForm(instance=dhcp_server)
@@ -1288,7 +1288,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerFilterForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: False if key == "enable_stork" else None,
         ):
             form = DHCPServerFilterForm()
@@ -1301,7 +1301,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerFilterForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: True if key == "enable_stork" else None,
         ):
             form = DHCPServerFilterForm()
@@ -1314,7 +1314,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerImportForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: False if key == "enable_stork" else None,
         ):
             form = DHCPServerImportForm()
@@ -1327,7 +1327,7 @@ class TestEnableStorkGating:
         from netbox_dhcp_kea_plugin.forms import DHCPServerImportForm
 
         with patch(
-            "netbox_dhcp_kea_plugin.forms.get_plugin_config",
+            "netbox_dhcp_kea_plugin.forms.servers.get_plugin_config",
             side_effect=lambda plugin, key: True if key == "enable_stork" else None,
         ):
             form = DHCPServerImportForm()

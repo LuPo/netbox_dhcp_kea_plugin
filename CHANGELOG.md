@@ -23,8 +23,10 @@ Client classes are now listed by name, except that a class comes after the class
 ### Development — a snapshot of the demo data's rendered configuration
 `tests/test_demo_config_snapshot.py` generates the demo data with a fixed seed and compares each server's rendered configuration with the files in `tests/snapshots/demo_data/`. A change to how the plugin renders a configuration now shows in the pull request's diff; `make snapshots` rewrites the files after an intended change.
 
-### Development — `models.py` is a package
+### Development — `models.py`, `forms.py` and `views.py` are packages
 The 6100-line `models.py` is now `models/`, one module per area: `servers`, `subnets`, `client_classes`, `options`, `hooks`, `ha`, `stork` and `ddns`, plus `common` for shared validation and `defaults` for the field defaults read from `model_defaults`. The code moved unchanged and needs no migration. `netbox_dhcp_kea_plugin.models` still exports every model and helper, so existing imports, and the migrations that refer to the default functions, keep working. A test that patches a name in a model's module has to patch it in the new module, e.g. `netbox_dhcp_kea_plugin.models.subnets.ContentType`.
+
+`forms.py` and `views.py` are split the same way, into `forms/` and `views/`. The forms are now grouped by model rather than by kind (import, edit, filter), and `netbox_dhcp_kea_plugin.forms` still exports every form. `netbox_dhcp_kea_plugin.views` imports its modules, which registers every view as before; the registered views and the URLs come out the same and in the same order.
 
 ### Development — formatted and linted, and CI checks it
 - The code is formatted with `ruff format` and passes `ruff check`. The formatting is one commit, listed in `.git-blame-ignore-revs`.

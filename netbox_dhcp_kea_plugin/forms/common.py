@@ -1,0 +1,134 @@
+"""Widgets and validation shared by several forms."""
+
+from django import forms
+from django.core.exceptions import ValidationError
+from django.utils.safestring import mark_safe
+
+
+class BootstrapCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
+    """
+    A CheckboxSelectMultiple widget styled for Bootstrap 5.
+    Renders checkboxes with proper form-check and form-check-input classes.
+    """
+
+    def __init__(self, attrs=None, disabled=False):
+        super().__init__(attrs)
+        self.disabled = disabled
+
+    def render(self, name, value, attrs=None, renderer=None):
+        if value is None:
+            value = []
+        if attrs is None:
+            attrs = {}
+        # Check for disabled in both widget attribute and attrs dict
+        is_disabled = self.disabled or attrs.get("disabled", False)
+        html = []
+        for i, (option_value, option_label) in enumerate(self.choices):
+            option_id = f"{attrs.get('id', name)}_{i}"
+            checked = "checked" if str(option_value) in [str(v) for v in value] else ""
+            disabled_attr = "disabled" if is_disabled else ""
+            html.append(
+                f'<div class="form-check">'
+                f'<input class="form-check-input" type="checkbox" name="{name}" '
+                f'value="{option_value}" id="{option_id}" {checked} {disabled_attr}>'
+                f'<label class="form-check-label" for="{option_id}">{option_label}</label>'
+                f"</div>"
+            )
+        return mark_safe("\n".join(html))
+
+
+def validate_unique_option_data_space_code(option_data):
+    """
+    Validate that no two option data entries have the same space and code.
+
+    Args:
+        option_data: QuerySet or list of OptionData instances
+
+    Raises:
+        ValidationError: If duplicate space/code combinations are found
+    """
+    if not option_data:
+        return
+
+    # Track (space, code) combinations to detect duplicates
+    seen = {}
+    duplicates = []
+
+    for opt in option_data:
+        # Determine the effective space
+        if opt.vendor_option_space:
+            space = opt.vendor_option_space.name
+        else:
+            space = opt.option_space
+
+        code = opt.code
+        key = (space, code)
+
+        if key in seen:
+            duplicates.append(f"'{opt.distinctive_name}' and '{seen[key]}' both use space '{space}' with code {code}")
+        else:
+            seen[key] = opt.distinctive_name
+
+    if duplicates:
+        raise ValidationError(
+            "Cannot assign multiple option data with the same space and code: " + "; ".join(duplicates)
+        )
+
+
+def redirect_servers_to_ha_primary(servers):
+    """
+    Replace non-primary HA members with their relationship's primary.
+
+    HA members take their client classes from the primary, so that is where an assignment
+    has to land. A member of a relationship with no primary is kept: with nothing to inherit
+    from, the configuration generator uses the server's own classes.
+
+    Args:
+        servers: Iterable of DHCPServer instances
+
+    Returns:
+        tuple: (servers to assign, names of the servers that were replaced, names of the primaries used)
+    """
+    actual_servers = []
+    redirected_names = []
+    primary_names = []
+
+    for server in servers:
+        primary = None
+        if server.ha_relationship and not server.is_ha_primary():
+            primary = server.get_ha_primary()
+
+        target = primary or server
+        if target not in actual_servers:
+            actual_servers.append(target)
+
+        if primary:
+            redirected_names.append(server.name)
+            if primary.name not in primary_names:
+                primary_names.append(primary.name)
+
+    return actual_servers, redirected_names, primary_names
+
+
+# Credential fields that are not *this user's* login. A text field next to a
+# password field reads as a login form, so browsers and password managers offer
+# to fill or "suggest a strong password" for it — which is how a generated
+# string once landed in the HA basic-auth *user* field and stopped a server
+# from starting. autocomplete is the hint browsers honour; the data-* ones are
+# for managers that apply their own heuristics on top.
+_NOT_A_LOGIN = {
+    "data-1p-ignore": "true",  # 1Password
+    "data-lpignore": "true",  # LastPass
+    "data-bwignore": "true",  # Bitwarden
+    "data-form-type": "other",  # Dashlane
+}
+
+
+def _secret_text_input():
+    return forms.TextInput(attrs={"autocomplete": "off", **_NOT_A_LOGIN})
+
+
+def _secret_password_input():
+    # "new-password" also stops the browser pairing a neighbouring text field
+    # as the username for this one.
+    return forms.PasswordInput(render_value=True, attrs={"autocomplete": "new-password", **_NOT_A_LOGIN})
