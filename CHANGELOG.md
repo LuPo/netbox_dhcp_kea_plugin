@@ -36,6 +36,9 @@ A server's `client-classes` and `option-def` came out in an order that followed 
 
 Client classes are now listed by name, except that a class comes after the classes its test uses with `member()`. Option definitions are sorted by space and code. Expect a one-time reordering of both in every server's configuration.
 
+### Fixed — a standard option definition's page showed Edit and Delete
+A standard option definition can't be changed or deleted, but its page showed both buttons, which only led to a refusal message. The template meant to hide them overrode a block NetBox's object page no longer has. The view now leaves the buttons out, and the page keeps its read-only badge.
+
 ### Added — `generate_kea_demo_data --seed`
 `--seed N` makes the command's random choices (lifetimes, which options and classes go on which subnet and pool) the same on every run, so the same seed on an empty database creates the same demo data.
 

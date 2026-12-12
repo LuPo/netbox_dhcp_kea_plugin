@@ -5,6 +5,7 @@ from django.db.models import Count
 from django.shortcuts import redirect
 from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
+from netbox.object_actions import DeleteObject, EditObject
 from netbox.ui import layout
 from netbox.ui.actions import AddObject
 from netbox.ui.panels import ObjectsTablePanel, TemplatePanel
@@ -90,7 +91,7 @@ class VendorOptionSpaceImportView(generic.BulkImportView):
 @register_model_view(models.OptionDefinition)
 class OptionDefinitionView(generic.ObjectView):
     queryset = models.OptionDefinition.objects.select_related("vendor_option_space")
-    # Extends generic/object.html only to make standard options read-only.
+    # Extends generic/object.html only for the read-only badge of standard options.
     template_name = "netbox_dhcp_kea_plugin/optiondefinition.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -122,6 +123,14 @@ class OptionDefinitionView(generic.ObjectView):
             ),
         ],
     )
+
+    def get_permitted_actions(self, user, model=None):
+        # No Edit or Delete on a standard option: its edit and delete views refuse it anyway.
+        # ObjectView passes the definition being viewed as the model.
+        actions = super().get_permitted_actions(user, model=model)
+        if isinstance(model, models.OptionDefinition) and model.is_standard:
+            actions = [action for action in actions if action not in (EditObject, DeleteObject)]
+        return actions
 
 
 @register_model_view(models.OptionDefinition, "list", path="", detail=False)
