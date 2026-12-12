@@ -200,37 +200,8 @@ class SubnetForm(NetBoxModelForm):
             )
         return prefix
 
-    def clean(self):
-        super().clean()
-        client_class = self.cleaned_data.get("client_class")
-        evaluate_additional = self.cleaned_data.get("evaluate_additional_classes")
-
-        # Validate client_class not in evaluate_additional_classes
-        if client_class and evaluate_additional:
-            if client_class in evaluate_additional:
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
-
-        # Validate that a restricting client_class with only_in_additional_list=True
-        # is not used at subnet level. KEA evaluates client-class restrictions AFTER
-        # global class evaluation. Classes with only-in-additional-list are skipped
-        # during global evaluation and there is no higher scope that could list them
-        # in evaluate-additional-classes, so no client would ever match — making the
-        # subnet permanently unreachable.
-        if client_class and client_class.only_in_additional_list:
-            raise ValidationError(
-                {
-                    "client_class": f"Client class '{client_class.name}' has 'only in additional list' enabled. "
-                    "It will not be evaluated globally by KEA, and there is no higher scope that can "
-                    "trigger its evaluation via evaluate-additional-classes. No client will ever match "
-                    "this class, making the subnet permanently unreachable. Either disable "
-                    "'only in additional list' on the class, or use a different restricting class."
-                }
-            )
+    # The client class rules are in Subnet.clean(), which the API and CSV import
+    # reach too. It sees the classes this form is about to save (_m2m_values).
 
     def clean_server(self):
         """Redirect non-primary HA servers to their primary.
@@ -417,49 +388,8 @@ class SubnetPoolForm(NetBoxModelForm):
         validate_unique_option_data_space_code(option_data)
         return option_data
 
-    def clean(self):
-        super().clean()
-        subnet = self.cleaned_data.get("subnet")
-        ip_range = self.cleaned_data.get("ip_range")
-        client_class = self.cleaned_data.get("client_class")
-        evaluate_additional = self.cleaned_data.get("evaluate_additional_classes")
-
-        # Validate IP range belongs to subnet's prefix
-        if subnet and ip_range:
-            child_range_ids = set(subnet.prefix.get_child_ranges().values_list("pk", flat=True))
-            if ip_range.pk not in child_range_ids:
-                raise ValidationError({"ip_range": "The selected IP range must be a child of this subnet's prefix."})
-
-        # Validate client_class not in evaluate_additional_classes
-        if client_class and evaluate_additional:
-            if client_class in evaluate_additional:
-                raise ValidationError(
-                    {
-                        "client_class": "The restricting client class should not also appear in "
-                        "evaluate-additional-classes."
-                    }
-                )
-
-        # Validate that a restricting client_class with only_in_additional_list=True
-        # is reachable. At pool level, KEA checks client-class AFTER evaluating the
-        # subnet's evaluate-additional-classes. So an only-in-additional-list class
-        # used as pool restriction is valid ONLY if the parent subnet explicitly lists
-        # it in evaluate_additional_classes (triggering its evaluation before pool
-        # selection). Without that, KEA never evaluates the class and no client can
-        # obtain addresses from the pool.
-        if client_class and subnet and client_class.only_in_additional_list:
-            subnet_evaluates_class = subnet.evaluate_additional_classes.filter(pk=client_class.pk).exists()
-            if not subnet_evaluates_class:
-                raise ValidationError(
-                    {
-                        "client_class": f"Client class '{client_class.name}' has 'only in additional list' enabled. "
-                        "KEA will not evaluate it globally. For a pool-level restriction to work, the "
-                        "parent subnet must list this class in its 'evaluate additional classes' so that "
-                        "KEA evaluates it before pool selection. Either add the class to the subnet's "
-                        "evaluate-additional-classes, disable 'only in additional list' on the class, "
-                        "or use a different restricting class for this pool."
-                    }
-                )
+    # The range and client class rules are in SubnetPool.clean(), which the API and
+    # CSV import reach too. It sees the classes this form is about to save (_m2m_values).
 
 
 class SubnetPoolFilterForm(NetBoxModelFilterSetForm):
