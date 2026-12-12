@@ -725,8 +725,8 @@ class DHCPServerDDNSPanel(AttributesPanel):
     title = _("DDNS")
 
     effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_ha_owns_ddns, label=_("D2 Daemon"))
-    ddns_enable_updates = InheritedFromHAAttr(
-        "ddns_enable_updates", inherited=_ha_owns_ddns, is_boolean=True, label=_("Updates Enabled")
+    effective_ddns_enable_updates = InheritedFromHAAttr(
+        "effective_ddns_enable_updates", inherited=_ha_owns_ddns, is_boolean=True, label=_("Updates Enabled")
     )
     effective_ddns_policy = InheritedFromHAAttr(
         "effective_ddns_policy",

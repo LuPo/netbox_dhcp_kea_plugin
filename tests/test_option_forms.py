@@ -58,6 +58,15 @@ def test_edit_form_takes_a_standard_code_in_a_vendor_space(standard_definition, 
     assert form.is_valid(), form.errors
 
 
+def test_edit_form_refuses_a_code_kea_defines_itself(vendor_option_space):
+    """Kea sets option 53, the message type, itself: no standard definition here, and no custom one."""
+    form = definition_form(code=53)
+
+    assert not form.is_valid()
+    assert "Kea defines dhcp4 option 53 itself" in str(form.non_field_errors())
+    assert definition_form(code=53, vendor_option_space=vendor_option_space.pk).is_valid()
+
+
 def test_edit_form_offers_record_types_only_for_a_record():
     assert "record_types" not in definition_form().fields
     assert "record_types" in definition_form(option_type="record").fields
@@ -105,6 +114,25 @@ def test_import_refuses_a_standard_code(standard_definition, columns):
 
     assert not form.is_valid()
     assert "is a standard DHCP option (standard-test-option)" in str(form.non_field_errors())
+
+
+def test_import_refuses_a_code_kea_defines_itself():
+    form = OptionDefinitionImportForm(data={"name": "client-fqdn", "code": 81, "option_type": "string"})
+
+    assert not form.is_valid()
+    assert "Kea defines dhcp4 option 81 itself" in str(form.non_field_errors())
+
+
+def test_import_update_without_a_code_column_reports_a_code_kea_defines(vendor_option_space):
+    """An earlier definition on such a code, updated by a row without the code column."""
+    existing = OptionDefinition.objects.create(name="old-82", code=82, option_type="string", option_space="dhcp4")
+    data = {"id": existing.pk, "description": "updated"}
+    form = OptionDefinitionImportForm(data=data, instance=existing)
+    for name in [name for name in form.fields if name not in data]:
+        del form.fields[name]
+
+    assert not form.is_valid()
+    assert "Kea defines dhcp4 option 82 itself" in str(form.non_field_errors())
 
 
 def test_import_update_keeps_the_vendor_space_its_row_leaves_out(standard_definition, vendor_option_space):

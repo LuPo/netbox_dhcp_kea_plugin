@@ -164,3 +164,23 @@ def test_dhcpserver_to_kea_dict_uses_ha_ddns_policy(dhcp_server_factory, ha_rela
 
     dhcp4 = server.to_kea_dict().get("Dhcp4", {})
     assert dhcp4.get("ddns-qualifying-suffix") == "ha.example.com"
+
+
+def test_the_ddns_panel_shows_the_relationships_enable_updates(dhcp_server_factory, ha_relationship, d2_a, d2_b):
+    """The badge says the value comes from the relationship, so the value shown has to be the relationship's."""
+    from netbox_dhcp_kea_plugin.ui.panels import DHCPServerDDNSPanel
+
+    server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
+    server.d2_daemon = d2_a
+    server.ddns_enable_updates = True
+    server.save()
+    ha_relationship.d2_daemon = d2_b
+    ha_relationship.ddns_enable_updates = False
+    ha_relationship.save()
+    server.refresh_from_db()
+
+    html = DHCPServerDDNSPanel._attrs["effective_ddns_enable_updates"].render(server, {})
+
+    assert "inherited from HA relationship" in html
+    assert "mdi-close-thick" in html
+    assert "mdi-check-bold" not in html

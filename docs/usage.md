@@ -258,6 +258,7 @@ The binding is a soft reference rather than a database foreign key, so the integ
 
     - The **record picker only offers records in those zones**, so you cannot pick a name that would then be refused. If no zone matches, the picker is empty rather than full of unusable choices.
     - A `pki_fqdn` outside them is **rejected at save time**, with an error naming the zones and pointing at the setting. That covers the API, imports and scripts, which have no picker.
+    - A zone matches by whole labels: `kea-a.pki.example.net` is in `pki.example.net`, `kea-a.evilpki.example.net` is not.
 
     Adding a zone to your CA means adding it here too.
 
@@ -367,7 +368,8 @@ from the lease time.
 
     For the same reason the option definitions shipped here deliberately exclude codes
     **50, 51, 53, 55, 58, 59** and **61** — the protocol machinery. They cannot be set as
-    option data, and should not be.
+    option data, and should not be. Kea defines them itself and refuses another definition,
+    so a custom dhcp4 definition on one of them is refused too.
 
 ### `decline_probation_period` on DHCPServer
 
@@ -702,7 +704,7 @@ A list replaces the stored one: send `[]` to clear it, leave the field out to ke
 
 The rules of the forms apply, and a refused write answers `400` with the reason on the field:
 
-- **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option. Standard definitions (`is_standard: true`) cannot be changed or deleted.
+- **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option, or of a dhcp4 option Kea defines itself without a standard definition here, such as 53 or 82. Standard definitions (`is_standard: true`) cannot be changed or deleted.
 - **Hook** — a standard hook (`is_standard: true`) changes only its `parameters` and tags, and cannot be deleted. `is_standard` is read-only.
 - **Option data value** — `definition` is required on create, and `vendor_option_space` has to be the definition's. `data` is read back as it goes into the Kea configuration: for option data with IP sources or record fields that is the value assembled from those, and a write that would change it is refused.
 - **IP sources** — `object_type` is `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The definition has to be an IP address type, or a record with an address field whose other fields are set in the UI; one that is not an array takes one source. Every source has to give addresses of the option's family (IPv4 or IPv6), a CNAME by what it resolves to.

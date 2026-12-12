@@ -175,6 +175,22 @@ def test_definition_cannot_reuse_a_standard_option_code(api_client, standard_def
     assert "already a standard DHCP option" in resp.json()["code"][0]
 
 
+@pytest.mark.parametrize("code", [53, 82])
+def test_definition_cannot_take_a_code_kea_defines_itself(api_client, vendor_option_space, code):
+    """Kea defines these dhcp4 options without a standard definition here, and refuses another one."""
+    payload = {"name": "my-option", "code": code, "option_type": "string"}
+
+    resp = api_client.post(reverse(DEFINITION_LIST_URL), payload, format="json")
+    assert resp.status_code == 400, resp.content
+    assert f"Kea defines dhcp4 option {code} itself" in resp.content.decode()
+
+    # Inside a vendor option space the code is free
+    resp = api_client.post(
+        reverse(DEFINITION_LIST_URL), {**payload, "vendor_option_space": vendor_option_space.pk}, format="json"
+    )
+    assert resp.status_code == 201, resp.content
+
+
 # --- Option data --------------------------------------------------------------------------
 
 
