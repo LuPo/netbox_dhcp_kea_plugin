@@ -1,0 +1,1183 @@
+"""Subnets, their pools and static reservations."""
+
+import dataclasses
+
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.urls import reverse
+from ipam.models import IPAddress, IPRange, Prefix
+from netbox.models import NetBoxModel
+
+from .client_classes import ClientClass
+from .common import (
+    validate_classes_assigned_to_server,
+    validate_lease_timers,
+    validate_restricting_class_not_additional,
+    validate_user_context,
+)
+from .defaults import get_default_max_lifetime, get_default_reservations_only, get_default_valid_lifetime
+from .options import OptionData
+from .servers import DHCPServer
+
+
+@dataclasses.dataclass
+class PoolEntry:
+    """One DHCP pool on a subnet.
+
+    ``pool_range`` is the emitted "start - end" range. ``configured`` is True
+    when an operator has attached a :class:`SubnetPool` config to the backing
+    IP Range (then ``ip_range`` and ``subnet_pool`` are set); for computed
+    pools (no IP Range defined) it is False and both are ``None``.
+    """
+
+    pool_range: str
+    configured: bool
+    ip_range: object = None
+    subnet_pool: object = None
+
+
+class Subnet(NetBoxModel):
+    """KEA subnet configuration linked to NetBox Prefixes"""
+
+    prefix = models.OneToOneField(Prefix, on_delete=models.CASCADE, related_name="dhcp_config")
+    server = models.ForeignKey(DHCPServer, on_delete=models.PROTECT, related_name="subnet_items")
+    renew_timer = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
+    )
+    rebind_timer = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
+    )
+    user_context = models.JSONField(
+        null=True,
+        blank=True,
+        help_text=(
+            'Arbitrary JSON object attached to the subnet as "user-context". Some hook '
+            "libraries read it for configuration — libdhcp_limits.so takes per-subnet "
+            'limits from here, e.g. {"limits": {"address-limit": 50}}.'
+        ),
+    )
+    option_data = models.ManyToManyField(
+        OptionData,
+        blank=True,
+        related_name="subnet_items",
+        help_text="Option data for this subnet",
+    )
+    client_class = models.ForeignKey(
+        ClientClass,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subnet_restrictions",
+        help_text="Client class that restricts which clients can use this subnet (KEA client-class)",
+    )
+    evaluate_additional_classes = models.ManyToManyField(
+        ClientClass,
+        blank=True,
+        related_name="subnet_evaluations",
+        help_text="Additional client classes to evaluate for clients in this subnet (KEA evaluate-additional-classes)",
+    )
+    valid_lifetime = models.PositiveIntegerField(
+        default=get_default_valid_lifetime, help_text="Lease valid lifetime in seconds"
+    )
+    max_lifetime = models.PositiveIntegerField(
+        default=get_default_max_lifetime, help_text="Maximum lease lifetime in seconds"
+    )
+    routers_option_offset = models.PositiveIntegerField(
+        default=1,
+        help_text="Offset from network address for router IP (e.g., 1 for .1, 254 for .254 in a /24). Set to 0 to disable routers option.",
+    )
+
+    # KEA reservation mode flags (per-subnet overrides, None = inherit from server)
+    reservations_global = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name="Reservations Global",
+        help_text="Look for host reservations in the global scope. Leave blank to inherit from server.",
+    )
+    reservations_in_subnet = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name="Reservations In-Subnet",
+        help_text="Look for host reservations within this subnet. Leave blank to inherit from server.",
+    )
+    reservations_out_of_pool = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name="Reservations Out-of-Pool",
+        help_text="Exclude reserved addresses from dynamic pool allocation. Leave blank to inherit from server.",
+    )
+    reservations_only = models.BooleanField(
+        default=get_default_reservations_only,
+        verbose_name="Reservations Only",
+        help_text="Disable dynamic pool allocation — only reserved hosts will receive an IP from this subnet",
+    )
+    auto_reservations = models.BooleanField(
+        default=True,
+        verbose_name="Auto Reservations",
+        help_text=(
+            "Derive host reservations from device/VM primary and OOB IPs in this subnet's prefix. "
+            "Disable to emit only the subnet's explicit Static Reservations."
+        ),
+    )
+    ddns_policy = models.ForeignKey(
+        "DDNSPolicy",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subnets",
+        help_text="Subnet-level DDNS policy overrides (ddns-* tunables)",
+    )
+
+    class Meta:
+        ordering = ("prefix",)
+        verbose_name = "Subnet"
+        verbose_name_plural = "Subnets"
+
+    def __str__(self):
+        return str(self.prefix)
+
+    def get_absolute_url(self):
+        return reverse("plugins:netbox_dhcp_kea_plugin:subnet", args=[self.pk])
+
+    PREFIX_TAKEN_MESSAGE = (
+        "{prefix} is already a DHCP subnet on {server} (subnet ID {pk}). A prefix can belong to one DHCP "
+        "subnet only. Edit that subnet to move it to another server, or delete it first."
+    )
+
+    def subnet_holding_prefix(self, prefix):
+        """The other Subnet already serving ``prefix``, or None."""
+        return Subnet.objects.filter(prefix=prefix).exclude(pk=self.pk).select_related("server").first()
+
+    def unique_error_message(self, model_class, unique_check):
+        """Name the server holding the prefix instead of Django's generic message.
+
+        Reached through the REST API and CSV import. The edit form checks first
+        in SubnetForm.clean_prefix() and links the existing subnet.
+        """
+        if model_class is Subnet and tuple(unique_check) == ("prefix",) and self.prefix_id:
+            existing = self.subnet_holding_prefix(self.prefix_id)
+            if existing is not None:
+                return ValidationError(
+                    self.PREFIX_TAKEN_MESSAGE.format(
+                        prefix=existing.prefix,
+                        server=existing.server.name if existing.server_id else "no server",
+                        pk=existing.pk,
+                    ),
+                    code="unique",
+                )
+        return super().unique_error_message(model_class, unique_check)
+
+    def get_effective_reservation_flag(self, field_name):
+        """Return the effective value of a reservation flag.
+
+        If the subnet has an explicit value (True/False), return it.
+        If None, inherit from the parent DHCPServer.
+        """
+        value = getattr(self, field_name)
+        if value is not None:
+            return value
+        return getattr(self.server, field_name)
+
+    @property
+    def effective_reservations_global(self):
+        return self.get_effective_reservation_flag("reservations_global")
+
+    @property
+    def effective_reservations_in_subnet(self):
+        return self.get_effective_reservation_flag("reservations_in_subnet")
+
+    @property
+    def effective_reservations_out_of_pool(self):
+        return self.get_effective_reservation_flag("reservations_out_of_pool")
+
+    def get_relay_config(self):
+        """Return the DHCP relay config for this subnet's server, or None.
+
+        Shape: ``{"server": {"name"}, "relay_targets": [ip, ...]}``.
+        Single source of truth for the REST serializer extension, the
+        ``relay-config`` API actions, and any future consumers.
+        """
+        server = self.server
+        if server is None:
+            return None
+        return {
+            "server": {
+                "name": server.name,
+            },
+            "relay_targets": server.relay_targets,
+        }
+
+    def clean(self):
+        super().clean()
+        validate_user_context(self.user_context)
+        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
+
+        if self.max_lifetime < self.valid_lifetime:
+            raise ValidationError({"valid_lifetime": "Valid lifetime cannot be greater than max lifetime."})
+
+        # Validate routers_option_offset is within prefix range
+        if self.routers_option_offset and self.prefix_id:  # type: ignore[attr-defined]
+            import netaddr
+
+            prefix = self.prefix.prefix
+            if isinstance(prefix, str):
+                prefix = netaddr.IPNetwork(prefix)
+            max_offset = prefix.size - 2  # Exclude network and broadcast
+            if self.routers_option_offset > max_offset:
+                raise ValidationError(
+                    {"routers_option_offset": f"Offset must be between 0 and {max_offset} for this prefix."}
+                )
+
+        # Validate that a restricting client_class with only_in_additional_list=True
+        # is not used at subnet level. KEA evaluates client-class restrictions AFTER
+        # global class evaluation. Classes with only-in-additional-list are skipped
+        # during global evaluation and there is no higher scope that could list them
+        # in evaluate-additional-classes, so no client would ever match — making the
+        # subnet permanently unreachable.
+        if self.client_class_id:  # type: ignore[attr-defined]
+            # Need to fetch the related object if not already loaded
+            cc = self.client_class
+            if cc and cc.only_in_additional_list:
+                raise ValidationError(
+                    {
+                        "client_class": f"Client class '{cc.name}' has 'only in additional list' enabled. "
+                        "It will not be evaluated globally by KEA, and there is no higher scope that can "
+                        "trigger its evaluation via evaluate-additional-classes. No client will ever match "
+                        "this class, making the subnet permanently unreachable. Either disable "
+                        "'only in additional list' on the class, or use a different restricting class."
+                    }
+                )
+
+        validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.server if self.server_id else None)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def get_router_ip(self):
+        """Calculate the router IP address based on routers_option_offset.
+
+        Returns:
+            str: The router IP address, or None if routers_option_offset is 0.
+        """
+        if not self.routers_option_offset:
+            return None
+
+        prefix = self.prefix.prefix
+        if isinstance(prefix, str):
+            # Same guard clean() already applies: the field only comes back as an
+            # IPNetwork once it has round-tripped through the database, and this
+            # is reachable from to_kea_dict() before that happens.
+            import netaddr
+
+            prefix = netaddr.IPNetwork(prefix)
+        return str(prefix.network + self.routers_option_offset)
+
+    def get_pools(self):
+        """Calculate DHCP pools based on NetBox IP ranges or available IPs.
+
+        Returns an empty list when ``reservations_only`` is enabled, so KEA
+        will only serve reserved hosts from this subnet.
+
+        Priority:
+        1. If the prefix has IPRanges that are NOT mark_utilized, use those ranges
+        2. Otherwise, calculate pools from the prefix address space:
+           - When ``reservations_out_of_pool`` is True: use only unassigned IPs
+             (``prefix.get_available_ips()``) so reserved addresses are excluded.
+           - When ``reservations_out_of_pool`` is False: use the full usable range
+             (network+1 to broadcast-1, or the entire range when ``prefix.is_pool``
+             is True) excluding only the gateway (``routers_option_offset``).
+             KEA handles reservation/pool overlap at runtime.
+
+        When IP ranges are used, any associated SubnetPool configuration
+        (client class, evaluate-additional-classes, option-data) is merged
+        into the pool dictionary.
+
+        Returns:
+            list: List of pool dictionaries with 'pool' key containing
+                  "start - end" format and optional KEA pool-level config.
+        """
+        if self.reservations_only:
+            return []
+
+        import netaddr
+
+        pools = []
+
+        # Use prefix's built-in method to get child ranges
+        ip_ranges = self.prefix.get_child_ranges().filter(mark_utilized=False)
+
+        if ip_ranges.exists():
+            # Pre-fetch SubnetPool configs for these ranges in one query
+            pool_configs = {
+                sp.ip_range_id: sp  # type: ignore[attr-defined]
+                for sp in SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
+                .select_related("client_class")
+                .prefetch_related("evaluate_additional_classes", "option_data")
+            }
+
+            # Use IPRanges as pools
+            for ip_range in ip_ranges:
+                # Extract IP without mask for pool range
+                start_ip = str(ip_range.start_address).split("/")[0]
+                end_ip = str(ip_range.end_address).split("/")[0]
+                pool_dict = {"pool": f"{start_ip} - {end_ip}"}
+
+                # Merge SubnetPool configuration if it exists
+                subnet_pool = pool_configs.get(ip_range.pk)
+                if subnet_pool:
+                    subnet_pool.apply_to_pool_dict(pool_dict)
+
+                pools.append(pool_dict)
+        elif self.effective_reservations_out_of_pool:
+            # Exclude reserved (assigned) IPs from pools — use only available IPs
+            available_ips = self.prefix.get_available_ips()
+
+            # Also exclude the gateway IP from the available set
+            gateway_offset = self.routers_option_offset
+            if gateway_offset:
+                prefix_net = self.prefix.prefix
+                if isinstance(prefix_net, str):
+                    prefix_net = netaddr.IPNetwork(prefix_net)
+                gateway_ip = netaddr.IPAddress(prefix_net.network.value + gateway_offset)
+                available_ips = available_ips - netaddr.IPSet([gateway_ip])
+
+            # Get all CIDRs and merge contiguous ranges
+            cidrs = list(available_ips.iter_cidrs())
+            if not cidrs:
+                return pools
+
+            cidrs.sort(key=lambda c: c.first)
+
+            # Merge contiguous ranges
+            current_start = cidrs[0].first
+            current_end = cidrs[0].last
+
+            for cidr in cidrs[1:]:
+                if cidr.first == current_end + 1:
+                    current_end = cidr.last
+                else:
+                    first_ip = netaddr.IPAddress(current_start)
+                    last_ip = netaddr.IPAddress(current_end)
+                    pools.append({"pool": f"{first_ip} - {last_ip}"})
+                    current_start = cidr.first
+                    current_end = cidr.last
+
+            first_ip = netaddr.IPAddress(current_start)
+            last_ip = netaddr.IPAddress(current_end)
+            pools.append({"pool": f"{first_ip} - {last_ip}"})
+        else:
+            # Full usable range — KEA handles reservation/pool overlap at runtime
+            prefix = self.prefix.prefix
+            if isinstance(prefix, str):
+                prefix = netaddr.IPNetwork(prefix)
+
+            if self.prefix.is_pool:
+                # is_pool: all addresses are usable (including network/broadcast)
+                pool_start = prefix.first
+                pool_end = prefix.last
+            else:
+                # Standard: exclude network and broadcast addresses
+                pool_start = prefix.first + 1
+                pool_end = prefix.last - 1
+
+            if pool_start > pool_end:
+                return pools
+
+            # Exclude the gateway IP by splitting the range around it
+            gateway_offset = self.routers_option_offset
+            if gateway_offset:
+                gateway_int = prefix.network.value + gateway_offset
+                if pool_start <= gateway_int <= pool_end:
+                    # Range before gateway
+                    if gateway_int > pool_start:
+                        pools.append(
+                            {"pool": f"{netaddr.IPAddress(pool_start)} - {netaddr.IPAddress(gateway_int - 1)}"}
+                        )
+                    # Range after gateway
+                    if gateway_int < pool_end:
+                        pools.append({"pool": f"{netaddr.IPAddress(gateway_int + 1)} - {netaddr.IPAddress(pool_end)}"})
+                else:
+                    # Gateway outside range, use full range
+                    pools.append({"pool": f"{netaddr.IPAddress(pool_start)} - {netaddr.IPAddress(pool_end)}"})
+            else:
+                # No gateway configured
+                pools.append({"pool": f"{netaddr.IPAddress(pool_start)} - {netaddr.IPAddress(pool_end)}"})
+
+        return pools
+
+    def get_out_of_pool_available_ips(self):
+        """Addresses available for a static reservation on this subnet.
+
+        Starts from the prefix's available IPs (already excluding used IPs and
+        network/broadcast). The dynamic pool only *constrains* reservations
+        when out-of-pool placement is enforced, so:
+
+        - ``reservations_only`` → no dynamic pool at all; every available IP is
+          reservable.
+        - ``reservations-out-of-pool=False`` → Kea permits in-pool reservations
+          and resolves pool/reservation overlap at runtime, so every available
+          IP is reservable (including when no IP Range is defined and the pool
+          spans the whole usable range).
+        - ``reservations-out-of-pool=True`` → a reservation must sit outside the
+          dynamic pools, so subtract the pool ranges (mirroring ``get_pools()``).
+          When no IP Range is defined the pool spans the available space, so
+          there is no out-of-pool room.
+
+        Returns a ``netaddr.IPSet``.
+        """
+        import netaddr
+
+        available = self.prefix.get_available_ips()
+
+        # Pool placement is unconstrained → every available address is allocable.
+        if self.reservations_only or not self.effective_reservations_out_of_pool:
+            return available
+
+        # out-of-pool enforced: a reservation must avoid the dynamic pools.
+        child_ranges = self.prefix.get_child_ranges().filter(mark_utilized=False)
+        if not child_ranges.exists():
+            # The pool spans the available space (get_pools() fallback).
+            return netaddr.IPSet()
+
+        pool_set = netaddr.IPSet()
+        for ip_range in child_ranges:
+            start = str(ip_range.start_address).split("/")[0]
+            end = str(ip_range.end_address).split("/")[0]
+            pool_set.add(netaddr.IPRange(start, end))
+
+        return available - pool_set
+
+    @property
+    def available_out_of_pool_count(self):
+        """Count of addresses available for a static reservation, honouring the
+        subnet's effective out-of-pool policy (see get_out_of_pool_available_ips)."""
+        return self.get_out_of_pool_available_ips().size
+
+    def allocate_reservation(
+        self,
+        mac_address,
+        *,
+        hostname="",
+        dns_name="",
+        source="",
+        external_id=None,
+        description="",
+    ):
+        """Atomically allocate the next available out-of-pool address in this
+        subnet and create a :class:`StaticReservation` for ``mac_address``.
+
+        The prefix row is locked for the duration so two concurrent callers can
+        never be handed the same address. ``mac_address`` is a MAC *string*; a
+        standalone ``dcim.MACAddress`` is created for it.
+
+        When ``external_id`` is supplied and a reservation already carries it,
+        that reservation is returned untouched — the call is idempotent, so a
+        sync source (e.g. a NAC) can retry safely. The subnet gateway
+        (``routers_option_offset``) is never allocated.
+
+        Returns ``(reservation, created)``. Raises ``ValidationError`` when the
+        subnet has no out-of-pool capacity, the MAC is already reserved here, or
+        the supplied data is invalid.
+        """
+        import netaddr
+        from dcim.models import MACAddress
+        from django.utils import timezone
+
+        external_id = external_id or None
+
+        with transaction.atomic():
+            # Serialise allocations on this prefix so two requests can't be
+            # handed the same next address.
+            Prefix.objects.select_for_update().get(pk=self.prefix_id)
+
+            # Idempotency: a reservation with this external id already exists.
+            if external_id:
+                existing = StaticReservation.objects.filter(external_id=external_id).first()
+                if existing is not None:
+                    return existing, False
+
+            available = self.get_out_of_pool_available_ips()
+
+            # Never hand out the gateway address (mirrors get_pools()).
+            prefix_net = self.prefix.prefix
+            if isinstance(prefix_net, str):
+                prefix_net = netaddr.IPNetwork(prefix_net)
+            gateway_int = None
+            if self.routers_option_offset:
+                gateway_int = prefix_net.network.value + self.routers_option_offset
+
+            next_ip = None
+            for candidate in available:  # IPSet iterates addresses ascending
+                if gateway_int is not None and int(candidate) == gateway_int:
+                    continue
+                next_ip = candidate
+                break
+            if next_ip is None:
+                raise ValidationError("No out-of-pool address is available in this subnet.")
+
+            ip_obj = IPAddress(
+                address=f"{next_ip}/{prefix_net.prefixlen}",
+                vrf=self.prefix.vrf,
+                dns_name=dns_name or "",
+            )
+            ip_obj.full_clean()
+            ip_obj.save()
+
+            mac_obj = MACAddress(mac_address=mac_address)
+            mac_obj.full_clean()
+            mac_obj.save()
+
+            reservation = StaticReservation(
+                subnet=self,
+                ip_address=ip_obj,
+                mac_address=mac_obj,
+                hostname=hostname or "",
+                source=source or "",
+                external_id=external_id,
+                description=description or "",
+                last_synced=timezone.now() if source else None,
+            )
+            reservation.full_clean()
+            reservation.save()
+            return reservation, True
+
+    def get_pool_entries(self):
+        """Structured view of this subnet's DHCP pools as ``PoolEntry`` objects.
+
+        Mirrors ``get_pools()``'s pool definition but keeps each pool's backing
+        IP Range and (when present) its ``SubnetPool`` config, with a
+        ``configured`` flag — so callers can show both explicitly-configured
+        pools and bare/computed pools in one list:
+
+        - explicit child IP Ranges (``mark_utilized=False``) → one entry each,
+          ``configured`` True when a ``SubnetPool`` row exists for the range;
+        - no IP Range defined → the computed pool(s) from the available/usable
+          space (always ``configured=False``, no backing range);
+        - ``reservations_only`` → no pools.
+        """
+        if self.reservations_only:
+            return []
+
+        ip_ranges = list(self.prefix.get_child_ranges().filter(mark_utilized=False))
+        if ip_ranges:
+            configs = {
+                sp.ip_range_id: sp
+                for sp in SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
+                .select_related("client_class")
+                .prefetch_related("evaluate_additional_classes", "option_data")
+            }
+            entries = []
+            for ip_range in ip_ranges:
+                start = str(ip_range.start_address).split("/")[0]
+                end = str(ip_range.end_address).split("/")[0]
+                subnet_pool = configs.get(ip_range.pk)
+                entries.append(
+                    PoolEntry(
+                        pool_range=f"{start} - {end}",
+                        configured=subnet_pool is not None,
+                        ip_range=ip_range,
+                        subnet_pool=subnet_pool,
+                    )
+                )
+            return entries
+
+        # No IP Ranges: surface the computed pools (never "configured").
+        return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools()]
+
+    def _get_derived_reservations(self):
+        """Reservations derived from device/VM IPs in this subnet's prefix.
+
+        Returns IPs that:
+        - Have an assigned object (interface)
+        - Are not FHRP groups
+        - Are either primary IP or OOB IP
+
+        Returns a list of tuples: (kea_reservation_dict, metadata_dict)
+        """
+        reservations = []
+
+        # Get child IPs from the prefix
+        child_ips = self.prefix.get_child_ips()
+
+        # Get the FHRP group content type to filter it out
+        try:
+            fhrp_ct = ContentType.objects.get(app_label="ipam", model="fhrpgroup")
+        except ContentType.DoesNotExist:
+            fhrp_ct = None
+
+        for ip in child_ips:
+            # Skip IPs without assigned objects
+            if not ip.assigned_object_type:
+                continue
+
+            # Skip FHRP groups
+            if fhrp_ct and ip.assigned_object_type_id == fhrp_ct.id:
+                continue
+
+            # Only include primary IPs or OOB IPs
+            if not (ip.is_primary_ip or ip.is_oob_ip):
+                continue
+
+            # Get the assigned interface and parent object (device/VM)
+            assigned_object = ip.assigned_object
+            if not assigned_object:
+                continue
+
+            parent_object = getattr(assigned_object, "parent_object", None)
+            if not parent_object:
+                continue
+
+            # Build the hostname similar to the Jinja template logic
+            interface_name = assigned_object.name
+            if ip.is_oob_ip and not ip.is_primary_ip:
+                # Clean interface name for OOB IPs
+                dev_interface = interface_name.replace("/", "-").replace(" ", "").replace(".", "-")
+                host_id = f"{parent_object.name}_{dev_interface}"
+            else:
+                host_id = parent_object.name
+
+            # Get MAC address if available (check primary_mac_address first, then mac_address for compatibility)
+            mac_address = None
+            primary_mac = getattr(assigned_object, "primary_mac_address", None)
+            if primary_mac:
+                mac_address = getattr(primary_mac, "mac_address", None)
+            if not mac_address:
+                # Fallback for older NetBox versions or VMInterface
+                mac_address = getattr(assigned_object, "mac_address", None)
+
+            # Build KEA reservation dict
+            # Handle both netaddr.IPNetwork objects and string addresses
+            ip_addr = ip.address
+            if hasattr(ip_addr, "ip"):
+                # netaddr.IPNetwork object - extract the IP without prefix
+                ip_str = str(ip_addr.ip)
+            else:
+                # String or other format - strip any prefix notation
+                ip_str = str(ip_addr).split("/")[0]
+
+            kea_reservation = {
+                "ip-address": ip_str,
+            }
+
+            # Add MAC address if available
+            if mac_address:
+                kea_reservation["hw-address"] = str(mac_address).lower()
+
+            # Determine hostname from dns_name or use host_id
+            if ip.dns_name:
+                hostname = ip.dns_name.partition(".")[0]
+                kea_reservation["hostname"] = hostname
+            else:
+                kea_reservation["hostname"] = host_id
+
+            # Metadata for display purposes
+            metadata = {
+                "ip": ip,
+                "host_id": host_id,
+                "parent_object": parent_object,
+                "interface": assigned_object,
+                "mac": str(mac_address).lower() if mac_address else "",
+                "is_primary": ip.is_primary_ip,
+                "is_oob": ip.is_oob_ip,
+                "has_hw_address": bool(mac_address),
+                "static_reservation": None,
+            }
+
+            reservations.append((kea_reservation, metadata))
+
+        return reservations
+
+    def _get_explicit_reservations(self):
+        """Reservations from this subnet's explicit StaticReservation rows.
+
+        Each pairs a native IP address with a native MAC address (no device/VM
+        modelling required). Returns a list of ``(kea_reservation_dict,
+        metadata_dict)`` tuples, mirroring ``_get_derived_reservations()``.
+        """
+        reservations = []
+        if self.pk is None:
+            return reservations  # unsaved subnet can have no reservations
+        qs = self.static_reservations.select_related("ip_address", "mac_address")
+        for res in qs:
+            kea_reservation = res.to_kea_dict()
+            metadata = {
+                "ip": res.ip_address,
+                "host_id": kea_reservation.get("hostname", ""),
+                "parent_object": None,
+                "interface": None,
+                "mac": kea_reservation.get("hw-address", ""),
+                "is_primary": False,
+                "is_oob": False,
+                "has_hw_address": "hw-address" in kea_reservation,
+                "static_reservation": res,
+            }
+            reservations.append((kea_reservation, metadata))
+        return reservations
+
+    def get_reservations(self):
+        """All reservations for this subnet — explicit StaticReservations merged
+        with the device/VM-derived reservations.
+
+        Explicit reservations win on collision (same ``ip-address``). The
+        derived set is included only when ``auto_reservations`` is enabled.
+
+        Returns a list of ``(kea_reservation_dict, metadata_dict)`` tuples.
+        """
+        import netaddr
+
+        by_ip = {}
+        if self.auto_reservations:
+            for kea, meta in self._get_derived_reservations():
+                by_ip[kea["ip-address"]] = (kea, meta)
+        # Explicit reservations overwrite any derived entry for the same IP.
+        for kea, meta in self._get_explicit_reservations():
+            by_ip[kea["ip-address"]] = (kea, meta)
+        # Sort by numeric IP so explicit and derived entries interleave in
+        # address order (also gives the emitted Kea reservations a stable order).
+        return sorted(
+            by_ip.values(),
+            key=lambda entry: int(netaddr.IPAddress(entry[0]["ip-address"])),
+        )
+
+    def get_kea_reservations(self):
+        """Get DHCP reservations in KEA format only (without metadata).
+
+        Only includes reservations that have a hw-address (MAC address).
+        KEA requires either hw-address or duid for a valid reservation;
+        entries without either will cause kea-dhcp4.service validation
+        to fail.
+
+        Returns a list of KEA reservation dictionaries suitable for
+        including in the KEA configuration.
+        """
+        return [r[0] for r in self.get_reservations() if "hw-address" in r[0]]
+
+    def get_kea_global_reservations(self):
+        """Get DHCP reservations in KEA global format (without ip-address).
+
+        Global reservations are placed at the Dhcp4 level and omit the
+        ip-address field — the host receives an IP dynamically from
+        whichever subnet it falls into, but is still identified by
+        hw-address/hostname for option assignment and logging.
+
+        Returns a list of KEA reservation dictionaries without ip-address.
+        """
+        global_reservations = []
+        for res in self.get_kea_reservations():
+            global_res = {k: v for k, v in res.items() if k != "ip-address"}
+            global_reservations.append(global_res)
+        return global_reservations
+
+    def get_all_pool_option_data(self):
+        """Get all OptionData instances used across this subnet's pool configurations.
+
+        Returns:
+            set: Set of OptionData instances from all SubnetPool configs.
+        """
+        option_data = set()
+        for sp in self.subnet_pools.prefetch_related("option_data"):
+            for opt in sp.option_data.all():
+                option_data.add(opt)
+        return option_data
+
+    def get_all_pool_client_classes(self):
+        """Get all ClientClass instances used across this subnet's pool configurations.
+
+        Returns:
+            set: Set of ClientClass instances from all SubnetPool configs
+                 (both client_class and evaluate_additional_classes).
+        """
+        client_classes = set()
+        for sp in self.subnet_pools.select_related("client_class").prefetch_related("evaluate_additional_classes"):
+            if sp.client_class:
+                client_classes.add(sp.client_class)
+            for cc in sp.evaluate_additional_classes.all():
+                client_classes.add(cc)
+        return client_classes
+
+    def get_all_subnet_client_classes(self):
+        """Get all ClientClass instances used at the subnet level.
+
+        Includes both the restricting client_class (if set) and all
+        evaluate_additional_classes.
+
+        Returns:
+            set: Set of ClientClass instances from subnet-level config.
+        """
+        client_classes = set()
+        if self.client_class:
+            client_classes.add(self.client_class)
+        for cc in self.evaluate_additional_classes.all():
+            client_classes.add(cc)
+        return client_classes
+
+    def to_kea_dict(self):
+        """Return a dictionary representation for KEA subnet configuration"""
+        prefix = self.prefix.prefix
+        result = {
+            "id": self.pk,
+            "subnet": str(prefix),
+            "valid-lifetime": self.valid_lifetime,
+            "max-valid-lifetime": self.max_lifetime,
+        }
+
+        if self.renew_timer is not None:
+            result["renew-timer"] = self.renew_timer
+        if self.rebind_timer is not None:
+            result["rebind-timer"] = self.rebind_timer
+
+        if self.user_context:
+            result["user-context"] = self.user_context
+
+        # Add pools from available IPs or IP ranges (includes pool-level config)
+        pools = self.get_pools()
+        if pools:
+            result["pools"] = pools
+
+        # Build option-data list
+        option_data_list = []
+
+        # Add option data from the multiselect field
+        for opt in self.option_data.all():
+            option_data_list.append(opt.to_kea_dict())
+
+        # Add routers option if configured (offset > 0)
+        router_ip = self.get_router_ip()
+        if router_ip:
+            option_data_list.append({"space": "dhcp4", "name": "routers", "code": 3, "data": router_ip})
+
+        if option_data_list:
+            result["option-data"] = option_data_list
+
+        # The restricting class. KEA 3.0 takes a list here; the singular
+        # client-class is deprecated and gone from KEA's newer grammar.
+        if self.client_class:
+            result["client-classes"] = [self.client_class.name]
+
+        # Add evaluate-additional-classes
+        additional_class_names = [cc.name for cc in self.evaluate_additional_classes.all()]
+        if additional_class_names:
+            result["evaluate-additional-classes"] = additional_class_names
+
+        # Add reservation mode flags only when explicitly set (not None).
+        # When None, KEA inherits from the Dhcp4 global block (set by DHCPServer).
+        if self.reservations_global is not None:
+            result["reservations-global"] = self.reservations_global
+        if self.reservations_in_subnet is not None:
+            result["reservations-in-subnet"] = self.reservations_in_subnet
+        if self.reservations_out_of_pool is not None:
+            result["reservations-out-of-pool"] = self.reservations_out_of_pool
+
+        # Add reservations at subnet level only when not using global reservations.
+        # When reservations_global is True (explicitly or inherited), reservations
+        # are collected by DHCPServer.to_kea_dict() and placed in Dhcp4.reservations.
+        if not self.effective_reservations_global:
+            reservations = self.get_kea_reservations()
+            if reservations:
+                result["reservations"] = reservations
+
+        if self.ddns_policy_id is not None:
+            result.update(self.ddns_policy.to_kea_overrides())
+
+        return result
+
+
+class SubnetPool(NetBoxModel):
+    """Pool-level DHCP configuration for a Subnet's IP Range.
+
+    Optionally annotates a NetBox IPRange (child of the Subnet's Prefix) with
+    KEA pool-level settings: a restricting client class, additional evaluated
+    classes, and pool-specific option data.
+
+    IP Ranges without a SubnetPool are rendered as plain pools in KEA config.
+    """
+
+    subnet = models.ForeignKey(
+        Subnet,
+        on_delete=models.CASCADE,
+        related_name="subnet_pools",
+    )
+    ip_range = models.OneToOneField(
+        IPRange,
+        on_delete=models.CASCADE,
+        related_name="dhcp_pool_config",
+        help_text="NetBox IP Range that defines this pool's address boundaries",
+    )
+    client_class = models.ForeignKey(
+        ClientClass,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pool_restrictions",
+        help_text="Client class that restricts which clients can obtain addresses from this pool (KEA client-class)",
+    )
+    evaluate_additional_classes = models.ManyToManyField(
+        ClientClass,
+        blank=True,
+        related_name="pool_evaluations",
+        help_text="Additional client classes to evaluate for clients in this pool (KEA evaluate-additional-classes)",
+    )
+    option_data = models.ManyToManyField(
+        OptionData,
+        blank=True,
+        related_name="pool_configs",
+        help_text="DHCP options specific to this pool (KEA option-data)",
+    )
+    ddns_policy = models.ForeignKey(
+        "DDNSPolicy",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pools",
+        help_text="Pool-level DDNS policy overrides (ddns-* tunables, KEA 2.7.6+)",
+    )
+    description = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ("subnet", "ip_range")
+        verbose_name = "Subnet Pool"
+        verbose_name_plural = "Subnet Pools"
+
+    def __str__(self):
+        start_ip = str(self.ip_range.start_address).split("/")[0]
+        end_ip = str(self.ip_range.end_address).split("/")[0]
+        return f"{self.subnet} / {start_ip}-{end_ip}"
+
+    @property
+    def pool_range(self):
+        """Return the pool range as 'start - end' without prefix masks."""
+        start_ip = str(self.ip_range.start_address).split("/")[0]
+        end_ip = str(self.ip_range.end_address).split("/")[0]
+        return f"{start_ip} - {end_ip}"
+
+    def get_absolute_url(self):
+        return reverse("plugins:netbox_dhcp_kea_plugin:subnetpool", args=[self.pk])
+
+    def clean(self):
+        super().clean()
+
+        # Validate that the IP range belongs to the subnet's prefix
+        if self.ip_range_id and self.subnet_id:
+            child_range_ids = set(self.subnet.prefix.get_child_ranges().values_list("pk", flat=True))
+            if self.ip_range_id not in child_range_ids:
+                raise ValidationError({"ip_range": "The selected IP range must be a child of this subnet's prefix."})
+
+            # Warn if the IP range is mark_utilized (won't be used as a pool)
+            if self.ip_range.mark_utilized:
+                raise ValidationError(
+                    {
+                        "ip_range": "This IP range is marked as utilized and will not be rendered as a DHCP pool. "
+                        "Remove the 'mark utilized' flag on the IP range to use it as a pool."
+                    }
+                )
+
+        # Validate that a restricting client_class with only_in_additional_list=True
+        # is reachable. At pool level, KEA checks client-class AFTER evaluating the
+        # subnet's evaluate-additional-classes. So an only-in-additional-list class
+        # used as pool restriction is valid ONLY if the parent subnet explicitly lists
+        # it in evaluate_additional_classes (triggering its evaluation before pool
+        # selection). Without that, KEA never evaluates the class and no client can
+        # obtain addresses from the pool.
+        if self.client_class_id and self.subnet_id:
+            cc = self.client_class
+            if cc and cc.only_in_additional_list:
+                # Check if the parent subnet has this class in evaluate_additional_classes
+                subnet_evaluates_class = self.subnet.evaluate_additional_classes.filter(pk=cc.pk).exists()
+                if not subnet_evaluates_class:
+                    raise ValidationError(
+                        {
+                            "client_class": f"Client class '{cc.name}' has 'only in additional list' enabled. "
+                            "KEA will not evaluate it globally. For a pool-level restriction to work, the "
+                            "parent subnet must list this class in its 'evaluate additional classes' so that "
+                            "KEA evaluates it before pool selection. Either add the class to the subnet's "
+                            "evaluate-additional-classes, disable 'only in additional list' on the class, "
+                            "or use a different restricting class for this pool."
+                        }
+                    )
+
+        validate_restricting_class_not_additional(self)
+        validate_classes_assigned_to_server(self, self.subnet.server if self.subnet_id else None)
+
+    def apply_to_pool_dict(self, pool_dict):
+        """Merge this SubnetPool's configuration into a KEA pool dictionary.
+
+        Args:
+            pool_dict: Dictionary with at least a 'pool' key. Modified in place.
+        """
+        # The restricting class, as a list: see Subnet.to_kea_dict()
+        if self.client_class:
+            pool_dict["client-classes"] = [self.client_class.name]
+
+        # Add evaluate-additional-classes
+        additional_names = [cc.name for cc in self.evaluate_additional_classes.all()]
+        if additional_names:
+            pool_dict["evaluate-additional-classes"] = additional_names
+
+        # Add pool-level option-data
+        option_data_list = [opt.to_kea_dict() for opt in self.option_data.all()]
+        if option_data_list:
+            pool_dict["option-data"] = option_data_list
+
+        if self.ddns_policy_id is not None:
+            pool_dict.update(self.ddns_policy.to_kea_overrides())
+
+    def to_kea_dict(self):
+        """Return a dictionary representation for this pool in KEA format."""
+        start_ip = str(self.ip_range.start_address).split("/")[0]
+        end_ip = str(self.ip_range.end_address).split("/")[0]
+        pool_dict = {"pool": f"{start_ip} - {end_ip}"}
+        self.apply_to_pool_dict(pool_dict)
+        return pool_dict
+
+
+class StaticReservation(NetBoxModel):
+    """Explicit DHCP host reservation pairing a native IP address with a native
+    MAC address — no Device/VM modelling required.
+
+    Merged with the auto-derived reservations at config-emission time
+    (see ``Subnet.get_reservations()``); explicit reservations win on collision.
+    Suitable for endpoints known only by MAC (e.g. fed from a NAC).
+    """
+
+    subnet = models.ForeignKey(
+        "Subnet",
+        on_delete=models.CASCADE,
+        related_name="static_reservations",
+        help_text="Subnet this reservation belongs to",
+    )
+    ip_address = models.OneToOneField(
+        IPAddress,
+        on_delete=models.PROTECT,
+        related_name="dhcp_static_reservation",
+        help_text="Reserved IP address (must fall within the subnet's prefix)",
+    )
+    mac_address = models.ForeignKey(
+        "dcim.MACAddress",
+        on_delete=models.PROTECT,
+        related_name="dhcp_static_reservations",
+        help_text="Client hardware (MAC) address",
+    )
+    hostname = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Optional reservation hostname (defaults to the IP's DNS name)",
+    )
+    description = models.CharField(max_length=200, blank=True)
+    source = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="Origin of this reservation (e.g. 'manual', 'nac')",
+    )
+    external_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        unique=True,
+        help_text="Identifier in the originating system (e.g. a NAC record ID)",
+    )
+    last_synced = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When this reservation was last synced from its source",
+    )
+
+    class Meta:
+        ordering = ("subnet", "ip_address")
+        verbose_name = "Static Reservation"
+        verbose_name_plural = "Static Reservations"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subnet", "mac_address"],
+                name="unique_subnet_mac_reservation",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.ip_address} → {self.mac_address}"
+
+    def get_absolute_url(self):
+        return reverse("plugins:netbox_dhcp_kea_plugin:staticreservation", args=[self.pk])
+
+    @property
+    def reservation_ip(self):
+        """The reserved address without its mask, as a string."""
+        addr = self.ip_address.address
+        if hasattr(addr, "ip"):
+            return str(addr.ip)
+        return str(addr).split("/")[0]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+
+        # The reserved IP must fall within the subnet's prefix.
+        if self.ip_address_id and self.subnet_id:
+            import netaddr
+
+            prefix = netaddr.IPNetwork(str(self.subnet.prefix.prefix))
+            if netaddr.IPAddress(self.reservation_ip) not in prefix:
+                errors["ip_address"] = "The reserved IP must fall within the subnet's prefix."
+            elif self.subnet.effective_reservations_out_of_pool:
+                # When the subnet enforces out-of-pool reservations, the address must
+                # not sit inside a dynamic pool: Kea skips the in-pool reservation
+                # check, so the pool could hand the address to another client.
+                # Computed pools adapt to exclude assigned IPs, so only fixed
+                # IP-Range pools can actually clash — check those.
+                child_ranges = self.subnet.prefix.get_child_ranges().filter(mark_utilized=False)
+                if child_ranges.exists():
+                    pool_set = netaddr.IPSet()
+                    for ip_range in child_ranges:
+                        start = str(ip_range.start_address).split("/")[0]
+                        end = str(ip_range.end_address).split("/")[0]
+                        pool_set.add(netaddr.IPRange(start, end))
+                    if netaddr.IPAddress(self.reservation_ip) in pool_set:
+                        errors["ip_address"] = (
+                            "This address is inside a dynamic pool, but the subnet "
+                            "enforces out-of-pool reservations (reservations-out-of-pool "
+                            "= True). Choose an out-of-pool address, or allow in-pool "
+                            "reservations on the subnet."
+                        )
+
+        # A hw-address must be unique within a subnet — Kea rejects duplicates.
+        # The DB constraint guards the MACAddress FK; this guards the MAC string
+        # (NetBox allows distinct MACAddress rows sharing the same address).
+        if self.subnet_id and self.mac_address_id:
+            clash = (
+                StaticReservation.objects.filter(
+                    subnet_id=self.subnet_id,
+                    mac_address__mac_address=self.mac_address.mac_address,
+                )
+                .exclude(pk=self.pk)
+                .exists()
+            )
+            if clash:
+                errors["mac_address"] = "Another reservation in this subnet already uses this MAC address."
+
+        if errors:
+            raise ValidationError(errors)
+
+    def to_kea_dict(self):
+        """Emit this reservation as a Kea ``reservations`` entry."""
+        entry = {
+            "ip-address": self.reservation_ip,
+            "hw-address": str(self.mac_address.mac_address).lower(),
+        }
+        hostname = self.hostname
+        if not hostname and self.ip_address.dns_name:
+            hostname = self.ip_address.dns_name.partition(".")[0]
+        if hostname:
+            entry["hostname"] = hostname
+        return entry

@@ -1,0 +1,140 @@
+"""Validation and helpers shared by several models."""
+
+from django.core.exceptions import ValidationError
+
+
+def validate_lease_timers(renew, rebind, valid, prefix=""):
+    """Check T1 < T2 < lease, which is what makes KEA emit the timer options.
+
+    KEA sends option 59 (rebind) only when rebind-timer is below valid-lifetime,
+    and option 58 (renew) only when renew-timer is below rebind-timer. It does
+    not complain about values that fail those tests — it just stops sending the
+    options, so a misordered set looks configured and does nothing.
+    """
+    errors = {}
+    if renew is not None and rebind is not None and renew >= rebind:
+        errors[f"{prefix}renew_timer"] = (
+            f"Renew timer ({renew}) must be below the rebind timer ({rebind}); KEA only sends "
+            "option 58 when it is, so otherwise the value is silently ignored."
+        )
+    if rebind is not None and valid is not None and rebind >= valid:
+        errors[f"{prefix}rebind_timer"] = (
+            f"Rebind timer ({rebind}) must be below the valid lifetime ({valid}); KEA only sends "
+            "option 59 when it is, so otherwise the value is silently ignored."
+        )
+    if errors:
+        raise ValidationError(errors)
+
+
+def validate_user_context(value, field_name="user_context"):
+    """KEA requires user-context to be a JSON object.
+
+    A list or a scalar is rejected by KEA at config load, which is a bad place to
+    discover it — the server refuses to start. Catch it at save time instead.
+    """
+    if value in (None, "", {}):
+        return
+    if not isinstance(value, dict):
+        raise ValidationError(
+            {
+                field_name: (
+                    f"User context must be a JSON object, not {type(value).__name__}. "
+                    'KEA reads it as a map, e.g. {"limits": {"rate-limit": "3 packets per hour"}}.'
+                )
+            }
+        )
+
+
+def validate_restricting_class_not_additional(instance):
+    """A subnet's or pool's restricting client class must not also be an additional class.
+
+    NetBox's forms and serializers leave the submitted many-to-many values on the
+    instance as ``_m2m_values`` before calling ``full_clean()``. Those are the classes
+    the object will have once saved, so they are checked in preference to the stored
+    ones; otherwise swapping a class from one field to the other in a single save
+    would be refused.
+    """
+    if not instance.client_class_id:
+        return
+
+    submitted = getattr(instance, "_m2m_values", {}).get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    if instance.client_class_id in additional_ids:
+        raise ValidationError(
+            {"client_class": "The restricting client class should not also appear in evaluate-additional-classes."}
+        )
+
+
+def validate_classes_assigned_to_server(instance, server):
+    """A subnet's or pool's client classes must be classes of its DHCP server.
+
+    A server's client classes are the ones assigned to it (the class's Servers field); for an
+    HA pair, to its primary. The subnet and pool forms offer only those, and a class used
+    anywhere else would be in the generated configuration without being one of the server's.
+
+    Checked for changes made through a form, CSV import, bulk edit or the REST API, which
+    leave the submitted many-to-many values on the instance as ``_m2m_values``. Saves from
+    code, such as moving subnets to a new HA primary, are not checked.
+    """
+    if not hasattr(instance, "_m2m_values") or server is None:
+        return
+    primary = server.get_ha_primary() or server
+    hint = f"Assign it to {primary} first (the class's Servers field): a subnet or pool uses its server's classes."
+
+    submitted = instance._m2m_values.get("evaluate_additional_classes")
+    if submitted is not None:
+        # Model instances from a plain field, primary keys from an add/remove field pair
+        additional_ids = {getattr(value, "pk", value) for value in submitted}
+    elif instance.pk:
+        additional_ids = set(instance.evaluate_additional_classes.values_list("pk", flat=True))
+    else:
+        additional_ids = set()
+
+    errors = {}
+    if instance.client_class_id and not primary.client_classes.filter(pk=instance.client_class_id).exists():
+        errors["client_class"] = (
+            f"Client class '{instance.client_class}' is not assigned to DHCP server '{primary}'. {hint}"
+        )
+    missing = primary.client_classes.model.objects.filter(pk__in=additional_ids).exclude(servers=primary)
+    names = sorted(missing.values_list("name", flat=True))
+    if names:
+        listed = ", ".join(f"'{name}'" for name in names)
+        noun = "Client class" if len(names) == 1 else "Client classes"
+        verb = "is" if len(names) == 1 else "are"
+        errors["evaluate_additional_classes"] = (
+            f"{noun} {listed} {verb} not assigned to DHCP server '{primary}'. {hint}"
+        )
+    if errors:
+        raise ValidationError(errors)
+
+
+def normalize_fqdn(value):
+    """Normalise a DNS name into the exact string a certificate carries.
+
+    ``Record.fqdn`` is stored absolute (``host.example.net.``) but a SAN matcher,
+    a TLS SNI and a URL host must be relative and lower-case. Divergence by a
+    trailing dot or by case fails verification with unhelpful errors, so every
+    path that stores one of these names goes through here.
+    """
+    if not value:
+        return ""
+    return value.strip().rstrip(".").lower()
+
+
+def pki_allowed_zone_suffixes():
+    """Zone suffixes the internal PKI issues certificates for.
+
+    Normalised to compare against a DNS name: no leading dot, lower-case. Empty
+    (the default) means the restriction is switched off entirely.
+    """
+    from netbox.plugins.utils import get_plugin_config
+
+    configured = get_plugin_config("netbox_dhcp_kea_plugin", "pki_allowed_zone_suffixes") or []
+    return [suffix.lstrip(".").lower() for suffix in configured]
