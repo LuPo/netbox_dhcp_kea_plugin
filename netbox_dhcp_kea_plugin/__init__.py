@@ -28,6 +28,9 @@ class DHCPKEAConfig(PluginConfig):
         "menu_name": "DHCP KEA",
         "enable_stork": True,
         "enable_netbox_dns": False,
+        # The Kea version a DHCP server with a blank kea_version runs: a release
+        # train ("3.0") or a full version ("3.2.1"). The deployment installs from it.
+        "default_kea_version": "3.0",
         # Zone suffixes the internal PKI will issue certificates for. When set, a
         # pki_fqdn outside them is refused on save, and the DNS record picker only
         # offers records in these zones. Empty (the default) disables the check.
@@ -122,6 +125,25 @@ class DHCPKEAConfig(PluginConfig):
 
         # DDNS depends on netbox-dns for Zone and NameServer objects
         self._validate_ddns_dependencies()
+
+        self._validate_default_kea_version()
+
+    @staticmethod
+    def _validate_default_kea_version():
+        """Raise if default_kea_version is not a Kea version a server could hold."""
+        import re
+
+        from django.core.exceptions import ImproperlyConfigured
+        from netbox.plugins import get_plugin_config
+
+        from .models.servers import KEA_VERSION_PATTERN
+
+        value = get_plugin_config("netbox_dhcp_kea_plugin", "default_kea_version")
+        if not isinstance(value, str) or not re.fullmatch(KEA_VERSION_PATTERN, value):
+            raise ImproperlyConfigured(
+                f"netbox_dhcp_kea_plugin: default_kea_version must be a release train such as "
+                f"'3.0' or a full version such as '3.2.1', not {value!r}."
+            )
 
     @staticmethod
     def _validate_ddns_dependencies():

@@ -213,6 +213,8 @@ class DHCPServerTable(NetBoxTable):
     description = tables.Column(verbose_name="Description")
     ip_address = tables.Column(linkify=True, verbose_name="IP Address")
     status = ChoiceFieldColumn(verbose_name="Status")
+    # What the server runs, after the default, so not sortable in the database
+    kea_version = tables.Column(accessor="effective_kea_version", orderable=False, verbose_name="Kea Version")
     service_template = tables.Column(linkify=True, verbose_name="Service Template", accessor="service_template__pk")
     service = tables.Column(linkify=True, verbose_name="Application Service")
     ha_relationship = tables.Column(linkify=True, verbose_name="HA Relationship")
@@ -236,6 +238,7 @@ class DHCPServerTable(NetBoxTable):
             "description",
             "ip_address",
             "status",
+            "kea_version",
             "service_template",
             "service",
             "ha_relationship",
@@ -443,6 +446,7 @@ class StaticReservationTable(NetBoxTable):
 class DHCPHARelationshipTable(NetBoxTable):
     name = tables.Column(linkify=True, verbose_name="Name")
     mode = RawValueColumn(field_name="mode", verbose_name="Mode")
+    kea_version = tables.Column(accessor="effective_kea_version", orderable=False, verbose_name="Kea Version")
     heartbeat_delay = tables.Column(verbose_name="Heartbeat Delay")
     max_response_delay = tables.Column(verbose_name="Max Response Delay")
     max_ack_delay = tables.Column(verbose_name="Max Ack Delay")
@@ -473,6 +477,7 @@ class DHCPHARelationshipTable(NetBoxTable):
             "pk",
             "name",
             "mode",
+            "kea_version",
             "heartbeat_delay",
             "max_response_delay",
             "max_ack_delay",

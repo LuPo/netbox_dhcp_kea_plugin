@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — the Kea version a server runs
+A DHCP server has a *Kea version*: a release train such as `3.0`, or a full version such as `3.2.1`. Blank follows a new setting, `default_kea_version`, which defaults to `3.0`. An HA relationship has the field too and sets the version for all its members, so a pair is upgraded in one edit; a member's own version must stay blank. The server API has `kea_version`, the stored value, and `effective_kea_version`, the version the server runs, which is what a deployment installs from. The rendered configuration doesn't depend on it. Needs migration `0021`.
+
 ### Changed — a list's "All Data" export is the CSV its import reads
 No list's export could be imported back. The headings mixed field names and display names, which the import refuses, and the file had timestamps and other columns the import doesn't take.
 

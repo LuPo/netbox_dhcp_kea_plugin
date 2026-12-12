@@ -63,7 +63,7 @@ class DHCPHARelationshipForm(NetBoxModelForm):
     )
 
     fieldsets = (
-        FieldSet("name", "mode", "description", "tags", name="General"),
+        FieldSet("name", "mode", "kea_version", "description", "tags", name="General"),
         FieldSet(
             InlineFields("heartbeat_delay", "max_response_delay", label="Heartbeat / Response Delay"),
             InlineFields("max_ack_delay", "max_unacked_clients", label="Ack Delay / Unacked Clients"),
@@ -100,6 +100,7 @@ class DHCPHARelationshipForm(NetBoxModelForm):
         fields = (
             "name",
             "mode",
+            "kea_version",
             "heartbeat_delay",
             "max_response_delay",
             "max_ack_delay",
@@ -183,6 +184,7 @@ class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportFo
         fields = (
             "name",
             "mode",
+            "kea_version",
             "heartbeat_delay",
             "max_response_delay",
             "max_ack_delay",

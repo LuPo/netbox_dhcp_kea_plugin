@@ -81,6 +81,7 @@ class SubnetPoolEntryType:
         "id",
         "name",
         "description",
+        "kea_version",
         "status",
         "reservations_global",
         "reservations_in_subnet",
@@ -98,6 +99,11 @@ class DHCPServerType(NetBoxObjectType):
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
     service: Annotated["ServiceType", strawberry.lazy("ipam.graphql.types")] | None
     subnet_items: list[Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
+
+    @strawberry_django.field
+    def effective_kea_version(self) -> str:
+        """The Kea version the server runs: its HA relationship's, its own, or the plugin's default."""
+        return self.effective_kea_version
 
 
 @strawberry_django.type(

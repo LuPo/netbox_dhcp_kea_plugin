@@ -509,6 +509,11 @@ class HARelationshipPanel(AttributesPanel):
 
     name = attrs.TextAttr("name")
     mode = attrs.ChoiceAttr("mode")
+    kea_version = attrs.TemplatedAttr(
+        "effective_kea_version",
+        template_name="netbox_dhcp_kea_plugin/attrs/kea_version.html",
+        label=_("Kea Version"),
+    )
     description = attrs.TextAttr("description")
     valid = ValidityAttr(label=_("Valid Configuration"))
 
@@ -626,6 +631,11 @@ class DHCPServerPanel(AttributesPanel):
         "ip_address", template_name="netbox_dhcp_kea_plugin/attrs/server_ip.html", label=_("IP Address")
     )
     status = attrs.ChoiceAttr("status")
+    kea_version = attrs.TemplatedAttr(
+        "effective_kea_version",
+        template_name="netbox_dhcp_kea_plugin/attrs/kea_version.html",
+        label=_("Kea Version"),
+    )
     service = attrs.TemplatedAttr(
         "pk", template_name="netbox_dhcp_kea_plugin/attrs/server_service.html", label=_("Application Service")
     )

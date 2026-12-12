@@ -8,7 +8,7 @@ from django.urls import reverse
 from netbox.models import NetBoxModel
 
 from .ddns import TSIGKey
-from .servers import HA_TLS_UNSUPPORTED, DHCPServer
+from .servers import HA_TLS_UNSUPPORTED, DHCPServer, default_kea_version, kea_version_validator
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -63,6 +63,17 @@ class DHCPHARelationship(NetBoxModel):
         choices=HA_MODE_CHOICES,
         default="hot-standby",
         help_text="HA mode: hot-standby (active/passive), load-balancing (active/active), or passive-backup",
+    )
+    kea_version = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        validators=[kea_version_validator],
+        verbose_name="Kea version",
+        help_text=(
+            "Release train (3.0) or full version (3.2.1) every member runs. Blank uses the plugin's default. "
+            "Upgrade a pair here, in one edit."
+        ),
     )
 
     # Timing parameters (in milliseconds)
@@ -235,6 +246,11 @@ class DHCPHARelationship(NetBoxModel):
 
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:dhcpharelationship", args=[self.pk])
+
+    @property
+    def effective_kea_version(self):
+        """The Kea version every member runs: this relationship's, or the plugin's default when blank."""
+        return self.kea_version or default_kea_version()
 
     def clean(self):
         """Validate the HA basic-auth pair.

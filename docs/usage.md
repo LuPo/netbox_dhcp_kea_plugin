@@ -121,6 +121,21 @@ The endpoint returns a `Dhcp4` dictionary including the items below. Its `interf
 
 The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a tree that folds; a local D2's `DhcpDdns` is on its *D2 Configuration* tab. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, option definition, option data, D2) fold by clicking a line too, and start fully open; they have no *Expand all* or *Collapse all*.
 
+### Kea version
+
+Each DHCP server records the Kea version it runs, in `kea_version`: a release train such as `3.0`, or a full version such as `3.2.1`. Leave it blank to follow the [`default_kea_version`](configuration.md#core-settings) setting, which defaults to `3.0`.
+
+In an HA relationship the relationship holds the version, for every member, and a member's own `kea_version` must stay blank. Peers run the same Kea, so a pair is upgraded with one edit on the relationship. The deployment then upgrades the hosts one at a time.
+
+The server API returns both values:
+
+| Field | Description |
+|---|---|
+| `kea_version` | The server's own value, as stored. Blank means the HA relationship or the default decides. |
+| `effective_kea_version` | *(read-only)* The version the server runs: its HA relationship's, its own, or the default, in that order. A deployment installs Kea from this one. |
+
+A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders doesn't depend on the version.
+
 ### HA fields on DHCPServer
 
 When updating DHCP servers via the API (`PATCH`), HA peer connection details are split across discrete fields. The API can't create a server or put it in a relationship: `ip_address`, `service_template` and `ha_relationship` are read-only there. Do both in the UI or by CSV import.
