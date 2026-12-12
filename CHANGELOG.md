@@ -16,6 +16,9 @@ A new object's checkbox column left out of a CSV import was saved as false, even
 
 Objects imported before keep false. Check them if their CSV left the column out.
 
+### Fixed — a new HA standby kept the client classes chosen for it
+An HA standby takes its client classes from the primary, so client classes chosen when adding a standby go to the primary. They stayed on the standby instead, where Kea's configuration ignores them, and the page didn't show its note about the move. They now go to the primary, and the note shows. A standby added before keeps them: assign them to its primary.
+
 ### Changed — hook libraries load from Kea's own hooks directory
 Kea 3.0 and later load hook libraries only from their hooks directory, and refuse any other: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. That directory differs between platforms, so a hook group's old default, RHEL's `/usr/lib64/kea/hooks`, failed on Debian and Ubuntu.
 
