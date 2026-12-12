@@ -1,17 +1,12 @@
 {% extends 'generic/object.html' %}
 {% comment %}
 The page body is the view's declarative layout. This only marks standard
-(RFC) options read-only: a badge instead of the edit and delete buttons.
+(RFC) options read-only with a badge; the view leaves out their edit and
+delete buttons.
 {% endcomment %}
 
 {% block extra_controls %}
 {% if object.is_standard %}
 <span class="badge text-bg-info"><i class="mdi mdi-lock"></i> Standard Option (Read-Only)</span>
-{% endif %}
-{% endblock %}
-
-{% block buttons %}
-{% if not object.is_standard %}
-{{ block.super }}
 {% endif %}
 {% endblock %}
