@@ -129,10 +129,10 @@ When creating or updating DHCP servers via the API, HA peer connection details a
 |---|---|---|---|
 | `ha_address` | string | `""` | IP address for HA communication (validated as IPv4 / IPv6). |
 | `ha_port` | integer | `8080` | Port for HA communication. |
-| `ha_tls` | boolean | `false` | Use TLS (HTTPS) for HA communication. |
+| `ha_tls` | boolean | `false` | Not supported yet, and refused: Kea's HA TLS needs a trust anchor, certificate and key, which the plugin doesn't set. Use the [HA reverse proxy](#ha-reverse-proxy) for TLS. |
 | `ha_url` | string | *(read-only)* | Computed URL from address / port / TLS (e.g. `http://192.168.1.1:8080/`). |
 
-`ha_url` is read-only in API responses — it's reconstructed from `ha_address`, `ha_port`, and `ha_tls`. The emitted Kea configuration uses this computed URL in `high-availability` peer entries, so downstream Kea configs require no changes when you flip TLS or move the port.
+`ha_url` is read-only in API responses — it's reconstructed from `ha_address`, `ha_port`, and `ha_tls`. The emitted Kea configuration uses this computed URL in `high-availability` peer entries, so downstream Kea configs require no changes when you move the port.
 
 **Validation rules:**
 
@@ -179,7 +179,9 @@ The answer is the relationship, with `moved` counting what changed hands:
 
 This is all-or-nothing by design. A relationship proxied on one member only fails in both directions: the unproxied peer dials plain HTTP at the other's proxy listener, while that proxy originates TLS to a KEA that speaks none. Making it a relationship field removes the possibility.
 
-Each server keeps its own `ha_egress_base_port` (default `18080`) — one consecutive loopback port per peer, ordered by peer name — because which local ports are free is a per-host question. `ha_tls` must be off on a member whose relationship enables the proxy.
+Each server keeps its own `ha_egress_base_port` (default `18080`) — one consecutive loopback port per peer, ordered by peer name — because which local ports are free is a per-host question.
+
+Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, with `ha_tls` off. Turning the proxy on is refused until they all have them, and the error lists what each member lacks. Once it is on, a member saved without one is refused, and the relationship's page lists any member that lacks one.
 
 `DHCPServer.ha_proxy_enabled` is still readable in the API as a read-only field inherited from the relationship, alongside the computed `ha_proxy` plan that Ansible consumes.
 

@@ -187,6 +187,7 @@ class TestClientClassKeaOutput:
         opt.vendor_option_space.name = "MSUCClient"
         opt.always_send = False
         opt.csv_format = False
+        opt.kea_data.return_value = "68:74:74:70:73"
 
         client_class = ClientClass(name="test", test_expression="test")
 
@@ -200,19 +201,20 @@ class TestClientClassKeaOutput:
         assert not result[0]["csv-format"]
 
     def test_get_kea_option_data_ascii_format(self):
-        """Test get_kea_option_data returns ascii format with csv-format=true."""
+        """The ASCII preview shows CSV data as Kea gets it, without csv-format."""
         from netbox_dhcp_kea_plugin.models import ClientClass, OptionData
 
         opt = MagicMock(spec=OptionData)
         opt.name = "UCIdentifier"
         opt.code = 1
-        opt.data = "68:74:74:70:73"
+        opt.data = "https"
         opt.ascii_data = "https"
         opt.delivery_type = "option43"
         opt.vendor_option_space = MagicMock()
         opt.vendor_option_space.name = "MSUCClient"
         opt.always_send = False
         opt.csv_format = True
+        opt.kea_data.return_value = "https"
 
         client_class = ClientClass(name="test", test_expression="test")
 

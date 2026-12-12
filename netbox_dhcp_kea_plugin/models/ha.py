@@ -8,7 +8,7 @@ from django.urls import reverse
 from netbox.models import NetBoxModel
 
 from .ddns import TSIGKey
-from .servers import DHCPServer
+from .servers import HA_TLS_UNSUPPORTED, DHCPServer
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -266,8 +266,27 @@ class DHCPHARelationship(NetBoxModel):
                 "Clear the stored password when the password comes from OpenBao, so NetBox no longer holds it."
             )
 
+        # A member checks the proxy's needs only when it is saved, so turning the proxy on checks them all.
+        # Once it is on, the detail page lists what a member lacks (configuration_errors), and the
+        # relationship's other fields stay editable.
+        if self.ha_proxy_enabled and self.pk and not self._proxy_was_enabled():
+            problems = self._proxy_member_problems()
+            if problems:
+                errors["ha_proxy_enabled"] = problems
+
         if errors:
             raise ValidationError(errors)
+
+    def _proxy_was_enabled(self):
+        return type(self).objects.filter(pk=self.pk, ha_proxy_enabled=True).exists()
+
+    def _proxy_member_problems(self):
+        """What each member lacks to sit behind the HA reverse proxy, as '<server>: <reason>'."""
+        return [
+            f"{server.name}: {reason}"
+            for server in self.servers.order_by("name")
+            for reason in server.proxy_problems().values()
+        ]
 
     def configuration_errors(self):
         """Why this relationship cannot produce a working HA configuration.
@@ -280,7 +299,8 @@ class DHCPHARelationship(NetBoxModel):
 
         The credential checks repeat what clean() enforces, because rows saved
         before clean() checked them are never re-validated. The detail page is
-        where an operator would notice one.
+        where an operator would notice one. With the reverse proxy on, so does
+        what each member lacks for it.
         """
         errors = list(self._credential_problems().values())
 
@@ -315,6 +335,14 @@ class DHCPHARelationship(NetBoxModel):
 
         elif self.mode == "passive-backup" and primary < 1:
             errors.append("Passive backup needs at least one primary server; found none.")
+
+        if self.ha_proxy_enabled:
+            errors.extend(self._proxy_member_problems())
+        else:
+            # A member saved with HA TLS before it was refused
+            errors.extend(
+                f"{server.name}: {HA_TLS_UNSUPPORTED}" for server in self.servers.order_by("name") if server.ha_tls
+            )
 
         return errors
 

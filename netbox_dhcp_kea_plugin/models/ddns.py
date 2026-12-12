@@ -87,8 +87,8 @@ class TSIGKey(NetBoxModel):
         default="",
         help_text=(
             "Base64-encoded TSIG secret (used when backend is 'plaintext'). "
-            "Leave blank or enter any non-base64 text to auto-generate a fresh "
-            "random secret matching the selected algorithm."
+            "Paste the secret or the key statement tsig-keygen prints, or leave it "
+            "empty to generate a random secret for the selected algorithm."
         ),
     )
     secret_ref = models.CharField(
@@ -128,26 +128,47 @@ class TSIGKey(NetBoxModel):
         nbytes = self._ALGORITHM_BYTE_LEN.get(self.algorithm, 32)
         return _base64.b64encode(_secrets.token_bytes(nbytes)).decode()
 
-    def _normalize_secret(self):
-        """If plaintext secret isn't valid base64 of the algorithm's natural
-        length, replace it with a freshly generated one. Idempotent."""
-        if self.secret_backend != "plaintext":
-            return
+    def _generate_secret_if_empty(self):
+        """Give a plaintext key without a secret a random one of the algorithm's length."""
+        if self.secret_backend == "plaintext" and not self.secret_plaintext:
+            self.secret_plaintext = self._generate_secret()
+
+    # The key statement tsig-keygen prints, on one line once pasted into the form:
+    #   key "name" { algorithm hmac-sha256; secret "base64=="; };
+    _KEY_STATEMENT_SECRET = re.compile(r'\bsecret\s+"([^"]*)"\s*;')
+    _KEY_STATEMENT_ALGORITHM = re.compile(r'\balgorithm\s+"?([A-Za-z0-9-]+)')
+
+    def _take_pasted_secret(self):
+        """Keep the secret of a pasted key statement, or the secret as typed; why it can't be used, or None.
+
+        A secret the DNS server doesn't have fails every update with BADSIG, so nothing is replaced:
+        a value that isn't base64 is refused. Its length isn't checked, as Kea accepts any.
+        """
         import base64 as _base64
         import binascii as _binascii
 
-        expected_len = self._ALGORITHM_BYTE_LEN.get(self.algorithm)
-        if self.secret_plaintext:
-            try:
-                decoded = _base64.b64decode(self.secret_plaintext, validate=True)
-                if expected_len is None or len(decoded) == expected_len:
-                    return
-            except (_binascii.Error, ValueError):
-                pass
-        self.secret_plaintext = self._generate_secret()
+        value = self.secret_plaintext.strip()
+        statement = self._KEY_STATEMENT_SECRET.search(value)
+        if statement:
+            algorithm = self._KEY_STATEMENT_ALGORITHM.search(value)
+            if algorithm and algorithm.group(1).upper() != self.algorithm:
+                return (
+                    f"The pasted key uses {algorithm.group(1)}, and this key {self.algorithm}. "
+                    "Choose the same algorithm as the DNS server."
+                )
+            value = statement.group(1)
+        try:
+            _base64.b64decode(value, validate=True)
+        except (_binascii.Error, ValueError):
+            return (
+                "Not a base64 TSIG secret. Paste the secret or the key statement tsig-keygen prints, "
+                "or leave it empty to generate one."
+            )
+        self.secret_plaintext = value
+        return None
 
     def save(self, *args, **kwargs):
-        self._normalize_secret()
+        self._generate_secret_if_empty()
         return super().save(*args, **kwargs)
 
     @staticmethod
@@ -182,7 +203,10 @@ class TSIGKey(NetBoxModel):
         errors = {}
 
         if self.secret_backend == "plaintext":
-            self._normalize_secret()
+            problem = self._take_pasted_secret() if self.secret_plaintext else None
+            if problem:
+                errors["secret_plaintext"] = problem
+            self._generate_secret_if_empty()
         else:
             if not self.secret_ref:
                 errors["secret_ref"] = f"Backend '{self.secret_backend}' requires a reference."
