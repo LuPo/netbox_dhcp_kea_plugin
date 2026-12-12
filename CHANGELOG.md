@@ -61,9 +61,9 @@ The 6100-line `models.py` is now `models/`, one module per area: `servers`, `sub
 - Coverage is no longer measured on every run: `make test-cov` and CI measure it.
 
 ### Development — CI checks the rendered configuration with Kea
-`tests/test_kea_config_check.py` renders every server of the demo data and checks it with `kea-dhcp4 -T`, which also loads the hook libraries and parses their parameters, and every D2 configuration with `kea-dhcp-ddns -t`. It is skipped where Kea is not installed. CI installs Kea from ISC's packages (`.github/scripts/install-kea.sh`): the whole suite runs with Kea 3.0, and the check alone with Kea 3.2 and Kea's development version.
+`tests/test_kea_config_check.py` renders every server of the demo data and checks it with `kea-dhcp4 -T`, which also loads the hook libraries and parses their parameters, and every D2 configuration with `kea-dhcp-ddns -t`. It is skipped where Kea is not installed. CI installs Kea from ISC's packages (`.github/scripts/install-kea.sh`): the whole suite runs with Kea 3.0, the LTS, and the check alone with Kea 3.2. Only ISC's stable releases are tested, not Kea's development series: the plugin aims to work with the released versions.
 
-Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, and a TSIG secret written into the configuration. The plugin cannot render either otherwise yet, so those two jobs run Kea with `-X`, which turns the security checks off; the configuration is still checked against the newer grammar. The features page says so under *Control sockets*.
+Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, and a TSIG secret written into the configuration. The plugin cannot render either otherwise yet, so the Kea 3.2 job runs Kea with `-X`, which turns the security checks off; the configuration is still checked against the newer grammar. The features page says so under *Control sockets*.
 
 ### Development — more CI checks
 - CI fails on a model change without a migration (`makemigrations --check`).

@@ -3,7 +3,7 @@
 # ISC's Cloudsmith repositories, on Ubuntu or Debian. Run as root.
 #
 # Usage: install-kea.sh <repository>
-#   repository: kea-3-0 (the LTS), kea-3-2 or kea-dev
+#   repository: kea-3-0 (the LTS) or kea-3-2, ISC's stable releases
 #
 # Does what ISC's setup.deb.sh does, without piping a downloaded script into a
 # root shell: add the repository's signing key and its apt source, then install.
@@ -16,7 +16,6 @@ repo="${1:?usage: install-kea.sh <repository>}"
 case "$repo" in
   kea-3-0) key_id="B16C44CD45514C3C" ;;
   kea-3-2) key_id="720DD962343B440F" ;;
-  kea-dev) key_id="98CB594EC0EC6D3A" ;;
   *)
     echo "No signing key known for repository '$repo'" >&2
     exit 2
