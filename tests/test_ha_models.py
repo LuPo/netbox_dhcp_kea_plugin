@@ -1226,13 +1226,26 @@ class TestResolveHALibraryPath:
     assigned to the server instead of using hardcoded paths.
     """
 
-    def test_no_hook_groups_uses_default_path(self, dhcp_server_factory):
-        """Without any hook groups, the default /usr/lib64/kea/hooks is used."""
+    def test_no_hook_groups_uses_the_bare_file_name(self, dhcp_server_factory):
+        """Without any hook groups, the bare file name: Kea looks it up in its hooks directory."""
         server = dhcp_server_factory()
 
         path = server._resolve_ha_library_path("libdhcp_ha.so")
 
-        assert path == "/usr/lib64/kea/hooks/libdhcp_ha.so"
+        assert path == "libdhcp_ha.so"
+
+    def test_single_hook_group_without_a_directory_uses_the_bare_file_name(self, dhcp_server_factory):
+        """A group with no library_path gives the bare file name, not "/libdhcp_ha.so"."""
+        from netbox_dhcp_kea_plugin.models import HookGroup
+
+        server = dhcp_server_factory()
+        group = HookGroup.objects.create(name="kea-own-directory")
+        group.servers.add(server)
+
+        path = server._resolve_ha_library_path("libdhcp_ha.so")
+
+        assert group.library_path == ""
+        assert path == "libdhcp_ha.so"
 
     def test_single_hook_group_uses_group_library_path(self, dhcp_server_factory):
         """A single hook group's library_path is used as the base path."""
@@ -1249,8 +1262,8 @@ class TestResolveHALibraryPath:
 
         assert path == "/opt/kea/lib/hooks/libdhcp_ha.so"
 
-    def test_single_hook_group_with_default_path(self, dhcp_server_factory):
-        """A single hook group with default library_path."""
+    def test_single_hook_group_with_rhels_directory(self, dhcp_server_factory):
+        """A single hook group with RHEL's hooks directory."""
         from netbox_dhcp_kea_plugin.models import HookGroup
 
         server = dhcp_server_factory()
@@ -1306,8 +1319,8 @@ class TestResolveHALibraryPath:
 
         assert path == "/opt/kea/hooks/libdhcp_ha.so"
 
-    def test_multiple_groups_different_library_paths_falls_back_to_default(self, dhcp_server_factory):
-        """Multiple groups with different library_paths and no matching hook falls back to default."""
+    def test_multiple_groups_different_library_paths_falls_back_to_the_bare_file_name(self, dhcp_server_factory):
+        """Multiple groups with different library_paths and no matching hook: the bare file name."""
         from netbox_dhcp_kea_plugin.models import HookGroup
 
         server = dhcp_server_factory()
@@ -1324,7 +1337,7 @@ class TestResolveHALibraryPath:
 
         path = server._resolve_ha_library_path("libdhcp_ha.so")
 
-        assert path == "/usr/lib64/kea/hooks/libdhcp_ha.so"
+        assert path == "libdhcp_ha.so"
 
     def test_multiple_groups_different_paths_but_matching_hook_uses_hook_group(self, dhcp_server_factory):
         """Multiple groups with different paths but one contains the hook — use that group's path."""
@@ -1428,8 +1441,8 @@ class TestToKeaDictHAHooksLibraryPaths:
         assert ha_hook["library"] == "/opt/custom/kea/hooks/libdhcp_ha.so"
         assert lease_hook["library"] == "/opt/custom/kea/hooks/libdhcp_lease_cmds.so"
 
-    def test_ha_hooks_default_path_without_hook_groups(self, dhcp_server_factory):
-        """Without hook groups, HA hooks use the default /usr/lib64/kea/hooks path."""
+    def test_ha_hooks_bare_file_names_without_hook_groups(self, dhcp_server_factory):
+        """Without hook groups, the HA hooks are bare file names, found in Kea's hooks directory."""
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
         relationship = DHCPHARelationship.objects.create(
@@ -1455,8 +1468,8 @@ class TestToKeaDictHAHooksLibraryPaths:
         ha_hook = next(h for h in hooks if "libdhcp_ha.so" in h["library"])
         lease_hook = next(h for h in hooks if "libdhcp_lease_cmds.so" in h["library"])
 
-        assert ha_hook["library"] == "/usr/lib64/kea/hooks/libdhcp_ha.so"
-        assert lease_hook["library"] == "/usr/lib64/kea/hooks/libdhcp_lease_cmds.so"
+        assert ha_hook["library"] == "libdhcp_ha.so"
+        assert lease_hook["library"] == "libdhcp_lease_cmds.so"
 
     def test_ha_hook_not_duplicated_when_in_hook_group(self, dhcp_server_factory):
         """If the HA hook is already provided by a hook group, it should be replaced (not duplicated)."""

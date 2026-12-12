@@ -40,7 +40,7 @@ from .defaults import (
     get_model_default,
 )
 from .ha import DHCPHARelationship, basic_auth_problems
-from .hooks import Hook, HookGroup
+from .hooks import Hook, HookGroup, join_library_path
 from .options import OptionData, OptionDataIPSource, OptionDefinition, VendorOptionSpace
 from .servers import DHCPServer, order_client_classes
 from .stork import STORK_LOG_LEVEL_CHOICES, StorkAgentGroup, StorkServer
@@ -86,6 +86,7 @@ __all__ = [
     "get_default_server_valid_lifetime",
     "get_default_valid_lifetime",
     "get_model_default",
+    "join_library_path",
     "normalize_fqdn",
     "order_client_classes",
     "pki_allowed_zone_suffixes",

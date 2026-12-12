@@ -129,6 +129,26 @@ class TestUI:
 
         assert Hook.objects.filter(pk__in=[standard_hook.pk, custom_hook.pk]).count() == 2
 
+    @pytest.mark.parametrize("view", ["hook", "hook_hook_groups"])
+    def test_a_standard_hooks_pages_have_no_delete_button(self, client, admin_user, standard_hook, view):
+        client.force_login(admin_user)
+
+        resp = client.get(reverse(f"plugins:netbox_dhcp_kea_plugin:{view}", args=[standard_hook.pk]))
+
+        assert resp.status_code == 200
+        content = resp.content.decode()
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_edit", args=[standard_hook.pk]) in content
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_delete", args=[standard_hook.pk]) not in content
+
+    @pytest.mark.parametrize("view", ["hook", "hook_hook_groups"])
+    def test_a_custom_hooks_pages_have_a_delete_button(self, client, admin_user, custom_hook, view):
+        client.force_login(admin_user)
+
+        resp = client.get(reverse(f"plugins:netbox_dhcp_kea_plugin:{view}", args=[custom_hook.pk]))
+
+        assert resp.status_code == 200
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_delete", args=[custom_hook.pk]) in resp.content.decode()
+
 
 class TestCSVImport:
     def test_an_import_cannot_change_a_standard_hook(self, standard_hook):
@@ -140,7 +160,6 @@ class TestCSVImport:
                 "name": standard_hook.name,
                 "library_name": "libdhcp_other.so",
                 "description": standard_hook.description,
-                "is_standard": True,
                 "allowed_processes": "kea-dhcp4",
             },
         )
@@ -148,20 +167,37 @@ class TestCSVImport:
         assert not form.is_valid()
         assert "library_name" in form.errors
 
-    def test_an_import_cannot_create_a_standard_hook(self):
+    def test_an_import_creates_a_custom_hook(self):
         from netbox_dhcp_kea_plugin.forms import HookImportForm
 
         form = HookImportForm(
             data={
                 "name": "Imported Hook",
                 "library_name": "libimported.so",
-                "is_standard": True,
                 "allowed_processes": "kea-dhcp4",
             }
         )
 
-        assert not form.is_valid()
-        assert "is_standard" in form.errors
+        assert form.is_valid(), form.errors
+        assert form.save().is_standard is False
+
+    def test_a_csv_with_the_is_standard_column_is_refused(self, client, admin_user):
+        from netbox_dhcp_kea_plugin.models import Hook
+
+        client.force_login(admin_user)
+
+        resp = client.post(
+            reverse("plugins:netbox_dhcp_kea_plugin:hook_bulk_import"),
+            {
+                "data": "name,library_name,is_standard,allowed_processes\nImported Hook,libimported.so,false,kea-dhcp4",
+                "format": "csv",
+                "csv_delimiter": ",",
+            },
+        )
+
+        assert resp.status_code == 200
+        assert "Unrecognized header: is_standard" in str(resp.context["form"].errors)
+        assert not Hook.objects.filter(name="Imported Hook").exists()
 
 
 def test_an_unchanged_standard_hook_is_valid(standard_hook):

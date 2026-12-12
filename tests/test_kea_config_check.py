@@ -8,16 +8,17 @@ Skipped unless Kea is installed. CI installs it from ISC's packages
 (``.github/scripts/install-kea.sh``). Set ``KEA_DHCP4`` and ``KEA_DHCP_DDNS``
 to use other binaries, and ``KEA_CHECK_FLAGS`` to pass extra flags, such as
 ``-X`` to turn off the security checks of Kea 3.2 and later.
+
+The demo data uses open source hooks only, so every library it names must
+load: a missing one fails the check.
 """
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
 from io import StringIO
-from pathlib import PurePosixPath
 
 import pytest
 from django.core.management import call_command
@@ -50,42 +51,12 @@ def run_kea(binary, flag, config, directory, name):
     return f"{name}: {binary} {flag} exited {result.returncode}\n{result.stdout}{result.stderr}"
 
 
-@pytest.fixture(scope="module")
-def hooks_directory():
-    """The one directory Kea 3.0 and later load hook libraries from, from its own report."""
-    report = subprocess.run([KEA_DHCP4, "-W"], capture_output=True, text=True, timeout=60).stdout
-    match = re.search(r"Hooks directory:\s*(\S+)", report)
-    assert match, f"kea-dhcp4 -W names no hooks directory:\n{report}"
-    return PurePosixPath(match.group(1))
-
-
-def use_installed_hooks(dhcp4, hooks_directory, standard_libraries):
-    """Point the hook libraries at Kea's hooks directory, which differs between platforms.
-
-    The demo data names RHEL's directory, and Kea refuses any other than its
-    own. A standard hook the installed packages lack (a premium hook such as
-    libdhcp_cb_cmds.so) is left out; any other missing library stays, and fails.
-    """
-    libraries = []
-    for entry in dhcp4.get("hooks-libraries", []):
-        name = PurePosixPath(entry["library"]).name
-        local = hooks_directory / name
-        if not os.path.exists(local) and name in standard_libraries:
-            continue
-        libraries.append({**entry, "library": str(local)})
-    if libraries:
-        dhcp4["hooks-libraries"] = libraries
-    else:
-        dhcp4.pop("hooks-libraries", None)
-
-
-def test_the_demo_data_passes_keas_checks(tmp_path, hooks_directory):
-    from netbox_dhcp_kea_plugin.models import D2Daemon, DHCPServer, Hook
+def test_the_demo_data_passes_keas_checks(tmp_path):
+    from netbox_dhcp_kea_plugin.models import D2Daemon, DHCPServer
 
     call_command("generate_kea_demo_data", "--force", stdout=StringIO())
     # Covers the D2 control socket, which the demo data leaves unset
     D2Daemon.objects.update(control_socket_path=D2_CONTROL_SOCKET)
-    standard_libraries = set(Hook.objects.filter(is_standard=True).values_list("library_name", flat=True))
 
     servers = list(DHCPServer.objects.all())
     assert servers, "the demo data created no DHCP servers"
@@ -94,7 +65,8 @@ def test_the_demo_data_passes_keas_checks(tmp_path, hooks_directory):
     d2_checked = 0
     for server in servers:
         config = server.to_kea_dict()
-        use_installed_hooks(config["Dhcp4"], hooks_directory, standard_libraries)
+        libraries = [entry["library"] for entry in config["Dhcp4"].get("hooks-libraries", [])]
+        assert all("/" not in library for library in libraries), f"{server.name}: {libraries}"
         failures.append(run_kea(KEA_DHCP4, "-T", config, tmp_path, f"{server.name}-dhcp4.json"))
 
         d2 = server.d2_kea_dict()

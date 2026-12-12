@@ -612,19 +612,19 @@
     ],
     "hooks-libraries": [
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_cb_cmds.so"
+        "library": "libdhcp_class_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_host_cmds.so"
+        "library": "libdhcp_host_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_subnet_cmds.so"
+        "library": "libdhcp_subnet_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_lease_cmds.so"
+        "library": "libdhcp_lease_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_ha.so",
+        "library": "libdhcp_ha.so",
         "parameters": {
           "high-availability": [
             {

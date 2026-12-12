@@ -40,8 +40,11 @@ This page is the reference catalogue of every model and capability the plugin ex
 ## Hook libraries
 
 - **Hooks** — one row per Kea hook library: its file name, the Kea processes that may load it, and optional parameters as a JSON object. The standard Kea libraries are created when the plugin is installed; the form lets you change only the parameters and tags of those. A custom hook takes a file name or a full path.
-- **Hook Groups** — a set of hooks and the directory they are installed in (`library_path`, `/usr/lib64/kea/hooks` by default), assigned to DHCP servers and, for `kea-dhcp-ddns` hooks such as GSS-TSIG, to D2 daemons. A server's `hooks-libraries` holds the hooks of its groups that `kea-dhcp4` may load, each library once.
-- **HA libraries are added for you** — a member of an HA relationship gets `libdhcp_lease_cmds.so` and `libdhcp_ha.so`, the latter with the relationship's `high-availability` parameters, without either being in a group. Their directory follows the server's hook groups: the group that lists the library, else the one directory all its groups share, else `/usr/lib64/kea/hooks`.
+- **Hook Groups** — a set of hooks, assigned to DHCP servers and, for `kea-dhcp-ddns` hooks such as GSS-TSIG, to D2 daemons. A server's `hooks-libraries` holds the hooks of its groups that `kea-dhcp4` may load, each library once. A group's `library_path` is empty by default, and the libraries render as bare file names such as `libdhcp_lease_cmds.so`.
+- **HA libraries are added for you** — a member of an HA relationship gets `libdhcp_lease_cmds.so` and `libdhcp_ha.so`, the latter with the relationship's `high-availability` parameters, without either being in a group. Their directory follows the server's hook groups: the group that lists the library, else the one directory all its groups share, else none.
+
+!!! note "Kea loads hook libraries from its hooks directory only"
+    Kea 3.0 and later look a bare file name up in their hooks directory, and refuse a library anywhere else: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. The directory differs between platforms, `/usr/lib64/kea/hooks` on RHEL and `/usr/lib/x86_64-linux-gnu/kea/hooks` on Debian and Ubuntu; `kea-dhcp4 -W` prints it, and the `KEA_HOOKS_PATH` environment variable overrides it. Leave a group's `library_path` empty and the same configuration works everywhere. If you set it, it has to be that directory.
 
 ## Control sockets
 
