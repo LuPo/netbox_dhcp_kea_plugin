@@ -32,6 +32,7 @@ Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, a
 - The strict docs build runs on pull requests too, so a broken link fails the pull request instead of the deploy after the merge.
 - The version is set only in `netbox_dhcp_kea_plugin/__init__.py`; `pyproject.toml` reads it from there.
 - `.flake8` is gone; ruff does the linting.
+- The plugin declares NetBox 4.7 as its minimum instead of 4.7.0. NetBox's check treats the two alike.
 
 ### Fixed — a standard hook could be changed or deleted outside its edit form
 The edit form locks a standard hook's name, library, description and processes, but the REST API, the CSV import and the delete views did not. A standard hook can now change only its parameters and tags, on every path, and cannot be deleted: the REST API answers `400`, and a bulk delete that includes one deletes nothing. `is_standard` is read-only in the REST API, and a CSV import can no longer mark a hook as standard.
