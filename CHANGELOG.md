@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed — the option definition CSV import
+- A row without an `option_space` column skipped the check that a definition outside a vendor option space doesn't take a standard option's code, so it could import a custom dhcp4 definition on a standard code, which the edit form and the API refuse and Kea rejects. The row gets `dhcp4`, the default, and the check.
+- A `space` that is neither `dhcp4`, `dhcp6` nor a vendor option space's name put the definition in `dhcp4`. It is now refused: `No vendor option space is named '...'`.
+- Updating a definition (a row with `id`) that left out `option_type` failed with a server error, and one in a vendor option space that left out the space columns could be refused as a clash with a standard option. Both now use the definition's own values for what the row leaves out.
+
+### Fixed — a CSV import set left-out checkbox columns to false
+A new object's checkbox column left out of a CSV import was saved as false, even where the field defaults to true. It now gets the default. This affected:
+- option data `csv_format`: a row without it wanted its data in hex;
+- an HA relationship's `enable_multi_threading` and `http_dedicated_listener`;
+- a server's `ha_auto_failover`;
+- a Stork agent group's `prometheus_per_subnet_stats`.
+
+Objects imported before keep false. Check them if their CSV left the column out.
+
+### Fixed — a new HA standby kept the client classes chosen for it
+An HA standby takes its client classes from the primary, so client classes chosen when adding a standby go to the primary. They stayed on the standby instead, where Kea's configuration ignores them, and the page didn't show its note about the move. They now go to the primary, and the note shows. A standby added before keeps them: assign them to its primary.
+
 ### Changed — hook libraries load from Kea's own hooks directory
 Kea 3.0 and later load hook libraries only from their hooks directory, and refuse any other: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. That directory differs between platforms, so a hook group's old default, RHEL's `/usr/lib64/kea/hooks`, failed on Debian and Ubuntu.
 
@@ -44,6 +61,12 @@ A standard option definition can't be changed or deleted, but its page showed bo
 
 ### Added — `generate_kea_demo_data --seed`
 `--seed N` makes the command's random choices (lifetimes, which options and classes go on which subnet and pool) the same on every run, so the same seed on an empty database creates the same demo data.
+
+### Development — mypy is gone
+`make mypy` crashed inside django-stubs, and CI never ran it. NetBox has no type hints, so there was little for it to check. mypy and django-stubs are out of the `dev` extra, and the `make mypy` target is gone.
+
+### Development — more tests
+The list searches and custom filters, the option definition and option data forms, and the `repair_dhcp_services` command have tests. `tests/test_clientclass_redirect.py` tested a copy of the client class form's HA logic; it now submits the form.
 
 ### Development — the demo data command is split by object type
 The 2400-line `generate_kea_demo_data` command is now a package, `netbox_dhcp_kea_plugin/demo_data/`, with one mixin per object type: `options`, `client_classes`, `servers`, `ha`, `hooks`, `subnets`, `stork` and `ddns`, plus `prerequisites`, `cleanup` and `common` for the shared helpers and constants. The command keeps its arguments, `handle()` and `generate()`, which runs the steps in order. The methods moved unchanged, and the demo data comes out the same for a given seed.

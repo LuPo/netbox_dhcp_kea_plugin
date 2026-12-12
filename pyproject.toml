@@ -51,8 +51,6 @@ dev = [
     "ruff",
     "check-manifest==0.51",
     "pip>=24.0",
-    "django-stubs[compatible-mypy]",
-    "mypy",
 ]
 
 [project.urls]
@@ -103,16 +101,6 @@ fail_under = 0
 
 [tool.coverage.html]
 directory = "htmlcov"
-
-[tool.mypy]
-plugins = ["mypy_django_plugin.main"]
-python_version = "3.13"
-strict = false
-warn_return_any = true
-warn_unused_configs = true
-
-[tool.django-stubs]
-django_settings_module = "netbox.settings"
 
 [tool.ruff]
 line-length = 120

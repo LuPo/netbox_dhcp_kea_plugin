@@ -20,6 +20,7 @@ from ..models import (
     StorkServer,
     normalize_fqdn,
 )
+from .common import ImportModelDefaultsMixin
 
 # --- StorkServer Forms ---
 
@@ -244,7 +245,7 @@ class StorkAgentGroupFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class StorkAgentGroupImportForm(NetBoxModelImportForm):
+class StorkAgentGroupImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     class Meta:
         model = StorkAgentGroup
         fields = (

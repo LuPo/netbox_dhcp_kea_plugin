@@ -158,3 +158,89 @@ def test_repair_command_links_null_fk(vm_ip, service_template):
     server.refresh_from_db()
     assert server.service_id == service.pk
     assert Service.objects.filter(name=service_template.name, parent_object_id=parent.pk).count() == 1
+
+
+@pytest.fixture
+def unassigned_ip(db):
+    """An IPAddress on no interface, so there is no parent object to hold a service."""
+    from ipam.models import IPAddress
+
+    return IPAddress.objects.create(address="192.0.2.20/24")
+
+
+def _repair(*args):
+    """Run the repair command and return what it printed."""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    out = StringIO()
+    call_command("repair_dhcp_services", *args, stdout=out)
+    return out.getvalue()
+
+
+def _service_count(service_template):
+    from ipam.models import Service
+
+    return Service.objects.filter(name=service_template.name).count()
+
+
+@pytest.mark.parametrize("args", [(), ("--dry-run",)])
+def test_repair_command_with_nothing_to_repair(vm_ip, service_template, args):
+    _make_server("dhcp-linked", vm_ip, service_template)
+
+    assert "Nothing to repair" in _repair(*args)
+
+
+def test_repair_dry_run_would_link_the_existing_service(vm_ip, service_template):
+    server = _make_server("dhcp-dry-link", vm_ip, service_template)
+    type(server).objects.filter(pk=server.pk).update(service=None)
+
+    output = _repair("--dry-run")
+
+    assert "dhcp-dry-link" in output
+    assert "would link existing Service 'KEA DHCP Server'" in output
+    assert "[dry-run] Done. 1 repaired, 0 skipped." in output
+    server.refresh_from_db()
+    assert server.service is None
+
+
+def test_repair_dry_run_would_create_a_deleted_service(vm_ip, service_template):
+    server = _make_server("dhcp-dry-create", vm_ip, service_template)
+    server.service.delete()
+
+    output = _repair("--dry-run")
+
+    assert "would create Service 'KEA DHCP Server'" in output
+    assert "[dry-run] Done. 1 repaired, 0 skipped." in output
+    assert _service_count(service_template) == 0
+
+
+def test_repair_dry_run_would_skip_an_ip_without_parent(unassigned_ip, service_template):
+    server = _make_server("dhcp-no-parent", unassigned_ip, service_template)
+    assert server.service is None
+
+    output = _repair("--dry-run")
+
+    assert "dhcp-no-parent" in output
+    assert "no parent object on IP — would skip" in output
+    assert "[dry-run] Done. 0 repaired, 1 skipped." in output
+
+
+def test_repair_creates_a_deleted_service_and_skips_an_ip_without_parent(vm_ip, unassigned_ip, service_template):
+    repairable = _make_server("dhcp-recreate", vm_ip, service_template)
+    repairable.service.delete()
+    _make_server("dhcp-no-parent", unassigned_ip, service_template)
+
+    output = _repair()
+
+    repairable.refresh_from_db()
+    assert repairable.service is not None
+    assert repairable.service.parent == vm_ip.assigned_object.parent_object
+    assert vm_ip in repairable.service.ipaddresses.all()
+    assert f"dhcp-recreate (id={repairable.pk}): linked Service id={repairable.service_id}." in output
+    assert "could not link a service (IP has no parent object). Skipped." in output
+    assert "Done. 1 repaired, 1 skipped." in output
+    # Running it again finds only the server it can't repair, and creates nothing new
+    assert "Done. 0 repaired, 1 skipped." in _repair()
+    assert _service_count(service_template) == 1

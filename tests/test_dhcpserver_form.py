@@ -143,3 +143,93 @@ class TestIPAddressQuickAdd:
 
         assert response.status_code == 200
         assert f"{reverse('ipam:ipaddress_add')}?_quickadd=True".encode() in response.content
+
+
+@pytest.mark.django_db
+class TestDHCPServerFormSave:
+    """The server form also sets the hook groups and client classes, which hold the relation."""
+
+    def test_hook_groups_and_client_classes_follow_the_selection(self, dhcp_server_factory, client_class_factory):
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+        from netbox_dhcp_kea_plugin.models import HookGroup
+
+        server = dhcp_server_factory(name="dhcp-edit")
+        old_group, new_group = HookGroup.objects.create(name="old-hooks"), HookGroup.objects.create(name="new-hooks")
+        old_class, new_class = client_class_factory(name="OldClass"), client_class_factory(name="NewClass")
+        old_group.servers.add(server)
+        old_class.servers.add(server)
+
+        form = DHCPServerForm(
+            data=_form_data(server, hook_groups=[new_group.pk], client_classes=[new_class.pk]), instance=server
+        )
+
+        assert form.is_valid(), form.errors
+        form.save()
+        assert list(server.hook_groups.all()) == [new_group]
+        assert list(server.client_classes.all()) == [new_class]
+
+    def test_an_edited_standby_has_no_class_or_option_fields(self, dhcp_server_factory):
+        """A standby takes both from its primary, so they are edited there."""
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        relationship = DHCPHARelationship.objects.create(name="pair", mode="hot-standby")
+        dhcp_server_factory(name="pair-primary", ha_relationship=relationship, ha_role="primary")
+        standby = dhcp_server_factory(name="pair-standby", ha_relationship=relationship, ha_role="standby")
+
+        fields = DHCPServerForm(instance=standby).fields
+
+        assert "client_classes" not in fields
+        assert "option_data" not in fields
+
+    @pytest.fixture
+    def new_standby(self, dhcp_server_factory, client_class_factory):
+        """A primary, a client class, and the submission adding the primary's standby with that class."""
+        from ipam.models import IPAddress
+
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        relationship = DHCPHARelationship.objects.create(name="pair", mode="hot-standby")
+        primary = dhcp_server_factory(
+            name="pair-primary", ha_relationship=relationship, ha_role="primary", ha_address="192.0.2.61"
+        )
+        phones = client_class_factory(name="Phones")
+        data = _form_data(
+            primary,
+            name="pair-standby",
+            ip_address=IPAddress.objects.create(address="192.0.2.62/24").pk,
+            ha_relationship=relationship.pk,
+            ha_role="standby",
+            ha_address="192.0.2.62",
+            client_classes=[phones.pk],
+        )
+        return primary, phones, data
+
+    def test_a_new_standby_gives_its_classes_to_the_primary(self, new_standby):
+        """NetBox saves the reverse relation itself, which put them on the standby."""
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+
+        primary, phones, data = new_standby
+
+        form = DHCPServerForm(data=data)
+
+        assert form.is_valid(), form.errors
+        standby = form.save()
+        assert list(phones.servers.all()) == [primary]
+        assert not standby.client_classes.exists()
+        assert form._redirected_to_primary is True
+        assert form._original_server_name == "pair-standby"
+
+    def test_the_add_page_says_the_classes_went_to_the_primary(self, client, admin_user, new_standby):
+        from django.contrib.messages import get_messages
+        from django.urls import reverse
+
+        primary, phones, data = new_standby
+        client.force_login(admin_user)
+
+        response = client.post(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_add"), data)
+
+        assert response.status_code == 302
+        assert list(phones.servers.all()) == [primary]
+        notes = [str(message) for message in get_messages(response.wsgi_request)]
+        assert any("Client classes have been assigned to the primary server 'pair-primary'" in n for n in notes), notes

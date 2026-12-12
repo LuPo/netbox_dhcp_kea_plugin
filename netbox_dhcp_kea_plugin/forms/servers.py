@@ -33,6 +33,7 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
+from .common import ImportModelDefaultsMixin
 
 
 class DHCPServerForm(NetBoxModelForm):
@@ -338,6 +339,17 @@ class DHCPServerForm(NetBoxModelForm):
             cleaned_data["pki_fqdn"] = DHCPServer.normalize_pki_fqdn(cleaned_data["pki_fqdn"])
         return cleaned_data
 
+    def _post_clean(self):
+        super()._post_clean()
+        # NetBox saves the reverse many-to-many fields too. An HA standby takes its client
+        # classes from the primary, so keep them off the standby: save() moves them there.
+        if not self.instance.is_ha_primary():
+            self.instance._m2m_values.pop("client_classes", None)
+            # Set here, not in save(): the edit view validates the submission again for its message
+            if self.cleaned_data.get("client_classes") and self.instance.get_ha_primary():
+                self._redirected_to_primary = True
+                self._original_server_name = self.instance.name
+
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)
         # Handle hook_groups (reverse ManyToMany relation from HookGroup)
@@ -435,7 +447,7 @@ class DHCPServerFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class DHCPServerImportForm(NetBoxModelImportForm):
+class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     stork_agent_group = CSVModelChoiceField(
         queryset=StorkAgentGroup.objects.all(),
         to_field_name="name",

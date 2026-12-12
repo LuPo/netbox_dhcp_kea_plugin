@@ -1,8 +1,32 @@
 """Widgets and validation shared by several forms."""
 
 from django import forms
-from django.core.exceptions import ValidationError
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.utils.safestring import mark_safe
+
+
+class ImportModelDefaultsMixin:
+    """A new object's checkbox column left out of an import gets the model field's default.
+
+    A form BooleanField reads a value it isn't given as False, and NetBox's bulk import
+    fills in only custom field defaults, so a field that defaults to True came in False.
+    An update keeps its stored value: NetBox drops the fields its row leaves out.
+    """
+
+    def clean(self):
+        super().clean()
+        if self.instance.pk is not None:
+            return self.cleaned_data
+        for name, field in self.fields.items():
+            if not isinstance(field, forms.BooleanField) or name in self.data:
+                continue
+            try:
+                model_field = self.instance._meta.get_field(name)
+            except FieldDoesNotExist:
+                continue
+            if model_field.has_default():
+                self.cleaned_data[name] = model_field.get_default()
+        return self.cleaned_data
 
 
 class BootstrapCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
