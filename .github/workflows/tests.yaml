@@ -53,6 +53,19 @@ jobs:
             # pytest-xdist workers: a runner has four CPUs
             workers: 4
             pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
+            check-migrations: true
+          # The oldest NetBox, netbox-dns and Python the plugin supports
+          # (min_version in __init__.py, requires-python in pyproject.toml).
+          # Migrating its test database fails if one of the plugin's migrations
+          # depends on a newer NetBox or netbox-dns migration.
+          - netbox: v4.7.0
+            netbox-dns: "==1.7.0"
+            python: "3.12"
+            kea: kea-3-0
+            kea-flags: ""
+            tests: tests
+            workers: 4
+            pytest-args: ""
           # Only the Kea check, on newer Kea. Kea 3.2 and later refuse an HTTP
           # control socket without TLS or authentication, and a TSIG secret
           # written into the configuration, which the plugin cannot render
@@ -122,6 +135,18 @@ jobs:
 
       - name: Install the plugin with its test extra
         run: pip install -e ".[test]"
+
+      # Fails on a model change that has no migration yet. Once is enough: on
+      # the newest NetBox, which the migrations are generated against.
+      - name: Check every model change has a migration
+        if: matrix.check-migrations
+        env:
+          PYTHONPATH: ${{ github.workspace }}/netbox-src/netbox:${{ github.workspace }}
+        run: >-
+          python netbox-src/netbox/manage.py makemigrations
+          netbox_dhcp_kea_plugin
+          --check
+          --dry-run
 
       # Building the test database runs every NetBox migration, which takes
       # about five minutes. A dump of it is cached under a key made of what
