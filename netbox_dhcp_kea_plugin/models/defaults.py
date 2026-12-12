@@ -52,3 +52,10 @@ def get_default_valid_lifetime():
 
 def get_default_max_lifetime():
     return get_model_default("Subnet", "max_lifetime", 7200)
+
+
+def get_default_secret_backend():
+    """The secret backend of a new TSIG key: the ``ddns_secret_backend`` setting."""
+    from netbox.plugins.utils import get_plugin_config
+
+    return get_plugin_config("netbox_dhcp_kea_plugin", "ddns_secret_backend") or "plaintext"

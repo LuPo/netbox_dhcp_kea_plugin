@@ -9,6 +9,17 @@ from django.urls import reverse
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
+# dhcp4 codes Kea defines itself that have no standard definition here: the protocol
+# options Kea sets on its own (50, 51, 53, 55, 58, 59, 61) and options such as 81
+# (client FQDN) and 82 (relay agent information). Kea 3.0 and 3.2 refuse another
+# definition of any of them: "unable to override definition of option '53' in standard
+# option space 'dhcp4'".
+KEA_DHCP4_CODES_WITHOUT_DEFINITION = frozenset(
+    (1, 12, 50, 51, 53, 55, 58, 59, 61, 79, 81, 82, 88, 90, 91, 92, 118, 124, 141, 143, 146)
+    + tuple(range(151, 158))
+    + (159, 212)
+)
+
 
 class VendorOptionSpace(NetBoxModel):
     """Vendor Option Space for managing vendor-specific DHCP options
@@ -146,6 +157,16 @@ class OptionDefinition(NetBoxModel):
 
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:optiondefinition", args=[self.pk])
+
+    def clean(self):
+        super().clean()
+        # Not tied to the code field: an import row that updates a definition may leave the column out.
+        if (
+            self.vendor_option_space_id is None
+            and self.option_space == "dhcp4"
+            and self.code in KEA_DHCP4_CODES_WITHOUT_DEFINITION
+        ):
+            raise ValidationError(f"Kea defines dhcp4 option {self.code} itself and refuses another definition of it.")
 
     IP_TYPES = {"ipv4-address", "ipv6-address"}
 

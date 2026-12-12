@@ -10,6 +10,7 @@ from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
 from .common import validate_user_context
+from .defaults import get_default_secret_backend
 from .servers import DHCPServer
 
 TSIG_ALGORITHM_CHOICES = (
@@ -77,7 +78,7 @@ class TSIGKey(NetBoxModel):
     secret_backend = models.CharField(
         max_length=20,
         choices=TSIG_SECRET_BACKEND_CHOICES,
-        default="plaintext",
+        default=get_default_secret_backend,
         help_text="Where the raw secret is sourced from at config-emission time",
     )
     secret_plaintext = models.CharField(

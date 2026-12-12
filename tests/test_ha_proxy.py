@@ -410,6 +410,26 @@ class TestPKIZoneEnforcement:
 
         primary.clean()
 
+    def test_a_suffix_may_end_with_a_dot(self, ha_pair, settings, monkeypatch):
+        _, primary, _ = ha_pair
+        monkeypatch.setitem(
+            settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "pki_allowed_zone_suffixes", ["pki.example.net."]
+        )
+
+        primary.clean()
+
+    @pytest.mark.parametrize("suffix", [".pki.example.net", "pki.example.net"])
+    def test_a_suffix_matches_whole_labels(self, ha_pair, settings, monkeypatch, suffix):
+        """A name in another zone that ends with the same letters is outside it."""
+        _, primary, _ = ha_pair
+        monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "pki_allowed_zone_suffixes", [suffix])
+        primary.pki_fqdn = "kea-a.evilpki.example.net"
+
+        with pytest.raises(ValidationError) as exc:
+            primary.clean()
+
+        assert "pki_fqdn" in exc.value.message_dict
+
 
 @pytest.mark.django_db
 class TestPKIIdentityAdvisories:

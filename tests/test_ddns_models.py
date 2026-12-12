@@ -161,6 +161,20 @@ def test_tsig_key_clean_generates_when_empty_plaintext():
     assert len(decoded) == 20  # HMAC-SHA1 natural length
 
 
+@pytest.mark.parametrize("backend", ["plaintext", "vault"])
+def test_a_new_tsig_key_takes_the_backend_setting(settings, monkeypatch, backend):
+    """ddns_secret_backend picks the backend of a new key, in the model and on the add form."""
+    from netbox_dhcp_kea_plugin.forms import TSIGKeyForm
+    from netbox_dhcp_kea_plugin.models import TSIGKey
+
+    monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "ddns_secret_backend", backend)
+
+    assert TSIGKey(name="new.").secret_backend == backend
+    form = TSIGKeyForm()
+    assert ("secret_ref" in form.fields) is (backend == "vault")
+    assert ("secret_plaintext" in form.fields) is (backend == "plaintext")
+
+
 def test_tsig_key_get_secret_plaintext(tsig_key):
     assert tsig_key.get_secret() == tsig_key.secret_plaintext
 

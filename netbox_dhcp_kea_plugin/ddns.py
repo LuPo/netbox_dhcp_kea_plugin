@@ -155,7 +155,7 @@ def _update_sources(server):
 def derive_for_server(server):
     """Work out the D2 domains ``server`` needs. Returns ``DerivedDDNS``."""
     result = DerivedDDNS()
-    if server.effective_d2_daemon is None or not server._effective_ddns_field("ddns_enable_updates"):
+    if server.effective_d2_daemon is None or not server.effective_ddns_enable_updates:
         return result
     result.enabled = True
 

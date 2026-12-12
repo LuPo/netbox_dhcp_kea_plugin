@@ -14,7 +14,7 @@ from netbox.models import NetBoxModel
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
-from .common import normalize_fqdn, pki_allowed_zone_suffixes, validate_lease_timers, validate_user_context
+from .common import in_zone, normalize_fqdn, pki_allowed_zone_suffixes, validate_lease_timers, validate_user_context
 from .defaults import (
     get_default_decline_probation_period,
     get_default_reservations_global,
@@ -920,7 +920,7 @@ class DHCPServer(NetBoxModel):
         if not suffixes:
             return
 
-        if not any(fqdn.endswith(suffix) for suffix in suffixes):
+        if not any(in_zone(fqdn, suffix) for suffix in suffixes):
             listed = ", ".join(sorted(suffixes))
             raise ValidationError(
                 {
@@ -1016,13 +1016,18 @@ class DHCPServer(NetBoxModel):
             return getattr(self.ha_relationship, name)
         return getattr(self, name)
 
+    @property
+    def effective_ddns_enable_updates(self):
+        """Whether the rendered ``dhcp-ddns`` block enables updates: the HA relationship's value when it sets the D2 daemon."""
+        return self._effective_ddns_field("ddns_enable_updates")
+
     def effective_ddns_block(self):
         """Build the ``dhcp-ddns`` block for kea-dhcp4/6, or None if not configured."""
         daemon = self.effective_d2_daemon
         if daemon is None:
             return None
         block = {
-            "enable-updates": self._effective_ddns_field("ddns_enable_updates"),
+            "enable-updates": self.effective_ddns_enable_updates,
             "server-ip": daemon.listener_ip,
             "server-port": daemon.port,
             "ncr-protocol": daemon.ncr_protocol,
@@ -1052,7 +1057,7 @@ class DHCPServer(NetBoxModel):
     def runs_local_d2(self):
         """Whether this host runs its own D2, configured from this server."""
         daemon = self.effective_d2_daemon
-        return daemon is not None and daemon.is_local and bool(self._effective_ddns_field("ddns_enable_updates"))
+        return daemon is not None and daemon.is_local and bool(self.effective_ddns_enable_updates)
 
     def d2_kea_dict(self, redact_secrets=False, derived=None):
         """This host's ``kea-dhcp-ddns.conf``, or None when it runs no D2.

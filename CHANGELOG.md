@@ -17,6 +17,18 @@ Exporting either list's current view failed with a server error.
 - A `space` that is neither `dhcp4`, `dhcp6` nor a vendor option space's name put the definition in `dhcp4`. It is now refused: `No vendor option space is named '...'`.
 - Updating a definition (a row with `id`) that left out `option_type` failed with a server error, and one in a vendor option space that left out the space columns could be refused as a clash with a standard option. Both now use the definition's own values for what the row leaves out.
 
+### Fixed — a custom dhcp4 definition on a code Kea defines itself
+Kea defines 30 dhcp4 options that have no standard definition here, among them the protocol options 50, 51, 53, 55, 58, 59 and 61, and 81 and 82. A custom definition on one of their codes was accepted, and Kea refused the configuration: `unable to override definition of option '53' in standard option space 'dhcp4'`. The form, the import and the API now refuse it. A definition saved before is refused when next saved: move it into a vendor option space, or delete it.
+
+### Fixed — the DDNS panel showed the server's own "Updates Enabled"
+A server whose HA relationship sets the D2 daemon takes `ddns_enable_updates` from the relationship, and its DDNS panel marks the value as inherited. The value shown was the server's own, so the page could show updates off while the configuration had them on. It now shows the relationship's.
+
+### Fixed — a PKI zone suffix matched part of a label
+With `pki_allowed_zone_suffixes` set to `[".pki.example.net"]`, the name `kea-a.evilpki.example.net` was accepted. A name now matches a zone by whole labels, and a suffix may end with a dot. Names saved before are not checked again until their server is saved.
+
+### Fixed — the `ddns_secret_backend` setting had no effect
+A new TSIG key started with `plaintext` whatever the setting said. It now starts with the setting's backend, on the add form and in the API. Existing keys keep theirs. Needs migration `0020`.
+
 ### Fixed — a CSV import set left-out checkbox columns to false
 A new object's checkbox column left out of a CSV import was saved as false, even where the field defaults to true. It now gets the default. This affected:
 - option data `csv_format`: a row without it wanted its data in hex;

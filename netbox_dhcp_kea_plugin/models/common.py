@@ -131,10 +131,15 @@ def normalize_fqdn(value):
 def pki_allowed_zone_suffixes():
     """Zone suffixes the internal PKI issues certificates for.
 
-    Normalised to compare against a DNS name: no leading dot, lower-case. Empty
-    (the default) means the restriction is switched off entirely.
+    Normalised to compare against a DNS name: no leading or trailing dot, lower-case.
+    Empty (the default) means the restriction is switched off entirely.
     """
     from netbox.plugins.utils import get_plugin_config
 
     configured = get_plugin_config("netbox_dhcp_kea_plugin", "pki_allowed_zone_suffixes") or []
-    return [suffix.lstrip(".").lower() for suffix in configured]
+    return [normalize_fqdn(suffix).lstrip(".") for suffix in configured]
+
+
+def in_zone(fqdn, zone):
+    """Whether the normalised name `fqdn` is `zone` or a name under it, compared by whole labels."""
+    return fqdn == zone or fqdn.endswith(f".{zone}")
