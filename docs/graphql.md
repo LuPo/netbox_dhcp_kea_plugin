@@ -20,7 +20,7 @@ to find the Kea subnets for a given prefix role and read their server and pools 
 ## Query roots
 
 Each exposed model provides a single-object lookup and a `_list` field (the list field accepts
-`filters`, `pagination`, and `ordering`):
+`filters` and `pagination`):
 
 | Query root | Returns |
 |---|---|
@@ -55,7 +55,7 @@ plugin types and to **native NetBox types**:
 | `ClientClassType` | — | `servers` |
 | `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet` |
 | `D2DaemonType` | `ip_address` → IPAM IP address | computed `servers` (the DHCP servers using it), `requires_secret_substitution` |
-| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `tsig_key`, `server_overrides`, `always_include`; computed `is_reverse`, `scope`, `ha_relationship_id` |
+| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `tsig_key`, `server_overrides`; computed `is_reverse`, `scope`, `ha_relationship_id` (`always_include` is a Boolean field) |
 | `DDNSServerOverrideType` | `nameserver` → netbox-dns nameserver | `ddns_domain`, `tsig_key` |
 | `DDNSPolicyType` | — | `servers`, `subnets`, `pools` |
 | `TSIGKeyType` | — | — |
@@ -99,14 +99,14 @@ plugin types and to **native NetBox types**:
   This lets the caller show, per subnet, how many addresses can still be reserved — without
   fetching the address list.
 
-- **`pools: [SubnetPoolEntry!]`** — every DHCP pool the subnet emits, in one list, whether or not
+- **`pools: [SubnetPoolEntryType!]`** — every DHCP pool the subnet emits, in one list, whether or not
   it has a `SubnetPool` config. Each entry has:
     - `pool_range: String` — the emitted `"start - end"` range;
     - `configured: Boolean` — `true` when a `SubnetPool` config is attached to the backing IP
       Range, `false` for a bare IP-Range pool or a computed pool;
-    - `ip_range: IPRange` — the backing IPAM IP Range (`null` for computed pools that have no IP
+    - `ip_range: IPRangeType` — the backing IPAM IP Range (`null` for computed pools that have no IP
       Range);
-    - `config: SubnetPool` — the attached config when `configured` (else `null`).
+    - `config: SubnetPoolType` — the attached config when `configured` (else `null`).
 
   Pools come from the subnet's `mark_utilized=False` child IP Ranges; when none are defined, the
   computed pool(s) from the available/usable space are returned instead (always `configured:
@@ -192,7 +192,7 @@ drop the `scope_type` filter and query each variant with `__typename`, then disp
             "config": { "id": "42" }
           }
         ],
-        "available_out_of_pool_count": 103
+        "available_out_of_pool_count": 101
       },
       {
         "prefix": {
@@ -222,8 +222,9 @@ IP-Range pool (`configured: false`, `config: null`). Use `subnet_pools` instead 
 the configured ones.
 
 The `available_out_of_pool_count` values above assume the default **`reservations-out-of-pool =
-True`**, under which it reflects only out-of-pool space: subnet 1 has a 151-address pool
-(`254 − 151 = 103`) and subnet 2 a 51-address pool (`254 − 51 = 203`). With
+True`**, under which it reflects only out-of-pool space: subnet 1 has a 151-address pool and
+holds both servers' addresses, which IPAM counts as used (`254 − 151 − 2 = 101`), and subnet 2
+a 51-address pool (`254 − 51 = 203`). With
 `reservations-out-of-pool = False` (in-pool reservations allowed) each would instead report every
 available address. See [Computed fields](#computed-fields).
 
