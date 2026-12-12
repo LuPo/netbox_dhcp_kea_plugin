@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed — secrets are files Kea reads, for every Kea version
+A rendered configuration no longer holds a secret. Kea reads each one from a file under the new `kea_secret_dir` setting, `/etc/kea/secrets` by default:
+- a TSIG key renders `secret-file`, not `secret`;
+- an HA peer renders `basic-auth-password-file`, not `basic-auth-password`;
+- an HTTP control socket with a user renders `authentication` with `user-file` and `password-file`.
+
+The deployment writes the files from two new endpoints, `dhcp-servers/{id}/secret-files/` and `d2-daemons/{id}/secret-files/`. Each file has the value NetBox stores, which needs the matching `view_secret_*` permission, or an OpenBao reference. See *Secret files* in the usage guide. Kea 3.0 and 3.2 both accept these forms, so every server's configuration changes once, whatever its version.
+
+Since the configuration holds no secret, `kea-config/` and the configuration tabs need no secret permission any more, and nothing is redacted. The KEA Configuration tab lists the server's secret files. `requires_secret_substitution` is gone from the D2 daemon API and GraphQL, because a configuration no longer carries references to substitute.
+
+### Added — authentication on the HTTP control socket
+A DHCP server's HTTP control socket takes a user and a password, stored in NetBox or as an OpenBao reference. A blank stored password is generated. The form suggests `stork-api`, since Stork's agent uses a user starting with `stork`. The new `view_secret_dhcpserver` permission gates the stored password. Kea 3.2 refuses an HTTP control socket without authentication, so a server running 3.2 or later, or an HA relationship raised to 3.2, is refused while an HTTP control socket has no user. The demo data's servers have one, and its HA pairs a password, so the Kea 3.2 CI check now runs with its security checks on. Needs migration `0022`.
+
 ### Added — the Kea version a server runs
 A DHCP server has a *Kea version*: a release train such as `3.0`, or a full version such as `3.2.1`. Blank follows a new setting, `default_kea_version`, which defaults to `3.0`. An HA relationship has the field too and sets the version for all its members, so a pair is upgraded in one edit; a member's own version must stay blank. The server API has `kea_version`, the stored value, and `effective_kea_version`, the version the server runs, which is what a deployment installs from. The rendered configuration doesn't depend on it. Needs migration `0021`.
 

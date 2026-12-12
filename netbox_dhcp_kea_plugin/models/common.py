@@ -1,5 +1,7 @@
 """Validation and helpers shared by several models."""
 
+import re
+
 from django.core.exceptions import ValidationError
 
 
@@ -143,3 +145,31 @@ def pki_allowed_zone_suffixes():
 def in_zone(fqdn, zone):
     """Whether the normalised name `fqdn` is `zone` or a name under it, compared by whole labels."""
     return fqdn == zone or fqdn.endswith(f".{zone}")
+
+
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def credential_problems(user, password, user_field, password_field, label):
+    """What HTTP basic auth forbids in a credential pair, keyed by field.
+
+    RFC 7617 splits the decoded header on the *first* colon, so a colon in the
+    user-id is invalid while one in the password is fine; neither may contain
+    control characters. KEA enforces the colon rule by refusing the whole
+    configuration, which stops the server from starting — so these are worth
+    catching long before a restart.
+    """
+    problems = {}
+    if user and ":" in user:
+        problems[user_field] = (
+            f"The {label} user must not contain ':' — HTTP basic auth uses it to separate "
+            "user from password, and Kea refuses the whole configuration. If this field was "
+            "filled by a browser or password manager, it is probably the password."
+        )
+    elif user and _CONTROL_CHARACTERS.search(user):
+        problems[user_field] = f"The {label} user must not contain control characters (tabs, newlines and the like)."
+    if password and _CONTROL_CHARACTERS.search(password):
+        problems[password_field] = (
+            f"The {label} password must not contain control characters (tabs, newlines and the like)."
+        )
+    return problems

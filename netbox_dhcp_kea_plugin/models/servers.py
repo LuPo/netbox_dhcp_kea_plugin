@@ -16,7 +16,14 @@ from netbox.plugins import get_plugin_config
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
-from .common import in_zone, normalize_fqdn, pki_allowed_zone_suffixes, validate_lease_timers, validate_user_context
+from .common import (
+    credential_problems,
+    in_zone,
+    normalize_fqdn,
+    pki_allowed_zone_suffixes,
+    validate_lease_timers,
+    validate_user_context,
+)
 from .defaults import (
     get_default_decline_probation_period,
     get_default_reservations_global,
@@ -44,6 +51,18 @@ KEA_VERSION_PATTERN = r"^[0-9]+\.[0-9]+(\.[0-9]+)?$"
 kea_version_validator = RegexValidator(
     KEA_VERSION_PATTERN, "Enter a release train such as 3.0, or a full version such as 3.2.1."
 )
+
+
+def kea_version_tuple(version):
+    """A Kea version as numbers to compare: "3.2" → (3, 2), "3.0.5" → (3, 0, 5).
+
+    A value the field refuses gives (), which compares below every version:
+    clean() still runs after the field's own validation has failed.
+    """
+    try:
+        return tuple(int(part) for part in version.split("."))
+    except ValueError:
+        return ()
 
 
 def default_kea_version():
@@ -374,6 +393,41 @@ class DHCPServer(NetBoxModel):
         verbose_name="Unix socket path",
         help_text="File path for the Unix domain socket (e.g., /var/run/kea/kea-dhcp4-socket)",
     )
+    # HTTP basic authentication on the HTTP control socket. Kea 3.2 refuses an
+    # HTTP socket with neither TLS nor authentication, and a user or password
+    # written into the configuration: both come from files the deployment
+    # writes (secret_files.py). Separate from the HA credentials.
+    ctrl_socket_auth_user = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Control socket user",
+        help_text=(
+            "User the HTTP control socket requires. Stork's agent picks a user starting with 'stork'. "
+            "Leave blank for no authentication, which Kea 3.2 and later refuse."
+        ),
+    )
+    ctrl_socket_auth_password = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Control socket password",
+        help_text="Password for the control socket user. Leave blank to generate a random one.",
+    )
+    ctrl_socket_auth_password_backend = models.CharField(
+        max_length=20,
+        choices=(
+            ("plaintext", "Plaintext (stored in NetBox DB)"),
+            ("vault", "OpenBao / Vault (by reference)"),
+        ),
+        default="plaintext",
+        verbose_name="Control socket password backend",
+        help_text="Where the password comes from. 'Vault' gives the deployment a reference, so it never enters NetBox.",
+    )
+    ctrl_socket_auth_password_ref = models.CharField(
+        max_length=512,
+        blank=True,
+        verbose_name="Control socket password reference",
+        help_text="OpenBao reference, <path>#<field>, e.g. dhcp/site-a/kea-a-control#password. Used with the vault backend.",
+    )
 
     @property
     def ctrl_socket_http_enabled(self):
@@ -385,10 +439,37 @@ class DHCPServer(NetBoxModel):
         """Return True if Unix control socket is enabled."""
         return self.ctrl_socket_type in ("unix", "both")
 
+    @property
+    def ctrl_socket_auth_password_by_reference(self):
+        return self.ctrl_socket_auth_password_backend == "vault"
+
+    @property
+    def ctrl_socket_auth_rendered(self):
+        """Whether the configuration has an HTTP control socket with authentication."""
+        return self.ctrl_socket_http_enabled and bool(self.ctrl_socket_auth_user)
+
+    def _generate_ctrl_socket_password_if_empty(self):
+        """Give a control socket user with a stored, empty password a random one.
+
+        Nobody types it: Kea and Stork's agent read it from the file the
+        deployment writes.
+        """
+        import secrets as _secrets
+
+        if (
+            self.ctrl_socket_auth_user
+            and not self.ctrl_socket_auth_password_by_reference
+            and not self.ctrl_socket_auth_password
+        ):
+            self.ctrl_socket_auth_password = _secrets.token_urlsafe(32)
+
     class Meta:
         ordering = ("name",)
         verbose_name = "DHCP Server"
         verbose_name_plural = "DHCP Servers"
+        permissions = [
+            ("view_secret_dhcpserver", "Can view the control socket password"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["ip_address", "service_template"],
@@ -426,6 +507,7 @@ class DHCPServer(NetBoxModel):
         return normalize_fqdn(value)
 
     def save(self, *args, **kwargs):
+        self._generate_ctrl_socket_password_if_empty()
         # A bound record is the authority; otherwise normalise whatever was typed.
         bound = self.pki_record()
         if bound is not None:
@@ -666,6 +748,8 @@ class DHCPServer(NetBoxModel):
                     {"ctrl_socket_unix_path": "Unix socket path is required when Unix control socket is enabled."}
                 )
 
+        self._validate_ctrl_socket_auth()
+
         validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
         validate_user_context(self.ddns_user_context, "ddns_user_context")
         self._validate_ddns_sender()
@@ -723,6 +807,48 @@ class DHCPServer(NetBoxModel):
 
         self._validate_ha_change_keeps_objects_served()
         self._validate_kea_version_in_ha()
+
+    def _validate_ctrl_socket_auth(self):
+        """Validate the control socket credentials, and require them where Kea does.
+
+        Kea 3.2 and later refuse an HTTP control socket with neither TLS nor
+        authentication, and the plugin renders no TLS on it.
+        """
+        from .ddns import TSIGKey
+
+        self._generate_ctrl_socket_password_if_empty()
+        by_reference = self.ctrl_socket_auth_password_by_reference
+        errors = credential_problems(
+            self.ctrl_socket_auth_user,
+            "" if by_reference else self.ctrl_socket_auth_password,
+            "ctrl_socket_auth_user",
+            "ctrl_socket_auth_password",
+            "control socket",
+        )
+        if by_reference:
+            if self.ctrl_socket_auth_password:
+                errors["ctrl_socket_auth_password"] = (
+                    "Clear the stored password when the password comes from OpenBao, so NetBox no longer holds it."
+                )
+            if self.ctrl_socket_auth_user and not self.ctrl_socket_auth_password_ref:
+                errors["ctrl_socket_auth_password_ref"] = "A password reference is required when a user is set."
+            elif self.ctrl_socket_auth_password_ref:
+                problem = TSIGKey.secret_ref_problem(self.ctrl_socket_auth_password_ref)
+                if problem:
+                    errors["ctrl_socket_auth_password_ref"] = problem
+        elif self.ctrl_socket_auth_password and not self.ctrl_socket_auth_user:
+            errors["ctrl_socket_auth_user"] = "A user is required when a control socket password is set."
+        if (
+            self.ctrl_socket_http_enabled
+            and not self.ctrl_socket_auth_user
+            and kea_version_tuple(self.effective_kea_version) >= (3, 2)
+        ):
+            errors["ctrl_socket_auth_user"] = (
+                f"This server runs Kea {self.effective_kea_version}, which refuses an HTTP control socket "
+                "without authentication. Set a user, e.g. stork-api."
+            )
+        if errors:
+            raise ValidationError(errors)
 
     def _validate_kea_version_in_ha(self):
         """In an HA relationship the relationship holds the Kea version, for both peers.
@@ -1021,7 +1147,7 @@ class DHCPServer(NetBoxModel):
             advisories.append(f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active.")
         return advisories
 
-    def get_ha_config(self, redact_secrets=False):
+    def get_ha_config(self):
         """Generate HA configuration if this server is part of an HA relationship.
 
         Returns:
@@ -1030,15 +1156,13 @@ class DHCPServer(NetBoxModel):
         if not self.ha_relationship:
             return None
 
-        return self.ha_relationship.to_kea_dict(this_server=self, redact_secrets=redact_secrets)
+        return self.ha_relationship.to_kea_dict(this_server=self)
 
-    def contains_secrets(self):
-        """Whether this server's Dhcp4 config carries a secret NetBox holds (the HA password)."""
-        return bool(self.ha_relationship_id and self.ha_relationship.holds_secret)
+    def secret_files(self, derived=None):
+        """The files this host's configurations read their secrets from."""
+        from netbox_dhcp_kea_plugin import secret_files
 
-    def requires_secret_substitution(self):
-        """Whether this server's Dhcp4 config carries a reference for the deployment to substitute."""
-        return bool(self.ha_relationship_id and self.ha_relationship.requires_secret_substitution)
+        return secret_files.files_for_server(self, derived=derived)
 
     @property
     def effective_kea_version(self):
@@ -1131,7 +1255,7 @@ class DHCPServer(NetBoxModel):
         daemon = self.effective_d2_daemon
         return daemon is not None and daemon.is_local and bool(self.effective_ddns_enable_updates)
 
-    def d2_kea_dict(self, redact_secrets=False, derived=None):
+    def d2_kea_dict(self, derived=None):
         """This host's ``kea-dhcp-ddns.conf``, or None when it runs no D2.
 
         Only a server using a local D2 daemon with updates enabled gets one; a
@@ -1141,23 +1265,7 @@ class DHCPServer(NetBoxModel):
             return None
         if derived is None:
             derived = self.derived_ddns()
-        return self.effective_d2_daemon.render(derived.domain_list, redact_secrets=redact_secrets)
-
-    def d2_contains_secrets(self, derived=None):
-        """Whether this host's D2 configuration carries a secret NetBox holds."""
-        if not self.runs_local_d2():
-            return False
-        if derived is None:
-            derived = self.derived_ddns()
-        return self.effective_d2_daemon.contains_secrets(derived.domain_list)
-
-    def d2_requires_secret_substitution(self, derived=None):
-        """Whether this host's D2 configuration holds references to substitute."""
-        if not self.runs_local_d2():
-            return False
-        if derived is None:
-            derived = self.derived_ddns()
-        return self.effective_d2_daemon.requires_secret_substitution(derived.domain_list)
+        return self.effective_d2_daemon.render(derived.domain_list)
 
     def get_ha_primary(self):
         """Get the primary server in this server's HA relationship, if any.
@@ -1406,13 +1514,28 @@ class DHCPServer(NetBoxModel):
         """
         sockets = []
         if self.ctrl_socket_http_enabled:
-            sockets.append(
-                {
-                    "socket-type": "http",
-                    "socket-address": self.ctrl_socket_http_address,
-                    "socket-port": self.ctrl_socket_http_port,
+            socket = {
+                "socket-type": "http",
+                "socket-address": self.ctrl_socket_http_address,
+                "socket-port": self.ctrl_socket_http_port,
+            }
+            if self.ctrl_socket_auth_rendered:
+                from netbox_dhcp_kea_plugin import secret_files
+
+                # Kea 3.2 refuses a clear-text user or password here: both are files,
+                # named relative to the directory.
+                socket["authentication"] = {
+                    "type": "basic",
+                    "realm": "kea-control",
+                    "directory": secret_files.control_dir(self),
+                    "clients": [
+                        {
+                            "user-file": secret_files.CONTROL_USER_FILE,
+                            "password-file": secret_files.CONTROL_PASSWORD_FILE,
+                        }
+                    ],
                 }
-            )
+            sockets.append(socket)
         if self.ctrl_socket_unix_enabled:
             sockets.append(
                 {
@@ -1422,11 +1545,11 @@ class DHCPServer(NetBoxModel):
             )
         return sockets
 
-    def to_kea_dict(self, redact_secrets=False):
+    def to_kea_dict(self):
         """Return a complete KEA Dhcp4 configuration dictionary for this server.
 
-        ``redact_secrets`` replaces the HA basic-auth password NetBox holds with a
-        placeholder; pass it when rendering for a user who may not see it.
+        It carries no secret: the HA password and the control socket's
+        credentials are files the deployment writes (``secret_files``).
 
         In HA mode, this method uses get_effective_* methods to pull configuration
         from the primary server, ensuring all HA peers have identical subnet configs.
@@ -1593,7 +1716,7 @@ class DHCPServer(NetBoxModel):
         hooks_libraries = self.get_hooks_libraries("kea-dhcp4")
 
         # Add HA hooks-libraries if this server is part of an HA relationship
-        ha_config = self.get_ha_config(redact_secrets=redact_secrets)
+        ha_config = self.get_ha_config()
         if ha_config:
             # Track libraries already added from hook groups
             seen_libraries = {h.get("library") for h in hooks_libraries}

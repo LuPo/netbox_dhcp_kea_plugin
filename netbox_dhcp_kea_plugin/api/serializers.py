@@ -550,6 +550,10 @@ class DHCPServerSerializer(NetBoxModelSerializer):
             "ctrl_socket_http_address",
             "ctrl_socket_http_port",
             "ctrl_socket_unix_path",
+            "ctrl_socket_auth_user",
+            "ctrl_socket_auth_password",
+            "ctrl_socket_auth_password_backend",
+            "ctrl_socket_auth_password_ref",
             "ctrl_socket_proxy_enabled",
             "stork_proxy_enabled",
             "valid_lifetime",
@@ -565,6 +569,12 @@ class DHCPServerSerializer(NetBoxModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Like the HA password: writable by anyone who may change the server,
+        # readable only with the permission.
+        request = self.context.get("request") if self.context else None
+        if request is None or not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_dhcpserver"):
+            if "ctrl_socket_auth_password" in self.fields:
+                self.fields["ctrl_socket_auth_password"].write_only = True
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_stork"):
             self.fields.pop("stork_agent_group", None)
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"):
@@ -1117,9 +1127,6 @@ class D2DaemonSerializer(NetBoxModelSerializer):
     # Writable: a remote-mode daemon cannot be created without it.
     ip_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
     servers = serializers.SerializerMethodField()
-    # Lets a deployment see that kea-config is a template before fetching it.
-    # For a local daemon this covers every host's configuration.
-    requires_secret_substitution = serializers.SerializerMethodField()
 
     class Meta:
         model = D2Daemon
@@ -1137,7 +1144,6 @@ class D2DaemonSerializer(NetBoxModelSerializer):
             "ncr_format",
             "dns_server_timeout",
             "servers",
-            "requires_secret_substitution",
             "tags",
             "custom_fields",
             "created",
@@ -1147,9 +1153,6 @@ class D2DaemonSerializer(NetBoxModelSerializer):
     def get_servers(self, obj):
         """The DHCP servers using this daemon; their subnets decide its domains."""
         return [{"id": server.id, "name": server.name} for server in obj.servers_using()]
-
-    def get_requires_secret_substitution(self, obj):
-        return obj.requires_secret_substitution()
 
 
 class DNSZoneField(serializers.PrimaryKeyRelatedField):

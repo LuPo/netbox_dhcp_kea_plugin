@@ -39,20 +39,35 @@ class TestVaultSecretBackend:
         defaults.update(kwargs)
         return TSIGKey.objects.create(**defaults)
 
-    def test_it_emits_a_reference_not_a_secret(self):
+    @staticmethod
+    def _file(key):
+        from netbox_dhcp_kea_plugin.secret_files import tsig_key_file
+
+        return tsig_key_file(key)
+
+    def test_it_gives_a_reference_not_a_secret(self):
         key = self._key()
 
-        entry = key.to_kea_dict()
+        entry = self._file(key)
 
-        assert entry["secret"] == "${BAO:kea/tsig/vault-key#secret}"
-        assert entry["name"] == "vault-key"
-        assert entry["algorithm"] == "hmac-sha256"
+        assert entry.reference == "${BAO:kea/tsig/vault-key#secret}"
+        assert entry.value is None
+        assert entry.permission is None
+
+    def test_the_config_names_the_file(self):
+        entry = self._key().to_kea_dict()
+
+        assert entry == {
+            "name": "vault-key",
+            "algorithm": "hmac-sha256",
+            "secret-file": "/etc/kea/secrets/tsig/vault-key",
+        }
 
     def test_the_stored_secret_is_never_emitted(self):
         """Even if a plaintext value lingers on the row, vault must not use it."""
         key = self._key(name="vault-with-leftover", secret_plaintext="c3VwZXItc2VjcmV0")
 
-        assert "c3VwZXItc2VjcmV0" not in key.to_kea_dict()["secret"]
+        assert "c3VwZXItc2VjcmV0" not in str(self._file(key).as_dict())
 
     def test_the_template_is_configurable(self, settings, monkeypatch):
         monkeypatch.setitem(
@@ -62,7 +77,7 @@ class TestVaultSecretBackend:
         )
         key = self._key(name="vault-custom")
 
-        assert key.to_kea_dict()["secret"] == "VAULT[kea/tsig/vault-key#secret]"
+        assert self._file(key).reference == "VAULT[kea/tsig/vault-key#secret]"
 
     def test_a_missing_reference_is_reported_clearly(self):
         from netbox_dhcp_kea_plugin.models import TSIGKey
@@ -71,19 +86,23 @@ class TestVaultSecretBackend:
         key = TSIGKey(name="vault-noref", algorithm="HMAC-SHA256", secret_backend="vault")
 
         with pytest.raises(TSIGSecretBackendError) as exc:
-            key.to_kea_dict()
+            self._file(key)
 
         assert "no secret reference" in str(exc.value)
 
-    def test_plaintext_still_returns_the_secret(self):
+    def test_plaintext_gives_the_secret_behind_the_permission(self):
         import base64
 
         secret = base64.b64encode(b"x" * 32).decode()  # HMAC-SHA256 natural length
         key = self._key(name="plain-key", secret_backend="plaintext", secret_ref="", secret_plaintext=secret)
 
-        assert key.to_kea_dict()["secret"] == secret
+        entry = self._file(key)
 
-    def test_the_daemon_reports_that_substitution_is_needed(
+        assert entry.value == secret
+        assert entry.reference is None
+        assert entry.permission == "netbox_dhcp_kea_plugin.view_secret_tsigkey"
+
+    def test_the_daemon_lists_a_reference_for_a_vault_key(
         self,
         d2_daemon,
         forward_zone,
@@ -91,26 +110,13 @@ class TestVaultSecretBackend:
     ):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 
-        assert d2_daemon.requires_secret_substitution(DDNSDomain.objects.all()) is False
+        assert d2_daemon.secret_files(DDNSDomain.objects.all()) == []
 
         forward_zone.nameservers.add(name_server)
         DDNSDomain.objects.create(zone=forward_zone, tsig_key=self._key())
 
-        assert d2_daemon.requires_secret_substitution(DDNSDomain.objects.all()) is True
-
-    def test_a_plaintext_only_daemon_needs_no_substitution(
-        self,
-        d2_daemon,
-        forward_zone,
-        name_server,
-        tsig_key,  # noqa: F811
-    ):
-        from netbox_dhcp_kea_plugin.models import DDNSDomain
-
-        forward_zone.nameservers.add(name_server)
-        DDNSDomain.objects.create(zone=forward_zone, tsig_key=tsig_key)
-
-        assert d2_daemon.requires_secret_substitution(DDNSDomain.objects.all()) is False
+        (entry,) = d2_daemon.secret_files(DDNSDomain.objects.all())
+        assert entry.by_reference
 
 
 @pytest.mark.django_db

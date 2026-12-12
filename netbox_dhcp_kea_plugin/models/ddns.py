@@ -240,8 +240,6 @@ class TSIGKey(NetBoxModel):
 
         return resolve_secret(self)
 
-    REDACTED_SECRET = "<hidden: requires the view_secret_tsigkey permission>"
-
     @property
     def holds_secret(self):
         """Whether this key renders a real secret, as opposed to a reference to one."""
@@ -249,22 +247,18 @@ class TSIGKey(NetBoxModel):
 
         return not is_reference_backend(backend_name_for(self))
 
-    def to_kea_dict(self, redact_secret=False):
+    def to_kea_dict(self):
         """Emit the Kea tsig-keys entry for this key.
 
-        The rendered secret is the real one for the plaintext backend, so a caller
-        rendering for a user must pass ``redact_secret`` unless that user holds the
-        ``view_secret_tsigkey`` permission. A reference is never redacted — it is
-        not a secret, and the deployment needs it to substitute one.
+        The secret is a file the deployment writes (``secret_files``), never the
+        configuration's own text: Kea 3.2 refuses a clear-text ``secret``.
         """
-        if redact_secret and self.holds_secret:
-            secret = self.REDACTED_SECRET
-        else:
-            secret = self.get_secret()
+        from netbox_dhcp_kea_plugin.secret_files import tsig_key_path
+
         entry = {
             "name": self.name,
             "algorithm": self.algorithm.lower(),
-            "secret": secret,
+            "secret-file": tsig_key_path(self),
         }
         if self.digest_bits:
             entry["digest-bits"] = self.digest_bits
@@ -468,7 +462,7 @@ class D2Daemon(NetBoxModel):
                     hooks_libraries.append(hook_entry)
         return hooks_libraries
 
-    def to_kea_dict(self, redact_secrets=False):
+    def to_kea_dict(self):
         """Emit the shared ``kea-dhcp-ddns.conf`` of a remote daemon.
 
         A local daemon has no single configuration — each host gets its own —
@@ -478,7 +472,7 @@ class D2Daemon(NetBoxModel):
         if self.is_local:
             raise LocalD2DaemonError(self.local_config_message())
         domains, _errors = self.derived_domains()
-        return self.render(domains, redact_secrets=redact_secrets)
+        return self.render(domains)
 
     def local_config_message(self):
         return (
@@ -486,13 +480,12 @@ class D2Daemon(NetBoxModel):
             "its own domains. Fetch the server's configuration (dhcp-servers/<id>/kea-config/) instead."
         )
 
-    def render(self, domains, redact_secrets=False):
+    def render(self, domains):
         """Emit a ``kea-dhcp-ddns.conf`` dictionary serving ``domains``.
 
         Domains are partitioned into forward/reverse based on the zone name
-        (``.in-addr.arpa`` or ``.ip6.arpa`` ⇒ reverse). ``redact_secrets``
-        replaces every secret NetBox holds with a placeholder; pass it when
-        rendering for a user without ``view_secret_tsigkey``.
+        (``.in-addr.arpa`` or ``.ip6.arpa`` ⇒ reverse). TSIG secrets are files
+        (``secret_files``), so the result holds no secret.
         """
         forward_domains = []
         reverse_domains = []
@@ -523,7 +516,7 @@ class D2Daemon(NetBoxModel):
             ]
         tsig_keys = self.tsig_keys(domains)
         if tsig_keys:
-            dhcp_ddns["tsig-keys"] = [key.to_kea_dict(redact_secret=redact_secrets) for key in tsig_keys]
+            dhcp_ddns["tsig-keys"] = [key.to_kea_dict() for key in tsig_keys]
         dhcp_ddns["forward-ddns"] = {"ddns-domains": forward_domains}
         dhcp_ddns["reverse-ddns"] = {"ddns-domains": reverse_domains}
         hooks_libraries = self.get_hooks_libraries()
@@ -532,19 +525,13 @@ class D2Daemon(NetBoxModel):
 
         return {"DhcpDdns": dhcp_ddns}
 
-    def contains_secrets(self, domains=None):
-        """Whether the emitted config carries a secret NetBox holds, not a reference."""
-        return any(key.holds_secret for key in self.tsig_keys(domains))
+    def secret_files(self, domains=None):
+        """The TSIG key files this daemon's configuration names."""
+        from netbox_dhcp_kea_plugin import secret_files
 
-    def requires_secret_substitution(self, domains=None):
-        """Whether the emitted config is a template rather than deployable.
-
-        True when any TSIG key it references resolves to a placeholder instead of
-        a secret. Consumers should assert on this rather than discover it when D2
-        fails TSIG authentication against a literal reference. For a local
-        daemon this covers every host's configuration.
-        """
-        return any(not key.holds_secret for key in self.tsig_keys(domains))
+        if domains is None:
+            domains, _errors = self.derived_domains()
+        return secret_files.files_for_d2(self, domains)
 
 
 class DDNSDomain(NetBoxModel):

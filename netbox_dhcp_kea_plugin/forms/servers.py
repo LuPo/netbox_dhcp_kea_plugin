@@ -33,7 +33,7 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
-from .common import ImportModelDefaultsMixin
+from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input
 
 
 class DHCPServerForm(NetBoxModelForm):
@@ -101,6 +101,16 @@ class DHCPServerForm(NetBoxModelForm):
                 InlineFields("ctrl_socket_http_address", "ctrl_socket_http_port", label="HTTP Socket")
             )
             ctrl_socket_items.append("ctrl_socket_proxy_enabled")
+            ctrl_socket_items += [
+                name
+                for name in (
+                    "ctrl_socket_auth_user",
+                    "ctrl_socket_auth_password_backend",
+                    "ctrl_socket_auth_password",
+                    "ctrl_socket_auth_password_ref",
+                )
+                if name in self.fields
+            ]
         if "ctrl_socket_unix_path" in self.fields:
             ctrl_socket_items.append("ctrl_socket_unix_path")
 
@@ -191,6 +201,10 @@ class DHCPServerForm(NetBoxModelForm):
             "ctrl_socket_http_address",
             "ctrl_socket_http_port",
             "ctrl_socket_unix_path",
+            "ctrl_socket_auth_user",
+            "ctrl_socket_auth_password",
+            "ctrl_socket_auth_password_backend",
+            "ctrl_socket_auth_password_ref",
             "ha_relationship",
             "ha_role",
             "ha_address",
@@ -210,6 +224,10 @@ class DHCPServerForm(NetBoxModelForm):
         )
         widgets = {
             "ctrl_socket_type": HTMXSelect(),
+            "ctrl_socket_auth_user": _secret_text_input(),
+            "ctrl_socket_auth_password": _secret_password_input(),
+            # Re-renders the form, so only the field for the chosen backend is shown.
+            "ctrl_socket_auth_password_backend": HTMXSelect(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -244,6 +262,22 @@ class DHCPServerForm(NetBoxModelForm):
         if ctrl_socket_type not in ("http", "both"):
             del self.fields["ctrl_socket_http_address"]
             del self.fields["ctrl_socket_http_port"]
+            for fname in (
+                "ctrl_socket_auth_user",
+                "ctrl_socket_auth_password",
+                "ctrl_socket_auth_password_backend",
+                "ctrl_socket_auth_password_ref",
+            ):
+                del self.fields[fname]
+        else:
+            # Stork's agent picks a user starting with "stork"
+            if not self.instance.pk:
+                self.fields["ctrl_socket_auth_user"].initial = "stork-api"
+            # A stored password or an OpenBao reference, never both.
+            if get_field_value(self, "ctrl_socket_auth_password_backend") == "vault":
+                del self.fields["ctrl_socket_auth_password"]
+            else:
+                del self.fields["ctrl_socket_auth_password_ref"]
         if ctrl_socket_type not in ("unix", "both"):
             del self.fields["ctrl_socket_unix_path"]
 
@@ -339,6 +373,14 @@ class DHCPServerForm(NetBoxModelForm):
             self.instance.pki_fqdn = cleaned_data["pki_fqdn"]
         elif cleaned_data.get("pki_fqdn"):
             cleaned_data["pki_fqdn"] = DHCPServer.normalize_pki_fqdn(cleaned_data["pki_fqdn"])
+
+        # The hidden password field is not submitted, so clear its stored value here:
+        # switching to OpenBao drops the password NetBox held, and back drops the reference.
+        if "ctrl_socket_auth_password_backend" in self.fields:
+            if cleaned_data.get("ctrl_socket_auth_password_backend") == "vault":
+                self.instance.ctrl_socket_auth_password = ""
+            else:
+                self.instance.ctrl_socket_auth_password_ref = ""
         return cleaned_data
 
     def _post_clean(self):
@@ -450,6 +492,9 @@ class DHCPServerFilterForm(NetBoxModelFilterSetForm):
 
 
 class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    # The export writes the password only for a user who may see it
+    export_secrets = {"ctrl_socket_auth_password": "netbox_dhcp_kea_plugin.view_secret_dhcpserver"}
+
     stork_agent_group = CSVModelChoiceField(
         queryset=StorkAgentGroup.objects.all(),
         to_field_name="name",
@@ -536,6 +581,10 @@ class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "ctrl_socket_http_address",
             "ctrl_socket_http_port",
             "ctrl_socket_unix_path",
+            "ctrl_socket_auth_user",
+            "ctrl_socket_auth_password",
+            "ctrl_socket_auth_password_backend",
+            "ctrl_socket_auth_password_ref",
             "tags",
         )
 

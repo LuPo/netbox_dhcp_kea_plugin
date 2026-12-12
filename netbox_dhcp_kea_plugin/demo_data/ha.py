@@ -1,5 +1,7 @@
 """HA relationships and their members."""
 
+import secrets
+
 from netbox_dhcp_kea_plugin.models import (
     DHCPHARelationship,
 )
@@ -41,6 +43,10 @@ class HAMixin:
                 defaults={
                     "mode": template["mode"],
                     "description": template["description"],
+                    # Authenticated HA channel; Kea reads the password from a file. Not from
+                    # self.rng: that would shift the rest of the seeded demo data.
+                    "ha_basic_auth_user": "kea-ha",
+                    "ha_basic_auth_password": secrets.token_urlsafe(24),
                 },
             )
             if created:

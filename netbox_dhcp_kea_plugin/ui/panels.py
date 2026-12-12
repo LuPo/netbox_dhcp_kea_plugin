@@ -2,7 +2,6 @@
 
 from django.urls import reverse
 from django.utils.html import format_html
-from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from netbox.ui import attrs, panels
 from netbox.ui.actions import CopyContent, PanelAction
@@ -622,6 +621,13 @@ class DHCPServerPanel(AttributesPanel):
         "ha_url": lambda server: not server.ha_relationship_id,
         "ha_auto_failover": lambda server: not server.ha_relationship_id,
         "http_socket": lambda server: not server.ctrl_socket_http_enabled,
+        "ctrl_socket_auth_user": lambda server: not server.ctrl_socket_http_enabled,
+        "ctrl_socket_auth_password": lambda server: (
+            not server.ctrl_socket_auth_rendered or server.ctrl_socket_auth_password_by_reference
+        ),
+        "ctrl_socket_auth_password_ref": lambda server: (
+            not server.ctrl_socket_auth_rendered or not server.ctrl_socket_auth_password_by_reference
+        ),
         "ctrl_socket_unix_path": lambda server: not server.ctrl_socket_unix_enabled,
     }
 
@@ -652,6 +658,13 @@ class DHCPServerPanel(AttributesPanel):
     ctrl_socket_type = attrs.ChoiceAttr("ctrl_socket_type", label=_("Control Socket"))
     http_socket = attrs.TemplatedAttr(
         "pk", template_name="netbox_dhcp_kea_plugin/attrs/http_socket.html", label=_("HTTP Socket")
+    )
+    ctrl_socket_auth_user = DefaultedAttr(
+        "ctrl_socket_auth_user", label=_("HTTP Socket User"), default_label=_("No authentication")
+    )
+    ctrl_socket_auth_password = SecretSetAttr("ctrl_socket_auth_password", label=_("HTTP Socket Password"))
+    ctrl_socket_auth_password_ref = attrs.TextAttr(
+        "ctrl_socket_auth_password_ref", label=_("HTTP Socket Password Reference"), style="font-monospace"
     )
     ctrl_socket_unix_path = attrs.TextAttr("ctrl_socket_unix_path", label=_("Unix Socket"))
 
@@ -746,68 +759,29 @@ class DHCPServerDDNSPanel(AttributesPanel):
     sender = attrs.TemplatedAttr("pk", template_name="netbox_dhcp_kea_plugin/attrs/ddns_sender.html")
 
 
-def secret_title_icons(template_message, redacted_message):
-    """Info icons after a config's title: a template awaiting substitution, hidden secrets.
+def secret_files_panel():
+    """The secret files a configuration names, from ``secret_files`` in the view's context."""
+    from netbox.ui.panels import TemplatePanel
 
-    Returns ``icons(context)``, reading ``requires_secret_substitution`` and
-    ``secrets_redacted`` from the view's context.
-    """
-
-    def icons(context):
-        parts = []
-        if context.get("requires_secret_substitution"):
-            parts.append(
-                format_html(
-                    '<i class="mdi mdi-information-outline text-muted ms-1" data-bs-toggle="tooltip" '
-                    'data-bs-placement="right" title="{}"></i>',
-                    template_message,
-                )
-            )
-        if context.get("secrets_redacted"):
-            parts.append(
-                format_html(
-                    '<i class="mdi mdi-lock text-info ms-1" data-bs-toggle="tooltip" data-bs-placement="right" '
-                    'title="{}"></i>',
-                    redacted_message,
-                )
-            )
-        return mark_safe("".join(str(part) for part in parts))
-
-    return icons
+    return TemplatePanel("netbox_dhcp_kea_plugin/panels/secret_files.html", title=_("Secret Files"))
 
 
-d2_config_title_icons = secret_title_icons(
-    _(
-        "This configuration is a template: at least one TSIG key uses the vault backend, so its "
-        "secret is rendered as a reference, not the secret itself. Substitute it on the target "
-        "before deploying, then validate the result. KEA reads each TSIG secret as base64 and "
-        "will not load the reference."
-    ),
-    _(
-        "TSIG secrets are hidden: revealing them requires the view_secret_tsigkey permission, so "
-        "this copy cannot be deployed as shown."
-    ),
-)
+def secret_files_context(list_files):
+    """``secret_files``, ``secret_files_error`` and ``secret_dir`` for the secret files panel."""
+    from netbox_dhcp_kea_plugin import secret_files
 
-dhcp4_config_title_icons = secret_title_icons(
-    _(
-        "This configuration is a template: the HA basic-auth password uses the vault backend, so it is "
-        "rendered as a reference. Substitute it on the target before deploying."
-    ),
-    _(
-        "The HA basic-auth password is hidden: revealing it requires the view_secret_dhcpharelationship "
-        "permission, so this copy cannot be deployed as shown."
-    ),
-)
+    try:
+        return {"secret_files": list_files(), "secret_dir": secret_files.secret_dir()}
+    except secret_files.SecretFileError as exc:
+        return {"secret_files": [], "secret_files_error": str(exc), "secret_dir": secret_files.secret_dir()}
 
 
 def kea_config_panel(element_id, title=None, **kwargs):
-    """A D2 configuration rendered by the view as ``d2_config``, with its info icons."""
+    """A D2 configuration rendered by the view as ``d2_config``."""
     return KeaJSONPanel(
         lambda _obj, ctx: ctx.get("d2_config"),
         title=title or _("kea-dhcp-ddns.conf"),
         element_id=element_id,
-        title_icons=d2_config_title_icons,
         **kwargs,
     )
 

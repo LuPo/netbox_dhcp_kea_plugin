@@ -14,7 +14,6 @@ from utilities.views import ViewTab, register_model_view
 from .. import filtersets, forms, models, tables
 from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
-from .ddns import _d2_config_context
 
 
 def _ddns_enabled(_instance=None):
@@ -291,37 +290,27 @@ class DHCPServerKeaConfigView(generic.ObjectView):
                     lambda _server, ctx: ctx["kea_config"],
                     title=_("kea-dhcp4.conf"),
                     element_id="kea-config",
-                    title_icons=ui_panels.dhcp4_config_title_icons,
                     # Open: the outer object and Dhcp4; its sections (subnet4, client-classes...) start folded
                     open_depth=2,
                     actions=[ui_panels.ExportAction("kea-config")],
                 ),
+                ui_panels.secret_files_panel(),
             ),
         ),
     )
 
     def get_extra_context(self, request, instance):
-        # Reading the config must not reveal the HA password the relationship page withholds.
-        redacted = instance.contains_secrets() and not request.user.has_perm(
-            "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"
-        )
+        # The configuration names secret files and holds no secret, so it needs no permission.
         return {
-            "kea_config": instance.to_kea_dict(redact_secrets=redacted),
-            "secrets_redacted": redacted,
-            "requires_secret_substitution": instance.requires_secret_substitution(),
+            "kea_config": instance.to_kea_dict(),
+            **ui_panels.secret_files_context(instance.secret_files),
         }
 
     def get(self, request, **kwargs):
         if request.GET.get("export") == "kea-config":
-            from django.core.exceptions import PermissionDenied
             from django.http import HttpResponse
 
             server = self.get_object(**kwargs)
-            # A download is for deploying, so it is refused rather than redacted.
-            if server.contains_secrets() and not request.user.has_perm(
-                "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"
-            ):
-                raise PermissionDenied("Downloading this configuration requires view_secret_dhcpharelationship.")
             response = HttpResponse(json.dumps(server.to_kea_dict(), indent=4), content_type="application/json")
             response["Content-Disposition"] = f'attachment; filename="{server.name}_kea-config.json"'
             return response
@@ -368,12 +357,5 @@ class DHCPServerD2ConfigView(generic.ObjectView):
             "derived": derived,
         }
         if context["runs_local_d2"]:
-            context.update(
-                _d2_config_context(
-                    request,
-                    lambda redact: instance.d2_kea_dict(redact_secrets=redact, derived=derived),
-                    instance.d2_contains_secrets(derived),
-                    instance.d2_requires_secret_substitution(derived),
-                )
-            )
+            context["d2_config"] = instance.d2_kea_dict(derived=derived)
         return context

@@ -56,15 +56,13 @@ jobs:
             check-migrations: true
           # Only the Kea check, on Kea 3.2, the newer stable release. Only
           # released stable versions are tested, not Kea's development series.
-          # Kea 3.2 refuses an HTTP control socket without TLS or
-          # authentication, and a TSIG secret written into the configuration,
-          # which the plugin cannot render otherwise yet. -X turns those
-          # security checks off; the grammar and everything else is still checked.
+          # With its security checks on: secrets are files, and the HTTP
+          # control socket has authentication.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
             kea: kea-3-2
-            kea-flags: "-X"
+            kea-flags: ""
             tests: tests/test_kea_config_check.py
             workers: 0
             pytest-args: ""

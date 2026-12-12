@@ -53,13 +53,14 @@ DHCP servers can be configured with Kea control sockets for management access:
 - **HTTP control socket** — IP-validated address and port for the HTTP command channel.
 - **Unix control socket** — Filesystem path for the Unix domain socket.
 - **Dynamic form fields** — Selecting a control-socket type instantly shows or hides the relevant fields (uses the same HTMX pattern as NetBox's 802.1Q VLAN mode selector — no save or page reload required).
-- **Validation** — `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled; `ha_address` and `ctrl_socket_http_address` must be valid IP addresses.
+- **Authentication** — An HTTP control socket with a user gets HTTP basic authentication. Kea reads the user and password from [secret files](usage.md#secret-files), never from the configuration. The password is stored in NetBox (generated when left blank) and readable with `view_secret_dhcpserver`, or is an OpenBao reference. The form suggests `stork-api`: Stork's agent uses a user starting with `stork`.
+- **Validation** — `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled; `ha_address` and `ctrl_socket_http_address` must be valid IP addresses. A server running Kea 3.2 or later needs a user on its HTTP control socket.
 
 The plugin emits Kea 3.0's plural `control-sockets` array (`socket-type: http` with `socket-address` / `socket-port`, and `socket-type: unix` with `socket-name`). The standalone `kea-ctrl-agent` (Control Agent) is **removed in Kea 3.0** — the DHCP daemons open their HTTP / Unix control sockets directly, which is exactly what this block models. You no longer configure a separate CA process.
 
 !!! warning "Kea 3.2 and later"
 
-    Kea 3.2 refuses an HTTP control socket that has neither TLS nor authentication ("Unsecured HTTP control channel"), and `kea-dhcp-ddns` refuses a TSIG key whose `secret` is written into the configuration ("use of clear text TSIG 'secret' is NOT SECURE"). The plugin renders neither TLS nor authentication on a control socket, nor a TSIG `secret-file`, yet. Run Kea 3.0, the LTS, or start Kea 3.2 with `-X`, which turns these security checks off.
+    Kea 3.2 refuses an HTTP control socket that has neither TLS nor authentication ("Unsecured HTTP control channel"), a clear-text user or password in its authentication, and a TSIG key whose `secret` is written into the configuration. The plugin renders every secret as a file, for every Kea version, so a configuration passes these checks once the HTTP control socket has a user. The plugin refuses to save a Kea 3.2 server whose HTTP control socket has none.
 
 ### Is a control socket necessary?
 
