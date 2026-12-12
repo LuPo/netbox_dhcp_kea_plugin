@@ -22,7 +22,7 @@ from ..models import (
     DHCPHARelationship,
     DHCPServer,
 )
-from .common import _secret_password_input, _secret_text_input
+from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input
 
 
 # DHCPHARelationship Forms
@@ -169,7 +169,7 @@ class DHCPHARelationshipFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class DHCPHARelationshipImportForm(NetBoxModelImportForm):
+class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     mode = CSVChoiceField(
         choices=DHCPHARelationship.HA_MODE_CHOICES,
         help_text="HA mode: hot-standby, load-balancing, or passive-backup",

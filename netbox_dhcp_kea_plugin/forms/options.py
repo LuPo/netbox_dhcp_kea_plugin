@@ -26,6 +26,7 @@ from ..models import (
     OptionDefinition,
     VendorOptionSpace,
 )
+from .common import ImportModelDefaultsMixin
 
 
 def standard_option_using_code(code, option_space, exclude_pk=None):
@@ -551,14 +552,6 @@ class OptionDataForm(NetBoxModelForm):
         base.append(FieldSet("description", "tags", name="Metadata"))
         return tuple(base)
 
-    def clean_csv_format(self):
-        """Set csv_format to True if not provided (matching model default)"""
-        csv_format = self.cleaned_data.get("csv_format")
-        # If csv_format is not explicitly set to False, default to True
-        if csv_format is None or csv_format == "":
-            return True
-        return csv_format
-
     def clean(self):
         super().clean()
         # The selected IP sources have to give addresses of the option's family.
@@ -672,7 +665,7 @@ class OptionDataFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class OptionDataImportForm(NetBoxModelImportForm):
+class OptionDataImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     definition = CSVModelChoiceField(
         queryset=OptionDefinition.objects.all(),
         required=True,
@@ -705,11 +698,3 @@ class OptionDataImportForm(NetBoxModelImportForm):
             "description",
             "tags",
         )
-
-    def clean_csv_format(self):
-        """Set csv_format to True if not provided (matching model default)"""
-        csv_format = self.cleaned_data.get("csv_format")
-        # If csv_format is not explicitly set to False, default to True
-        if csv_format is None or csv_format == "":
-            return True
-        return csv_format

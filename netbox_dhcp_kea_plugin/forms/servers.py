@@ -33,6 +33,7 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
+from .common import ImportModelDefaultsMixin
 
 
 class DHCPServerForm(NetBoxModelForm):
@@ -435,7 +436,7 @@ class DHCPServerFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class DHCPServerImportForm(NetBoxModelImportForm):
+class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     stork_agent_group = CSVModelChoiceField(
         queryset=StorkAgentGroup.objects.all(),
         to_field_name="name",

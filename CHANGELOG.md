@@ -7,6 +7,15 @@
 - A `space` that is neither `dhcp4`, `dhcp6` nor a vendor option space's name put the definition in `dhcp4`. It is now refused: `No vendor option space is named '...'`.
 - Updating a definition (a row with `id`) that left out `option_type` failed with a server error, and one in a vendor option space that left out the space columns could be refused as a clash with a standard option. Both now use the definition's own values for what the row leaves out.
 
+### Fixed — a CSV import set left-out checkbox columns to false
+A new object's checkbox column left out of a CSV import was saved as false, even where the field defaults to true. It now gets the default. This affected:
+- option data `csv_format`: a row without it wanted its data in hex;
+- an HA relationship's `enable_multi_threading` and `http_dedicated_listener`;
+- a server's `ha_auto_failover`;
+- a Stork agent group's `prometheus_per_subnet_stats`.
+
+Objects imported before keep false. Check them if their CSV left the column out.
+
 ### Changed — hook libraries load from Kea's own hooks directory
 Kea 3.0 and later load hook libraries only from their hooks directory, and refuse any other: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. That directory differs between platforms, so a hook group's old default, RHEL's `/usr/lib64/kea/hooks`, failed on Debian and Ubuntu.
 
