@@ -9,7 +9,7 @@ with ``make snapshots`` (or ``UPDATE_SNAPSHOTS=1``) and review the diff.
 The demo data is generated with a fixed seed, under the plugin's default
 settings with DDNS on, whatever the local ``configuration.py`` sets. Subnet IDs
 are the subnets' primary keys, which differ from run to run, so they are
-renumbered in creation order. Secrets render redacted.
+renumbered in creation order. Secrets are files, so only their paths show.
 """
 
 import copy
@@ -48,13 +48,13 @@ def render_documents():
 
     documents = {}
     for server in DHCPServer.objects.order_by("name"):
-        config = server.to_kea_dict(redact_secrets=True)
+        config = server.to_kea_dict()
         if server.runs_local_d2():
-            config.update(server.d2_kea_dict(redact_secrets=True))
+            config.update(server.d2_kea_dict())
         documents[f"{slugify(server.name)}.json"] = config
     for daemon in D2Daemon.objects.order_by("name"):
         if not daemon.is_local:
-            documents[f"d2-{slugify(daemon.name)}.json"] = daemon.to_kea_dict(redact_secrets=True)
+            documents[f"d2-{slugify(daemon.name)}.json"] = daemon.to_kea_dict()
     return documents
 
 

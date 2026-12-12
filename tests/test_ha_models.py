@@ -445,7 +445,9 @@ class TestDHCPServerHAConfiguration:
 
         peer = ha_config["peers"][0]
         assert peer["basic-auth-user"] == "admin"
-        assert peer["basic-auth-password"] == "secret"
+        # The password is a file the deployment writes, never the configuration's text
+        assert peer["basic-auth-password-file"] == "/etc/kea/secrets/ha/auth-config-test"
+        assert "basic-auth-password" not in peer
 
     def test_server_config_excludes_empty_basic_auth(self, dhcp_server_factory):
         """Test that server config excludes basic auth when not set."""
@@ -467,7 +469,7 @@ class TestDHCPServerHAConfiguration:
 
         peer = ha_config["peers"][0]
         assert "basic-auth-user" not in peer
-        assert "basic-auth-password" not in peer
+        assert "basic-auth-password-file" not in peer
 
     def test_basic_auth_is_written_onto_every_peer_including_this_server(self, dhcp_server_factory):
         """The shared secret must reach every entry, self included.
@@ -505,7 +507,7 @@ class TestDHCPServerHAConfiguration:
         assert {peer["name"] for peer in ha_config["peers"]} == {"kea-primary", "kea-standby"}
         for peer in ha_config["peers"]:
             assert peer["basic-auth-user"] == "kea_ha"
-            assert peer["basic-auth-password"] == "secret"
+            assert peer["basic-auth-password-file"] == f"/etc/kea/secrets/ha/{relationship.name}"
 
     def test_relationship_without_credentials_emits_no_basic_auth_keys(self, dhcp_server_factory):
         """An unauthenticated relationship must not emit the keys at all."""
@@ -535,7 +537,7 @@ class TestDHCPServerHAConfiguration:
         assert len(peers) == 2
         for peer in peers:
             assert "basic-auth-user" not in peer
-            assert "basic-auth-password" not in peer
+            assert "basic-auth-password-file" not in peer
 
 
 @pytest.mark.django_db

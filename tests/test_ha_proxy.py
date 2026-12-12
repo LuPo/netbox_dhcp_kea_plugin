@@ -106,7 +106,7 @@ class TestHAProxyPeerURLs:
         assert peers["kea-b"]["url"] == "http://127.0.0.1:18080/"
         for peer in peers.values():
             assert peer["basic-auth-user"] == "kea_ha"
-            assert peer["basic-auth-password"] == "secret"
+            assert peer["basic-auth-password-file"] == f"/etc/kea/secrets/ha/{relationship.name}"
 
     def test_the_flag_reaches_every_member(self, ha_pair):
         """The whole point of moving it: no member can disagree.

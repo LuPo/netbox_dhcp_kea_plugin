@@ -136,6 +136,43 @@ The server API returns both values:
 
 A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders doesn't depend on the version.
 
+### Secret files
+
+The rendered configuration holds no secret. Kea reads each one from a file:
+
+| Secret | In the configuration | File |
+|---|---|---|
+| A TSIG key's secret | `secret-file` | `<dir>/tsig/<key name>` |
+| An HA relationship's password | each peer's `basic-auth-password-file` | `<dir>/ha/<relationship>` |
+| An HTTP control socket's user and password | `authentication` with `user-file` and `password-file` | `<dir>/control/<server>/user` and `…/password` |
+
+`<dir>` is the [`kea_secret_dir`](configuration.md#core-settings) setting, `/etc/kea/secrets` by default. A name keeps its letters, digits, `.`, `_` and `-`; anything else becomes `-`, a TSIG key's trailing dot goes, and so do leading dots. Both HA peers name the same file.
+
+The deployment writes the files before it installs the configuration, because Kea reads them while it parses. It gets the list from:
+
+```bash
+GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/secret-files/
+GET /api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/
+```
+
+```json
+{
+  "directory": "/etc/kea/secrets",
+  "files": [
+    {"path": "/etc/kea/secrets/control/kea-a/user", "kind": "control-user", "value": "stork-api"},
+    {"path": "/etc/kea/secrets/control/kea-a/password", "kind": "control-password", "value": "…"},
+    {"path": "/etc/kea/secrets/ha/site-a-pair", "kind": "ha-password", "reference": "${BAO:dhcp/site-a/ha-auth#password}"}
+  ]
+}
+```
+
+- **What's listed.** Exactly the files the server's configurations name: its `Dhcp4`, and the `DhcpDdns` of its local D2 daemon. A remote D2 daemon has its own list; a local one answers 409, as its `kea-config/` does.
+- **What each file holds.** A `reference` to OpenBao, for the deployment to resolve, or the `value` NetBox stores. Write the content exactly, with no trailing newline.
+- **Who may read it.** A `value` needs the permission for its kind: `view_secret_tsigkey`, `view_secret_dhcpharelationship` or `view_secret_dhcpserver`. Without one of them, the whole list answers **403**, never a partial list, since the deployment removes files it doesn't find listed. A reference, and the control socket's user, need no permission.
+- **The paths.** Every path is absolute, normalised and inside `directory`, so the deployment can remove anything under it that isn't listed.
+
+The `kea-config/` endpoints and the configuration tabs need no secret permission, since there is nothing to hide. The *KEA Configuration* tab lists the server's secret files, with where each comes from, but never their content.
+
 ### HA fields on DHCPServer
 
 When updating DHCP servers via the API (`PATCH`), HA peer connection details are split across discrete fields. The API can't create a server or put it in a relationship: `ip_address`, `service_template` and `ha_relationship` are read-only there. Do both in the UI or by CSV import.
@@ -314,16 +351,13 @@ The form's credential fields also tell browsers and password managers not to fil
 
     Because each member's listener requirement comes from the same field, editing the pair alters both sides of the channel. Fetch and deploy every member of the relationship **together** — a half-applied rollout leaves one server requiring credentials its partner is not yet sending, which surfaces as HTTP 401 on the HA channel and, after `max-response-delay`, a spurious `partner-down`.
 
-!!! danger "A stored password appears in the rendered configuration"
+**The password is a file.** Every peer entry names `basic-auth-password-file`, the same [secret file](#secret-files) on both members, and the configuration never carries the password itself.
 
-    With the `plaintext` backend the password is part of the JSON returned by the `kea-config/` endpoint and written to the deployed config file. Suppress diff output when deploying it, and treat archived config copies as holding the secret.
+**Keeping the password out of NetBox.** With the `vault` backend, the file's entry in `secret-files/` is a reference, such as `${BAO:dhcp/site-a/ha-auth#password}`, built through the same [`ddns_secret_reference_template`](configuration.md#core-settings) as TSIG keys and checked against the same `ddns_secret_reference_pattern`. The deployment resolves it, exactly as for a [TSIG secret](#tsig-secrets-stored-or-referenced). The form shows the password or the reference field, whichever the backend uses, and switching to `vault` clears the stored password.
 
-**Keeping the password out of NetBox.** With the `vault` backend, every peer's `basic-auth-password` is rendered as a reference, such as `${BAO:dhcp/site-a/ha-auth#password}`, through the same [`ddns_secret_reference_template`](configuration.md#core-settings) as TSIG keys, and checked against the same `ddns_secret_reference_pattern`. The deployment substitutes it on the target, exactly as for a [TSIG secret](#tsig-secrets-stored-or-referenced). The form shows the password or the reference field, whichever the backend uses, and switching to `vault` clears the stored password.
+**Who may see a stored password.** The `view_secret_dhcpharelationship` permission gates it:
 
-**Who may see a stored password.** The `view_secret_dhcpharelationship` permission gates it, as `view_secret_tsigkey` gates TSIG secrets:
-
-- the server's *KEA Configuration* tab shows `<redacted>` without it, with a lock icon on the title;
-- the tab's Download and the `kea-config/` endpoint answer **403** without it, rather than hand out a copy that would fail HA authentication once deployed;
+- the server's `secret-files/` answers **403** without it;
 - the relationship's REST representation accepts the password but does not return it.
 
 A reference needs no permission: it is not a secret.
@@ -493,10 +527,9 @@ narrowest wins (server, then HA relationship, then every server). Typical uses:
 A shared (remote) D2 cannot hold two entries for one zone, so its detail page reports it
 when two of its servers resolve the same zone to different entries.
 
-A configuration that carries a plaintext TSIG secret requires the `view_secret_tsigkey`
-permission to render. The endpoint answers **403** without it rather than redacting the
-secret, because a redacted copy is exactly what a deployment would install. The
-Configuration tab, which is for reading, shows the same config with the secrets hidden.
+Each TSIG key in the configuration names a `secret-file`, so the configuration needs no
+permission to render. The secret itself is in the [secret files](#secret-files) list,
+behind `view_secret_tsigkey` when NetBox stores it.
 
 ### Per-server port and TSIG key
 
@@ -509,27 +542,20 @@ nameserver with the address, port and key it renders, and links to add an overri
 
 Each `TSIGKey` picks how its secret is sourced:
 
-| Backend | `get_secret()` returns | Where the secret lives |
+| Backend | Its secret file's entry in `secret-files/` | Where the secret lives |
 |---|---|---|
-| `plaintext` | the secret itself | the NetBox database |
-| `vault` | a **reference**, built from `secret_ref` | wherever your secret store keeps it — never NetBox |
+| `plaintext` | `value`: the secret itself | the NetBox database |
+| `vault` | `reference`: built from `secret_ref` | wherever your secret store keeps it — never NetBox |
+
+Either way the configuration names the key's `secret-file`; see [Secret files](#secret-files).
 
 **NetBox does not talk to the secret store.** The `vault` backend renders `secret_ref`
-through the [`ddns_secret_reference_template`](configuration.md#core-settings) setting and
-emits that string; whatever deploys the config substitutes it on the target. This keeps the
-secret out of the NetBox database, its API responses, and every archived copy of the
-rendered config — and means there is no token, credential or renewal to manage in NetBox.
+through the [`ddns_secret_reference_template`](configuration.md#core-settings) setting, and
+the deployment resolves that reference into the file on the target. This keeps the secret
+out of the NetBox database and its API responses, and means there is no token, credential
+or renewal to manage in NetBox.
 
-!!! warning "A vault-backed config is a template, not a deployable file"
-
-    The emitted `secret` is a placeholder such as `${BAO:kea/tsig/mykey#secret}`. The file
-    is valid JSON, but **not** a configuration Kea will load: D2 builds each TSIG key from
-    its base64 secret while parsing, so expect `kea-dhcp-ddns -t` to reject the placeholder.
-    Substitute first, then validate the substituted file.
-
-    The D2 daemon's REST representation carries `requires_secret_substitution`, so a
-    deployment can check it before fetching the config, and the configuration panels show an
-    info icon after their title.
+!!! note "References must be resolvable"
 
     A `vault` key's `secret_ref` must match the
     [`ddns_secret_reference_pattern`](configuration.md#core-settings) setting. The default is
@@ -710,6 +736,7 @@ import, so their *All Data* is NetBox's table export.
 |---|---|
 | `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/` | DHCP server management |
 | `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/` | Generate Kea config for a DHCP server |
+| `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/secret-files/` | The [secret files](#secret-files) the server's configurations name |
 | `/api/plugins/netbox_dhcp_kea_plugin/vendor-option-spaces/` | Vendor option spaces |
 | `/api/plugins/netbox_dhcp_kea_plugin/option-definitions/` | Option definitions |
 | `/api/plugins/netbox_dhcp_kea_plugin/option-data/` | Option data / values |
@@ -731,6 +758,7 @@ import, so their *All Data* is NetBox's table export.
 | `/api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/` | Stork agent env file *(if `enable_stork`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/` | D2 daemon management *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/kea-config/` | Generate `kea-dhcp-ddns.conf` for a remote D2 daemon *(if `enable_ddns`; local daemons are served per server)* |
+| `/api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/` | The TSIG key files of a remote D2 daemon *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/tsig-keys/` | TSIG keys *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/ddns-domains/` | DDNS domains *(if `enable_ddns`)* |
 | `/api/plugins/netbox_dhcp_kea_plugin/ddns-server-overrides/` | DDNS server overrides *(if `enable_ddns`)* |

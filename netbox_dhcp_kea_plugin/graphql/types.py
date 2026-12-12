@@ -255,10 +255,6 @@ class D2DaemonType(NetBoxObjectType):
     def servers(self) -> list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]:
         return list(self.servers_using())
 
-    @strawberry_django.field(description="Whether kea-config is a template awaiting secret substitution.")
-    def requires_secret_substitution(self) -> bool:
-        return self.requires_secret_substitution()
-
 
 @strawberry_django.type(
     DDNSDomain,

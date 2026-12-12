@@ -31,6 +31,11 @@ class DHCPKEAConfig(PluginConfig):
         # The Kea version a DHCP server with a blank kea_version runs: a release
         # train ("3.0") or a full version ("3.2.1"). The deployment installs from it.
         "default_kea_version": "3.0",
+        # Where Kea reads its secrets from: TSIG keys, the HA password and the
+        # control socket's credentials are files under here, which the
+        # deployment writes from the secret-files endpoints. Absolute and
+        # normalised: the deployment deletes what is under it and not listed.
+        "kea_secret_dir": "/etc/kea/secrets",
         # Zone suffixes the internal PKI will issue certificates for. When set, a
         # pki_fqdn outside them is refused on save, and the DNS record picker only
         # offers records in these zones. Empty (the default) disables the check.
@@ -127,6 +132,20 @@ class DHCPKEAConfig(PluginConfig):
         self._validate_ddns_dependencies()
 
         self._validate_default_kea_version()
+        self._validate_kea_secret_dir()
+
+    @staticmethod
+    def _validate_kea_secret_dir():
+        """Raise if kea_secret_dir is not a clean absolute directory."""
+        from django.core.exceptions import ImproperlyConfigured
+        from netbox.plugins import get_plugin_config
+
+        from .secret_files import secret_dir_problem
+
+        value = get_plugin_config("netbox_dhcp_kea_plugin", "kea_secret_dir")
+        problem = secret_dir_problem(value)
+        if problem:
+            raise ImproperlyConfigured(f"netbox_dhcp_kea_plugin: kea_secret_dir {value!r} is not usable: {problem}.")
 
     @staticmethod
     def _validate_default_kea_version():

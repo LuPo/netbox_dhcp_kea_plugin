@@ -158,21 +158,6 @@ class D2DaemonDomainsView(generic.ObjectView):
         return {"groups": group_by_relationship(derived_by_server)}
 
 
-def _d2_config_context(request, render_config, contains_secrets, requires_substitution):
-    """Render a D2 configuration for display, hiding secrets the user may not see.
-
-    Viewing a configuration must not reveal what the TSIG key page itself
-    withholds, so secrets NetBox holds are redacted without view_secret_tsigkey.
-    """
-    secrets_redacted = contains_secrets and not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_tsigkey")
-    config = render_config(secrets_redacted)
-    return {
-        "requires_secret_substitution": requires_substitution,
-        "secrets_redacted": secrets_redacted,
-        "d2_config": config,
-    }
-
-
 @register_model_view(models.D2Daemon, name="config", path="config")
 class D2DaemonConfigView(generic.ObjectView):
     queryset = models.D2Daemon.objects.all()
@@ -186,6 +171,7 @@ class D2DaemonConfigView(generic.ObjectView):
             layout.Column(
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/d2_local_note.html"),
                 ui_panels.kea_config_panel("d2-config", condition=lambda daemon, _ctx: not daemon.is_local),
+                ui_panels.ConditionalPanel(ui_panels.secret_files_panel(), lambda daemon: not daemon.is_local),
             ),
         ),
     )
@@ -194,14 +180,8 @@ class D2DaemonConfigView(generic.ObjectView):
         context = {"servers": instance.servers_using()}
         if not instance.is_local:
             domains, _errors = instance.derived_domains()
-            context.update(
-                _d2_config_context(
-                    request,
-                    lambda redact: instance.render(domains, redact_secrets=redact),
-                    instance.contains_secrets(domains),
-                    instance.requires_secret_substitution(domains),
-                )
-            )
+            context["d2_config"] = instance.render(domains)
+            context.update(ui_panels.secret_files_context(lambda: instance.secret_files(domains)))
         return context
 
 

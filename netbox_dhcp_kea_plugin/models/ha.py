@@ -1,43 +1,24 @@
 """High availability relationships between DHCP servers."""
 
-import re
-
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
+from .common import credential_problems
 from .ddns import TSIGKey
-from .servers import HA_TLS_UNSUPPORTED, DHCPServer, default_kea_version, kea_version_validator
-
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+from .servers import (
+    HA_TLS_UNSUPPORTED,
+    DHCPServer,
+    default_kea_version,
+    kea_version_tuple,
+    kea_version_validator,
+)
 
 
 def basic_auth_problems(user, password):
-    """What HTTP basic auth forbids in this credential pair, keyed by field.
-
-    RFC 7617 splits the decoded header on the *first* colon, so a colon in the
-    user-id is invalid while one in the password is fine; neither may contain
-    control characters. KEA enforces the colon rule by refusing to load the HA
-    hook at all, which stops the whole server from starting — so these are
-    worth catching long before a restart.
-    """
-    problems = {}
-    if user and ":" in user:
-        problems["ha_basic_auth_user"] = (
-            "The HA basic-auth user must not contain ':' — HTTP basic auth uses it to separate "
-            "user from password, and Kea refuses the whole HA configuration. If this field was "
-            "filled by a browser or password manager, it is probably the password."
-        )
-    elif user and _CONTROL_CHARACTERS.search(user):
-        problems["ha_basic_auth_user"] = (
-            "The HA basic-auth user must not contain control characters (tabs, newlines and the like)."
-        )
-    if password and _CONTROL_CHARACTERS.search(password):
-        problems["ha_basic_auth_password"] = (
-            "The HA basic-auth password must not contain control characters (tabs, newlines and the like)."
-        )
-    return problems
+    """What HTTP basic auth forbids in the HA credential pair, keyed by field."""
+    return credential_problems(user, password, "ha_basic_auth_user", "ha_basic_auth_password", "HA basic-auth")
 
 
 class DHCPHARelationship(NetBoxModel):
@@ -200,8 +181,6 @@ class DHCPHARelationship(NetBoxModel):
             ("view_secret_dhcpharelationship", "Can view the HA basic-auth password"),
         ]
 
-    REDACTED_SECRET = "<redacted>"
-
     @property
     def password_by_reference(self):
         return self.ha_basic_auth_password_backend == "vault"
@@ -209,26 +188,6 @@ class DHCPHARelationship(NetBoxModel):
     @property
     def has_password(self):
         return bool(self.ha_basic_auth_password_ref if self.password_by_reference else self.ha_basic_auth_password)
-
-    @property
-    def holds_secret(self):
-        """Whether NetBox holds the password itself, so rendering it must be gated."""
-        return not self.password_by_reference and bool(self.ha_basic_auth_password)
-
-    @property
-    def requires_secret_substitution(self):
-        """Whether the rendered password is a reference for the deployment to substitute."""
-        return self.password_by_reference and bool(self.ha_basic_auth_password_ref)
-
-    def rendered_password(self, redact=False):
-        """The basic-auth password as KEA's config carries it: the value, a reference, or redacted."""
-        from netbox_dhcp_kea_plugin.secret_backends import render_reference
-
-        if self.password_by_reference:
-            return render_reference(self.ha_basic_auth_password_ref) if self.ha_basic_auth_password_ref else ""
-        if redact and self.ha_basic_auth_password:
-            return self.REDACTED_SECRET
-        return self.ha_basic_auth_password
 
     def _credential_problems(self):
         """Field → reason for the credential pair, whichever backend holds the password."""
@@ -281,6 +240,19 @@ class DHCPHARelationship(NetBoxModel):
             errors["ha_basic_auth_password"] = (
                 "Clear the stored password when the password comes from OpenBao, so NetBox no longer holds it."
             )
+
+        # A member checks this when it is saved; a version raised here checks them all.
+        if self.pk and not errors.get("kea_version") and kea_version_tuple(self.effective_kea_version) >= (3, 2):
+            unauthenticated = sorted(
+                server.name
+                for server in self.servers.all()
+                if server.ctrl_socket_http_enabled and not server.ctrl_socket_auth_user
+            )
+            if unauthenticated:
+                errors["kea_version"] = (
+                    f"Kea {self.effective_kea_version} refuses an HTTP control socket without authentication, "
+                    f"which {', '.join(unauthenticated)} would have. Set a control socket user on each first."
+                )
 
         # A member checks the proxy's needs only when it is saved, so turning the proxy on checks them all.
         # Once it is on, the detail page lists what a member lacks (configuration_errors), and the
@@ -375,14 +347,12 @@ class DHCPHARelationship(NetBoxModel):
         """
         return not self.configuration_errors()
 
-    def to_kea_dict(self, this_server=None, redact_secrets=False):
+    def to_kea_dict(self, this_server=None):
         """Generate KEA high-availability configuration.
 
         Args:
             this_server: The DHCPServer instance for which this config is being generated.
                         Used to set "this-server-name" in the configuration.
-            redact_secrets: Replace a password NetBox holds with a placeholder; pass it when
-                        rendering for a user without view_secret_dhcpharelationship.
 
         Returns:
             dict: KEA high-availability hook library configuration
@@ -420,6 +390,12 @@ class DHCPHARelationship(NetBoxModel):
         # key-file here, because KEA speaks plain HTTP in both directions.
         proxied = bool(this_server and self.ha_proxy_enabled)
 
+        password_file = None
+        if self.has_password:
+            from netbox_dhcp_kea_plugin.secret_files import ha_password_path
+
+            password_file = ha_password_path(self)
+
         peers_config = []
         for server in self.servers.select_related("ip_address"):
             if proxied and server.pk == this_server.pk:
@@ -438,11 +414,11 @@ class DHCPHARelationship(NetBoxModel):
             # The relationship's shared credentials go on every entry, this server's
             # own included: that entry configures its listener, the others what it
             # presents when dialing. Anything less is authentication in one direction.
+            # The password is a file the deployment writes, the same on every peer.
             if self.ha_basic_auth_user:
                 peer_dict["basic-auth-user"] = self.ha_basic_auth_user
-            password = self.rendered_password(redact=redact_secrets)
-            if password:
-                peer_dict["basic-auth-password"] = password
+            if password_file:
+                peer_dict["basic-auth-password-file"] = password_file
             peers_config.append(peer_dict)
 
         ha_config["peers"] = peers_config

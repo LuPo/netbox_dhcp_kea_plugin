@@ -122,6 +122,9 @@ class ServersMixin:
                     "ctrl_socket_type": "http",
                     "ctrl_socket_http_address": "127.0.0.1",
                     "ctrl_socket_http_port": 8000,
+                    # Kea 3.2 refuses an HTTP socket without authentication. The
+                    # password is generated on save; Kea reads both from files.
+                    "ctrl_socket_auth_user": "stork-api",
                 },
             )
 

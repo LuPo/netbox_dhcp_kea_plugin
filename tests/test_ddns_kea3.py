@@ -83,34 +83,29 @@ def domain(d2_daemon, forward_zone, name_server, tsig_key):
 # ---------------------------------------------------------------------------
 
 
-class TestSecretRedaction:
-    def test_a_plaintext_secret_is_redacted_on_request(self, tsig_key):
-        from netbox_dhcp_kea_plugin.models import TSIGKey
+class TestTsigSecretFiles:
+    def test_the_config_names_the_file_and_holds_no_secret(self, d2_daemon, domain, tsig_key):
+        config = d2_daemon.render([domain])
 
-        entry = tsig_key.to_kea_dict(redact_secret=True)
-
-        assert entry["secret"] == TSIGKey.REDACTED_SECRET
-        assert tsig_key.secret_plaintext not in str(entry)
-
-    def test_a_reference_is_never_redacted(self):
-        entry = _vault_key().to_kea_dict(redact_secret=True)
-
-        assert entry["secret"] == "${BAO:kea/tsig/vault-key#secret}"
-
-    def test_the_daemon_redacts_every_held_secret(self, d2_daemon, domain, tsig_key):
-        config = d2_daemon.render([domain], redact_secrets=True)
-
+        (entry,) = config["DhcpDdns"]["tsig-keys"]
+        assert entry["secret-file"] == f"/etc/kea/secrets/tsig/{tsig_key.name.rstrip('.')}"
         assert tsig_key.secret_plaintext not in str(config)
-        assert d2_daemon.contains_secrets([domain]) is True
 
-    def test_a_vault_only_daemon_holds_no_secrets(self, d2_daemon, forward_zone, name_server):
+    def test_a_stored_secret_is_a_gated_value(self, d2_daemon, domain, tsig_key):
+        (entry,) = d2_daemon.secret_files([domain])
+
+        assert entry.value == tsig_key.secret_plaintext
+        assert entry.permission == "netbox_dhcp_kea_plugin.view_secret_tsigkey"
+
+    def test_a_vault_key_is_a_reference(self, d2_daemon, forward_zone, name_server):
         from netbox_dhcp_kea_plugin.models import DDNSDomain
 
         forward_zone.nameservers.add(name_server)
         vault_domain = DDNSDomain.objects.create(zone=forward_zone, tsig_key=_vault_key())
 
-        assert d2_daemon.contains_secrets([vault_domain]) is False
-        assert d2_daemon.requires_secret_substitution([vault_domain]) is True
+        (entry,) = d2_daemon.secret_files([vault_domain])
+        assert entry.reference == "${BAO:kea/tsig/vault-key#secret}"
+        assert entry.permission is None
 
 
 @pytest.fixture
@@ -153,18 +148,28 @@ class TestSecretPermission:
         client.force_authenticate(user=user)
         return client.get(reverse(f"plugins-api:netbox_dhcp_kea_plugin-api:{viewname}", args=[pk]))
 
-    def test_the_server_config_refuses_secrets_without_the_permission(self, viewer, ddns_server, domain):
+    def test_the_server_config_needs_no_secret_permission(self, viewer, ddns_server, domain, tsig_key):
         resp = self._get(viewer, "dhcpserver-kea-config", ddns_server.pk)
+
+        assert resp.status_code == 200
+        assert "Dhcp4" in resp.data
+        assert "secret-file" in resp.data["DhcpDdns"]["tsig-keys"][0]
+        assert tsig_key.secret_plaintext not in str(resp.data)
+
+    def test_the_server_secret_files_need_the_permission(self, viewer, ddns_server, domain):
+        resp = self._get(viewer, "dhcpserver-secret-files", ddns_server.pk)
 
         assert resp.status_code == 403
         assert "view_secret_tsigkey" in str(resp.data)
 
-    def test_the_server_config_carries_its_d2_with_the_permission(self, secret_viewer, ddns_server, domain, tsig_key):
-        resp = self._get(secret_viewer, "dhcpserver-kea-config", ddns_server.pk)
+    def test_the_server_secret_files_list_its_d2_keys(self, secret_viewer, ddns_server, domain, tsig_key):
+        resp = self._get(secret_viewer, "dhcpserver-secret-files", ddns_server.pk)
 
         assert resp.status_code == 200
-        assert "Dhcp4" in resp.data
-        assert resp.data["DhcpDdns"]["tsig-keys"][0]["secret"] == tsig_key.secret_plaintext
+        (entry,) = [f for f in resp.data["files"] if f["kind"] == "tsig"]
+        assert entry["value"] == tsig_key.secret_plaintext
+        config = self._get(secret_viewer, "dhcpserver-kea-config", ddns_server.pk).data
+        assert entry["path"] == config["DhcpDdns"]["tsig-keys"][0]["secret-file"]
 
     def test_a_server_without_d2_gets_only_dhcp4(self, viewer, dhcp_server):
         resp = self._get(viewer, "dhcpserver-kea-config", dhcp_server.pk)
@@ -178,11 +183,36 @@ class TestSecretPermission:
         assert resp.status_code == 409
         assert "dhcp-servers/<id>/kea-config/" in str(resp.data)
 
-    def test_a_remote_daemon_refuses_secrets_without_the_permission(self, viewer, ddns_server, d2_daemon, domain):
+    def test_a_local_daemon_has_no_secret_files_of_its_own(self, secret_viewer, d2_daemon):
+        assert self._get(secret_viewer, "d2daemon-secret-files", d2_daemon.pk).status_code == 409
+
+    def test_a_remote_daemon_config_needs_no_secret_permission(self, viewer, ddns_server, d2_daemon, domain):
         d2_daemon.listener_mode = "remote"
         d2_daemon.save()
 
-        assert self._get(viewer, "d2daemon-kea-config", d2_daemon.pk).status_code == 403
+        assert self._get(viewer, "d2daemon-kea-config", d2_daemon.pk).status_code == 200
+
+    def test_a_remote_daemon_secret_files_need_the_permission(self, viewer, ddns_server, d2_daemon, domain):
+        d2_daemon.listener_mode = "remote"
+        d2_daemon.save()
+
+        assert self._get(viewer, "d2daemon-secret-files", d2_daemon.pk).status_code == 403
+
+    def test_a_remote_daemon_lists_its_key_files(self, secret_viewer, ddns_server, d2_daemon, domain, tsig_key):
+        d2_daemon.listener_mode = "remote"
+        d2_daemon.save()
+
+        resp = self._get(secret_viewer, "d2daemon-secret-files", d2_daemon.pk)
+
+        assert resp.status_code == 200
+        assert resp.data["directory"] == "/etc/kea/secrets"
+        assert resp.data["files"] == [
+            {
+                "path": f"/etc/kea/secrets/tsig/{tsig_key.name.rstrip('.')}",
+                "kind": "tsig",
+                "value": tsig_key.secret_plaintext,
+            }
+        ]
 
     def test_a_remote_daemon_renders_its_servers_domains(self, secret_viewer, ddns_server, d2_daemon, domain):
         d2_daemon.listener_mode = "remote"
@@ -194,7 +224,7 @@ class TestSecretPermission:
         names = [d["name"] for d in resp.data["DhcpDdns"]["forward-ddns"]["ddns-domains"]]
         assert names == ["example.com."]
 
-    def test_the_server_tab_redacts_without_the_permission(self, client, viewer, ddns_server, domain, tsig_key):
+    def test_the_server_tab_shows_no_secret(self, client, viewer, ddns_server, domain, tsig_key):
         client.force_login(viewer)
         url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_d2config", args=[ddns_server.pk])
 
@@ -202,18 +232,7 @@ class TestSecretPermission:
 
         assert resp.status_code == 200
         assert tsig_key.secret_plaintext not in resp.content.decode()
-        assert resp.context["secrets_redacted"] is True
-
-    def test_the_server_tab_shows_secrets_with_the_permission(
-        self, client, secret_viewer, ddns_server, domain, tsig_key
-    ):
-        client.force_login(secret_viewer)
-        url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_d2config", args=[ddns_server.pk])
-
-        resp = client.get(url)
-
-        assert tsig_key.secret_plaintext in resp.content.decode()
-        assert resp.context["secrets_redacted"] is False
+        assert "secret-file" in resp.content.decode()
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +392,7 @@ class TestServerOverride:
         names = [key["name"] for key in d2_daemon.render([domain])["DhcpDdns"]["tsig-keys"]]
 
         assert names == [tsig_key.name, "ns2-key"]
-        assert d2_daemon.requires_secret_substitution([domain]) is True
+        assert [entry.kind for entry in d2_daemon.secret_files([domain])] == ["tsig", "tsig"]
 
     def test_a_nameserver_outside_the_zone_is_rejected(self, domain, second_name_server):
         from netbox_dhcp_kea_plugin.models import DDNSServerOverride
@@ -494,22 +513,6 @@ class TestMultiZoneCreate:
         assert "always_include" in form.errors
 
 
-@ddns_routes
-def test_the_d2_api_reports_outstanding_substitution(ddns_server, d2_daemon, forward_zone, name_server):
-    from netbox_dhcp_kea_plugin.models import DDNSDomain
-
-    forward_zone.nameservers.add(name_server)
-    DDNSDomain.objects.create(zone=forward_zone, tsig_key=_vault_key())
-    user = get_user_model().objects.create_superuser(username="d2-admin", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-
-    url = reverse("plugins-api:netbox_dhcp_kea_plugin-api:d2daemon-detail", args=[d2_daemon.pk])
-    resp = client.get(url)
-
-    assert resp.data["requires_secret_substitution"] is True
-
-
 # ---------------------------------------------------------------------------
 # Writing DDNS objects through the REST API
 # ---------------------------------------------------------------------------
@@ -626,7 +629,7 @@ class TestGraphQL:
     def test_a_daemon_lists_its_servers(self, admin, ddns_server, d2_daemon, domain):
         payload = _gql(
             admin,
-            "{ netbox_dhcp_kea_d2_daemon_list { name servers { name } requires_secret_substitution } }",
+            "{ netbox_dhcp_kea_d2_daemon_list { name servers { name } } }",
         )
 
         assert "errors" not in payload, payload.get("errors")
@@ -634,7 +637,6 @@ class TestGraphQL:
         assert row == {
             "name": d2_daemon.name,
             "servers": [{"name": ddns_server.name}],
-            "requires_secret_substitution": False,
         }
 
     def test_the_tsig_key_type_has_no_secret(self, admin, tsig_key):

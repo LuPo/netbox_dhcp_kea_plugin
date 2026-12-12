@@ -1,8 +1,8 @@
 """The HA basic-auth password: stored in NetBox and gated, or an OpenBao reference.
 
-Every peer entry of the HA hook carries the relationship's password, so the
-DHCP server's whole Dhcp4 config is as sensitive as a TSIG secret when NetBox
-holds it — and a template to substitute when it does not.
+Every peer entry of the HA hook names the relationship's password file. The
+configuration holds no secret; the server's secret-files list carries the
+password, behind view_secret_dhcpharelationship, or the reference.
 """
 
 import pytest
@@ -49,34 +49,61 @@ def _use_openbao(ha, ref="dhcp/site-a/ha-auth#password"):
     ha.save()
 
 
-def _peer_passwords(server, **kwargs):
-    hooks = server.to_kea_dict(**kwargs)["Dhcp4"]["hooks-libraries"]
+PASSWORD_FILE = "/etc/kea/secrets/ha/auth-pair"
+
+
+def _peer_password_files(server):
+    hooks = server.to_kea_dict()["Dhcp4"]["hooks-libraries"]
     (ha_hook,) = [hook for hook in hooks if "high-availability" in hook.get("parameters", {})]
-    return {peer.get("basic-auth-password") for peer in ha_hook["parameters"]["high-availability"][0]["peers"]}
+    peers = ha_hook["parameters"]["high-availability"][0]["peers"]
+    assert all("basic-auth-password" not in peer for peer in peers)
+    return {peer.get("basic-auth-password-file") for peer in peers}
+
+
+def _ha_file(server):
+    (entry,) = [entry for entry in server.secret_files() if entry.kind == "ha-password"]
+    return entry
 
 
 class TestRendering:
-    def test_a_stored_password_is_rendered_and_gated(self, pair):
-        ha, primary = pair
+    def test_every_peer_names_the_password_file(self, pair):
+        _ha, primary = pair
 
-        assert _peer_passwords(primary) == {PASSWORD}
-        assert primary.contains_secrets() is True
-        assert primary.requires_secret_substitution() is False
+        assert _peer_password_files(primary) == {PASSWORD_FILE}
 
-    def test_it_is_redacted_on_request(self, pair):
-        ha, primary = pair
+    def test_a_stored_password_is_a_gated_value(self, pair):
+        _ha, primary = pair
 
-        assert _peer_passwords(primary, redact_secrets=True) == {ha.REDACTED_SECRET}
+        entry = _ha_file(primary)
+
+        assert entry.path == PASSWORD_FILE
+        assert entry.value == PASSWORD
+        assert entry.permission == "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"
 
     def test_an_openbao_password_is_a_reference(self, pair):
         ha, primary = pair
         _use_openbao(ha)
 
-        assert _peer_passwords(primary) == {"${BAO:dhcp/site-a/ha-auth#password}"}
-        # A reference is not a secret, so redaction leaves it for the deployment.
-        assert _peer_passwords(primary, redact_secrets=True) == {"${BAO:dhcp/site-a/ha-auth#password}"}
-        assert primary.contains_secrets() is False
-        assert primary.requires_secret_substitution() is True
+        entry = _ha_file(primary)
+
+        assert _peer_password_files(primary) == {PASSWORD_FILE}
+        assert entry.reference == "${BAO:dhcp/site-a/ha-auth#password}"
+        assert entry.value is None
+        assert entry.permission is None
+
+    def test_both_peers_get_the_same_file(self, pair):
+        ha, primary = pair
+        standby = ha.servers.exclude(pk=primary.pk).get()
+
+        assert _ha_file(primary) == _ha_file(standby)
+
+    def test_no_password_means_no_file(self, pair):
+        ha, primary = pair
+        ha.ha_basic_auth_user = ""
+        ha.ha_basic_auth_password = ""
+        ha.save()
+
+        assert [entry.kind for entry in primary.secret_files()] == []
 
 
 class TestValidation:
@@ -151,33 +178,44 @@ class TestPermission:
         client.force_authenticate(user=user)
         return client
 
-    def test_the_api_refuses_the_config_without_the_permission(self, viewer, pair):
-        _ha, primary = pair
-        url = reverse("plugins-api:netbox_dhcp_kea_plugin-api:dhcpserver-kea-config", args=[primary.pk])
+    @staticmethod
+    def _url(name, server):
+        return reverse(f"plugins-api:netbox_dhcp_kea_plugin-api:dhcpserver-{name}", args=[server.pk])
 
-        resp = self._api(viewer).get(url)
+    def test_the_config_needs_no_permission(self, viewer, pair):
+        _ha, primary = pair
+
+        resp = self._api(viewer).get(self._url("kea-config", primary))
+
+        assert resp.status_code == 200
+        assert PASSWORD not in str(resp.data)
+
+    def test_the_secret_files_refuse_without_the_permission(self, viewer, pair):
+        _ha, primary = pair
+
+        resp = self._api(viewer).get(self._url("secret-files", primary))
 
         assert resp.status_code == 403
         assert "view_secret_dhcpharelationship" in str(resp.data)
 
-    def test_the_api_renders_it_with_the_permission(self, secret_viewer, pair):
+    def test_the_secret_files_carry_it_with_the_permission(self, secret_viewer, pair):
         _ha, primary = pair
-        url = reverse("plugins-api:netbox_dhcp_kea_plugin-api:dhcpserver-kea-config", args=[primary.pk])
 
-        resp = self._api(secret_viewer).get(url)
+        resp = self._api(secret_viewer).get(self._url("secret-files", primary))
 
         assert resp.status_code == 200
-        assert PASSWORD in str(resp.data)
+        assert resp.data["files"] == [{"path": PASSWORD_FILE, "kind": "ha-password", "value": PASSWORD}]
 
     def test_an_openbao_password_needs_no_permission(self, viewer, pair):
         ha, primary = pair
         _use_openbao(ha)
-        url = reverse("plugins-api:netbox_dhcp_kea_plugin-api:dhcpserver-kea-config", args=[primary.pk])
 
-        resp = self._api(viewer).get(url)
+        resp = self._api(viewer).get(self._url("secret-files", primary))
 
         assert resp.status_code == 200
-        assert "${BAO:dhcp/site-a/ha-auth#password}" in str(resp.data)
+        assert resp.data["files"] == [
+            {"path": PASSWORD_FILE, "kind": "ha-password", "reference": "${BAO:dhcp/site-a/ha-auth#password}"}
+        ]
 
     def test_the_relationship_hides_the_password_without_the_permission(self, viewer, pair):
         ha, _primary = pair
@@ -191,31 +229,26 @@ class TestPermission:
 
         assert self._api(secret_viewer).get(url).data["ha_basic_auth_password"] == PASSWORD
 
-    def test_the_config_tab_redacts_without_the_permission(self, client, viewer, pair):
+    def test_the_config_tab_shows_no_password_and_lists_the_file(self, client, viewer, pair):
         _ha, primary = pair
         client.force_login(viewer)
 
         resp = client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_kea_config", args=[primary.pk]))
 
         assert resp.status_code == 200
-        assert resp.context["secrets_redacted"] is True
-        assert PASSWORD not in resp.content.decode()
+        content = resp.content.decode()
+        assert PASSWORD not in content
+        assert PASSWORD_FILE in content
 
-    def test_the_config_tab_shows_it_with_the_permission(self, client, secret_viewer, pair):
-        _ha, primary = pair
-        client.force_login(secret_viewer)
-
-        resp = client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_kea_config", args=[primary.pk]))
-
-        assert resp.context["secrets_redacted"] is False
-        assert PASSWORD in resp.content.decode()
-
-    def test_the_download_is_refused_without_the_permission(self, client, viewer, pair):
+    def test_the_download_needs_no_permission(self, client, viewer, pair):
         _ha, primary = pair
         client.force_login(viewer)
         url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_kea_config", args=[primary.pk])
 
-        assert client.get(url, {"export": "kea-config"}).status_code == 403
+        resp = client.get(url, {"export": "kea-config"})
+
+        assert resp.status_code == 200
+        assert PASSWORD not in resp.content.decode()
 
 
 class TestForm:

@@ -58,6 +58,21 @@ from .serializers import (
 )
 
 
+def _secret_files_response(request, list_files):
+    """A secret-files body, or 403 when the user may not read every value in it."""
+    from netbox_dhcp_kea_plugin import secret_files
+
+    try:
+        files = list_files()
+    except secret_files.SecretFileError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+    missing = secret_files.missing_permissions(request.user, files)
+    if missing:
+        names = ", ".join(permission.split(".", 1)[1] for permission in missing)
+        raise PermissionDenied(f"These secret files hold values NetBox stores. Reading them requires: {names}.")
+    return Response(secret_files.response(files))
+
+
 class PlainTextRenderer(BaseRenderer):
     media_type = "text/plain"
     format = "text"
@@ -135,32 +150,29 @@ class DHCPServerViewSet(NetBoxModelViewSet):
 
         When DDNS is enabled and the server uses a local D2 daemon, the host's
         own kea-dhcp-ddns configuration is returned beside it as ``DhcpDdns``,
-        with only the domains and keys this server needs. Like the D2 daemon
-        endpoint, a configuration carrying TSIG secrets is refused rather than
-        redacted for a user without ``view_secret_tsigkey``.
+        with only the domains and keys this server needs.
+
+        It carries no secret: Kea reads them from the files ``secret-files``
+        lists.
         """
         server = self.get_object()
-        # Refused rather than redacted, as for TSIG secrets: a redacted copy is what a
-        # deployment would install, and HA would then fail to authenticate.
-        if server.contains_secrets() and not request.user.has_perm(
-            "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"
-        ):
-            raise PermissionDenied(
-                "This configuration contains the HA basic-auth password. Rendering it requires the "
-                "view_secret_dhcpharelationship permission."
-            )
         config = server.to_kea_dict()
         if get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns") and server.runs_local_d2():
-            derived = server.derived_ddns()
-            if server.d2_contains_secrets(derived) and not request.user.has_perm(
-                "netbox_dhcp_kea_plugin.view_secret_tsigkey"
-            ):
-                raise PermissionDenied(
-                    "This server's D2 configuration contains TSIG secrets. Rendering it requires the "
-                    "view_secret_tsigkey permission."
-                )
-            config.update(server.d2_kea_dict(derived=derived))
+            config.update(server.d2_kea_dict())
         return Response(config)
+
+    @action(detail=True, methods=["get"], url_path="secret-files")
+    def secret_files(self, request, pk=None):
+        """
+        Return the secret files this host's configurations name, and their contents.
+
+        Each file has a ``reference`` to OpenBao for the deployment to resolve,
+        or the ``value`` NetBox stores. Reading a value takes the permission
+        for its kind (view_secret_tsigkey, view_secret_dhcpharelationship or
+        view_secret_dhcpserver); without it the whole list is refused, since a
+        partial list would have the deployment delete files it still needs.
+        """
+        return _secret_files_response(request, self.get_object().secret_files)
 
 
 class ClientClassViewSet(NetBoxModelViewSet):
@@ -458,19 +470,25 @@ class D2DaemonViewSet(NetBoxModelViewSet):
         A local daemon has one configuration per DHCP host, served with that
         server's kea-config, so it answers 409 here.
 
-        A configuration carrying TSIG secrets is refused, not redacted, for a user
-        without ``view_secret_tsigkey``: a redacted copy is what a deployment would
-        install, and D2 would then fail TSIG authentication with nothing pointing here.
+        TSIG secrets are files: see ``secret-files``.
         """
         daemon = self.get_object()
         if daemon.is_local:
             return Response({"detail": daemon.local_config_message()}, status=status.HTTP_409_CONFLICT)
-        domains, _errors = daemon.derived_domains()
-        if daemon.contains_secrets(domains) and not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_tsigkey"):
-            raise PermissionDenied(
-                "This configuration contains TSIG secrets. Rendering it requires the view_secret_tsigkey permission."
-            )
-        return Response(daemon.render(domains))
+        return Response(daemon.to_kea_dict())
+
+    @action(detail=True, methods=["get"], url_path="secret-files")
+    def secret_files(self, request, pk=None):
+        """
+        Return the TSIG key files a remote D2 daemon's configuration names.
+
+        A local daemon's files come with each DHCP server's secret-files, so it
+        answers 409 here, as kea-config does.
+        """
+        daemon = self.get_object()
+        if daemon.is_local:
+            return Response({"detail": daemon.local_config_message()}, status=status.HTTP_409_CONFLICT)
+        return _secret_files_response(request, daemon.secret_files)
 
 
 class DDNSDomainViewSet(NetBoxModelViewSet):

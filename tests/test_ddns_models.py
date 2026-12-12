@@ -202,7 +202,9 @@ def test_tsig_key_to_kea_dict_includes_lower_algorithm(tsig_key):
     d = tsig_key.to_kea_dict()
     assert d["name"] == tsig_key.name
     assert d["algorithm"] == "hmac-sha256"
-    assert d["secret"] == tsig_key.secret_plaintext
+    # The secret is a file Kea reads, never the configuration's text
+    assert "secret" not in d
+    assert d["secret-file"].startswith("/etc/kea/secrets/tsig/")
 
 
 def test_tsig_key_to_kea_dict_includes_digest_bits_when_set(db):
