@@ -89,6 +89,9 @@ DEMO_DDNS_ZONE = "ddns-demo.example.com"
 class Command(BaseCommand):
     help = "Generate demo data for the NetBox DHCP KEA Plugin"
 
+    # Every random choice goes through this; handle() seeds it with --seed
+    rng = random.Random()
+
     def add_arguments(self, parser):
         parser.add_argument(
             "--force",
@@ -117,6 +120,15 @@ class Command(BaseCommand):
                 "Put the demo data on an existing DHCP server or HA relationship, by name, instead of "
                 "creating servers and HA relationships. An HA relationship takes it on its primary. "
                 "The destination itself is not changed or tagged, so --purge-demo-data leaves it in place."
+            ),
+        )
+        parser.add_argument(
+            "--seed",
+            type=int,
+            metavar="N",
+            help=(
+                "Seed the random choices (lifetimes, which options and classes go on which subnet and pool), "
+                "so the same seed on an empty database creates the same demo data."
             ),
         )
 
@@ -1203,7 +1215,9 @@ class Command(BaseCommand):
                 if created:
                     self.tag_object(server, demo_tag)
                     if client_classes:
-                        classes_to_add = random.sample(client_classes, min(random.randint(1, 3), len(client_classes)))
+                        classes_to_add = self.rng.sample(
+                            client_classes, min(self.rng.randint(1, 3), len(client_classes))
+                        )
                         for client_class in classes_to_add:
                             client_class.servers.add(server)
 
@@ -1379,7 +1393,7 @@ class Command(BaseCommand):
 
             try:
                 server = primary_servers[i % len(primary_servers)]
-                valid_lifetime = random.choice([3600, 7200, 14400])
+                valid_lifetime = self.rng.choice([3600, 7200, 14400])
 
                 config, created = Subnet.objects.get_or_create(
                     prefix=prefix,
@@ -1387,7 +1401,7 @@ class Command(BaseCommand):
                         "server": server,
                         "valid_lifetime": valid_lifetime,
                         # A subnet refuses a max lifetime below its valid lifetime
-                        "max_lifetime": random.choice([m for m in (7200, 14400, 28800) if m >= valid_lifetime]),
+                        "max_lifetime": self.rng.choice([m for m in (7200, 14400, 28800) if m >= valid_lifetime]),
                         "routers_option_offset": 1,
                     },
                 )
@@ -1396,12 +1410,14 @@ class Command(BaseCommand):
                 if created:
                     self.tag_object(config, demo_tag)
                     if option_data_list:
-                        options_to_add = random.sample(
-                            option_data_list, min(random.randint(0, 2), len(option_data_list))
+                        options_to_add = self.rng.sample(
+                            option_data_list, min(self.rng.randint(0, 2), len(option_data_list))
                         )
                         config.option_data.set(options_to_add)
                     if client_classes:
-                        classes_to_add = random.sample(client_classes, min(random.randint(0, 2), len(client_classes)))
+                        classes_to_add = self.rng.sample(
+                            client_classes, min(self.rng.randint(0, 2), len(client_classes))
+                        )
                         config.evaluate_additional_classes.set(classes_to_add)
 
                 created_configs.append(config)
@@ -1530,7 +1546,7 @@ class Command(BaseCommand):
 
                     if p_idx == 0 and normal_classes:
                         # Scenario 1: Normal class as pool restriction
-                        restricting_class = random.choice(normal_classes)
+                        restricting_class = self.rng.choice(normal_classes)
                         pool_kwargs["client_class"] = restricting_class
                         pool_description = f"Restricted to '{restricting_class.name}' (globally evaluated class)"
                         self.stdout.write(
@@ -1540,7 +1556,7 @@ class Command(BaseCommand):
                     elif p_idx == 1 and only_additional_classes:
                         # Scenario 2: only_in_additional_list class as pool restriction
                         # Must add to subnet's evaluate_additional_classes first!
-                        restricting_class = random.choice(only_additional_classes)
+                        restricting_class = self.rng.choice(only_additional_classes)
                         pool_kwargs["client_class"] = restricting_class
 
                         # Ensure the parent subnet evaluates this class
@@ -1557,15 +1573,15 @@ class Command(BaseCommand):
 
                         # Also add pool-level option data
                         if option_data_list:
-                            pool_opts = random.sample(
+                            pool_opts = self.rng.sample(
                                 option_data_list,
-                                min(random.randint(1, 2), len(option_data_list)),
+                                min(self.rng.randint(1, 2), len(option_data_list)),
                             )
 
                     elif p_idx == 2:
                         # Scenario 3: No restriction, but pool-level evaluate-additional
                         if only_additional_classes:
-                            pool_eval_classes = random.sample(
+                            pool_eval_classes = self.rng.sample(
                                 only_additional_classes,
                                 min(1, len(only_additional_classes)),
                             )
@@ -1598,9 +1614,9 @@ class Command(BaseCommand):
 
                         # Set pool-level option data for scenario 2
                         if p_idx == 1 and option_data_list:
-                            pool_opts = random.sample(
+                            pool_opts = self.rng.sample(
                                 option_data_list,
-                                min(random.randint(1, 2), len(option_data_list)),
+                                min(self.rng.randint(1, 2), len(option_data_list)),
                             )
                             subnet_pool.option_data.set(pool_opts)
                             self.stdout.write(f"      Added {len(pool_opts)} pool-level option data entries")
@@ -2177,6 +2193,8 @@ class Command(BaseCommand):
         dry_run = options["dry_run"]
         purge_demo_data = options["purge_demo_data"]
         destination_name = options.get("destination")
+        # None seeds from the system, as before
+        self.rng = random.Random(options.get("seed"))
 
         self.stdout.write(self.style.MIGRATE_HEADING("NetBox DHCP KEA Plugin - Demo Data Generator"))
         self.stdout.write("")
