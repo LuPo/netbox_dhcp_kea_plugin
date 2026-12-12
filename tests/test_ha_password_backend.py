@@ -251,10 +251,11 @@ class TestForm:
         assert "ha_basic_auth_password_ref" in form.fields
         assert "ha_basic_auth_password" not in form.fields
 
-    def test_switching_to_openbao_drops_the_stored_password(self, pair):
+    @staticmethod
+    def _edit(ha, **changes):
+        """The edit form for `ha`, submitted with its own values and `changes`."""
         from netbox_dhcp_kea_plugin.forms import DHCPHARelationshipForm
 
-        ha, _primary = pair
         data = {
             "name": ha.name,
             "mode": ha.mode,
@@ -266,13 +267,29 @@ class TestForm:
             "http_listener_threads": ha.http_listener_threads,
             "http_client_threads": ha.http_client_threads,
             "ha_basic_auth_user": ha.ha_basic_auth_user,
-            "ha_basic_auth_password_backend": "vault",
-            "ha_basic_auth_password_ref": "dhcp/site-a/ha-auth#password",
+            **changes,
         }
-        form = DHCPHARelationshipForm(data=data, instance=ha)
+        return DHCPHARelationshipForm(data=data, instance=ha)
+
+    def test_switching_to_openbao_drops_the_stored_password(self, pair):
+        ha, _primary = pair
+        form = self._edit(
+            ha, ha_basic_auth_password_backend="vault", ha_basic_auth_password_ref="dhcp/site-a/ha-auth#password"
+        )
 
         assert form.is_valid(), form.errors
         form.save()
         ha.refresh_from_db()
         assert ha.ha_basic_auth_password == ""
         assert ha.ha_basic_auth_password_ref == "dhcp/site-a/ha-auth#password"
+
+    def test_switching_back_to_plaintext_drops_the_reference(self, pair):
+        ha, _primary = pair
+        _use_openbao(ha)
+        form = self._edit(ha, ha_basic_auth_password_backend="plaintext", ha_basic_auth_password="new-secret")
+
+        assert form.is_valid(), form.errors
+        form.save()
+        ha.refresh_from_db()
+        assert ha.ha_basic_auth_password == "new-secret"
+        assert ha.ha_basic_auth_password_ref == ""
