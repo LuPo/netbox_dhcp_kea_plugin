@@ -218,7 +218,7 @@ Subnet `10.0.71.0/25`'s `evaluate_additional_classes` lists both `delivery-subne
 
 !!! warning "Class order and `member()`"
 
-    Kea requires a class to be defined before any class whose test refers to it through `member()`. The plugin does not sort the generated `client-classes` list by these dependencies, so a delivery class can be written ahead of its matcher. Check the order in the generated configuration when a test uses `member()`. A delivery class that tests option 60 itself has no such dependency.
+    Kea requires a class to be defined before any class whose test refers to it through `member()`. The plugin lists each class after the classes its test names with `member()`, so a delivery class always comes after its matcher. A delivery class that tests option 60 itself has no such dependency.
 
 !!! note "Collapsing same-value lines within a subnet"
 

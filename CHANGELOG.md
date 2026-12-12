@@ -244,6 +244,22 @@ The UI refuses both for the RFC options the plugin ships, but `option-definition
 ### Fixed — an option definition in a vendor option space answered 404 by its ID in the REST API
 `option-definitions/` lists only the definitions outside vendor option spaces unless `vendor_option_space_id` is given. The same filter applied to `option-definitions/{id}/`, so a definition in a vendor option space could not be read, changed or deleted through the API. It now applies to the list only.
 
+### Documentation — corrected against the code
+The docs were checked claim by claim against the code, and against Kea 3.0 and 3.2 where Kea's behaviour mattered. Corrected:
+- The plugin renders `Dhcp4` only; the docs also claimed `Dhcp6`.
+- HA peers talk to the HA hook's dedicated listener, not to the control socket.
+- The class guide said classes aren't ordered by their `member()` tests; they are.
+- The REST API can update a DHCP server's HA fields but can't create a server or put it in a relationship.
+- The *KEA Configuration* tab has no `DhcpDdns`; a local D2's is on the *D2 Configuration* tab.
+- The provision response's subnet has `display`, not `prefix`, and only refusals by the model answer `{"errors": …}`.
+- `generate_kea_demo_data --dry-run` needs `--force` while demo data is disabled.
+- HA egress ports move when a peer whose name sorts earlier joins.
+- Reservations render inside a subnet whenever `reservations-global` isn't in effect, and derived ones aren't checked against IP Range pools.
+- `model_defaults` sets only lease lifetimes per scope.
+- The GraphQL list fields take no `ordering`, the type names end in `Type`, and a worked example's count was 103 where it is 101.
+- The wireless controller guide's example config defined one of its two classes.
+- Smaller wording fixes: a Stork endpoint name can be typed, the Prefix page has a panel not a tab, an info icon not a banner, and others.
+
 ## 0.13.0 (2026-12-10)
 
 ### Added — the REST API can attach option data and servers to a client class

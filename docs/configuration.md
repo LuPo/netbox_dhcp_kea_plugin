@@ -59,7 +59,7 @@ Every setting is optional; omitted keys fall back to their default. The values a
 | `ddns_secret_reference_pattern` | `<path>#<field>` | Regular expression a `vault`-backed TSIG key's `secret_ref`, and an HA relationship's password reference, must fully match. The default accepts a path relative to the KV mount (without `kv/`) and one field, in letters, digits, `.`, `_` and `-` — e.g. `dhcp/site-a/tsig-key#key`. Set your own to match a different store; an empty string turns the check off. |
 | `pki_allowed_zone_suffixes` | `[]` | DNS zone suffixes your internal CA will issue certificates for, e.g. `[".pki.example.net"]`. A leading dot is optional; a name matches by whole labels. **Empty disables the check.** When set, a `DHCPServer.pki_fqdn` outside these zones is rejected on save — see [PKI identity](usage.md#pki-identity-pki_fqdn). |
 | `d2_default_control_socket_path` | `"/var/run/kea/kea-ddns-ctrl-socket"` | Pre-fills the control socket field on new `D2Daemon` rows. Kea 3.0 accepts control sockets only in its run directory, so a path in `/tmp` is rejected. |
-| `model_defaults` | *(see below)* | Per-model default values for new objects, keyed by model. Reservation modes, lease lifetimes and the decline probation period are settable separately for the **global** scope (`DHCPServer`) and the **local** one (`Subnet`). |
+| `model_defaults` | *(see below)* | Per-model default values for new objects, keyed by model. Lease lifetimes are settable separately for the **global** scope (`DHCPServer`) and the **local** one (`Subnet`); the decline probation period is global only, and the reservation flags under `Subnet` are the ones a new server starts with (see [Reservation defaults](#reservation-defaults)). |
 
 ## Model defaults
 
@@ -110,7 +110,7 @@ PLUGINS_CONFIG = {
 }
 ```
 
-When a feature flag is off, the corresponding nav entries, URL patterns, API routes, form fields, and serializer fields are all suppressed. The underlying database tables remain in place but are unused; flipping the flag back on restores access.
+When a feature flag is off, the corresponding nav entries, URL patterns, API routes, form fields, and serializer fields are suppressed, except three DHCP server fields that stay: `stork_proxy_enabled` with `enable_stork` off, and `ddns_max_queue_size` and `ddns_user_context` with `enable_ddns` off. The underlying database tables remain in place but are unused; flipping the flag back on restores access.
 
 ## Demo data
 

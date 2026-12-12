@@ -2,7 +2,7 @@
 
 > **Warning:** This project was developed using AI-assisted coding tools. It is undergoing review for accuracy, stability, security, and performance. If you encounter any problems, please feel free to open an issue or contribute a pull request!
 
-A NetBox plugin that models the **entire ISC Kea DHCP configuration surface** — DHCP servers, HA relationships, subnets, pools, client classes, option definitions and data, hooks, control sockets, Stork agents, and (optionally) the Kea 3.0+ Dynamic DNS subsystem (D2 daemons, TSIG keys, DDNS domains and policies) — and renders it as a complete Kea JSON configuration available through the REST API.
+A NetBox plugin that models the **ISC Kea DHCPv4 configuration** — DHCP servers, HA relationships, subnets, pools, client classes, option definitions and data, hooks, control sockets, Stork agents, and (optionally) the Kea 3.0+ Dynamic DNS subsystem (D2 daemons, TSIG keys, DDNS domains and policies) — and renders it as a complete Kea JSON configuration available through the REST API.
 
 NetBox becomes the source of truth for *what Kea should be*; deploying the rendered config to the actual servers is left to your own IaC / CaC tooling (Ansible, GitLab CI, AWX, etc.).
 

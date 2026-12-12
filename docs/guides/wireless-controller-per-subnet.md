@@ -109,7 +109,7 @@ List **one** controller class per subnet. To move a subnet to another controller
 
 ## Step 6 — check the result
 
-Open *DHCP KEA → DHCP Servers →* your server *→ KEA Configuration*. The class and the subnet look like this:
+Open *DHCP KEA → DHCP Servers →* your server *→ KEA Configuration*. The classes and the subnets look like this:
 
 ```json
 {
@@ -128,6 +128,18 @@ Open *DHCP KEA → DHCP Servers →* your server *→ KEA Configuration*. The cl
         { "name": "vendor-encapsulated-options", "code": 43 },
         { "name": "wlan-controller", "space": "wlan-ap", "code": 43, "data": "wlc-a.example.com" }
       ]
+    },
+    {
+      "name": "wlc-b",
+      "test": "substring(option[60].hex,0,13) == 'Access Point '",
+      "only-in-additional-list": true,
+      "option-def": [
+        { "name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "wlan-ap" }
+      ],
+      "option-data": [
+        { "name": "vendor-encapsulated-options", "code": 43 },
+        { "name": "wlan-controller", "space": "wlan-ap", "code": 43, "data": "wlc-b.example.com" }
+      ]
     }
   ],
   "subnet4": [
@@ -138,8 +150,8 @@ Open *DHCP KEA → DHCP Servers →* your server *→ KEA Configuration*. The cl
 ```
 
 - The global `option-def` defines the suboption.
-- The class carries its own definition of option 43 (`option-def` inside the class), which tells Kea to build option 43 from the `wlan-ap` space for the clients in that class. Classes of other vendors can carry their own.
-- The class's `option-data` holds the option 43 container and the controller name.
+- Each class carries its own definition of option 43 (`option-def` inside the class), which tells Kea to build option 43 from the `wlan-ap` space for the clients in that class. Classes of other vendors can carry their own.
+- Each class's `option-data` holds the option 43 container and its controller's name.
 - Each subnet lists its controller's class.
 
 Then validate the configuration with `kea-dhcp4 -t <file>` on the Kea host, and capture a reply to an AP. Option 43 should read `2b <length> 2b <length>` followed by the controller name, as from the old server.
@@ -203,6 +215,6 @@ Each line of the output is one option data and one client class.
 |---|---|
 | The class is missing from *Evaluate additional classes* | The list shows only classes assigned to the subnet's server with *Only in additional list* ticked. Add the server to the class's *Servers*, and check the tick. |
 | Saving the subnet fails with "Client class '…' is not assigned to DHCP server '…'" | Same cause: assign the class to that server (for an HA pair, the primary), then save again. |
-| The client class form refuses a second option data with Option 43 delivery | A class carries option 43 from one vendor option space only. Put the other vendor's option 43 on a class of its own. |
+| The client class form refuses option data with Option 43 delivery from a second vendor option space | A class carries option 43 from one vendor option space only. Put the other vendor's option 43 on a class of its own. |
 | APs get no option 43 | Check that the vendor class identifier the AP sends starts with `Access Point `, that the subnet lists a controller class, and that the AP requests option 43 (or *Always send* is ticked). |
 | APs get the wrong controller | The subnet lists more than one controller class; keep only one. |
