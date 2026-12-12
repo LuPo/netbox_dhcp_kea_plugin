@@ -85,7 +85,7 @@ def test_the_warnings_name_the_classes(logged_in, server):
 
 
 def test_summary_and_reservation_defaults_are_on_the_right():
-    from netbox_dhcp_kea_plugin.views import DHCPServerView
+    from netbox_dhcp_kea_plugin.views.servers import DHCPServerView
 
     left, right = DHCPServerView.layout.rows[1].columns
     left_titles = [str(getattr(panel, "title", "")) for panel in left.panels]

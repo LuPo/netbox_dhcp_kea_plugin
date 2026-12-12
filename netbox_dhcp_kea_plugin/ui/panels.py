@@ -647,7 +647,7 @@ class DHCPServerPanel(AttributesPanel):
 
 
 def _pki_dns_integration():
-    from netbox_dhcp_kea_plugin.views import _pki_dns_integration_active
+    from netbox_dhcp_kea_plugin.views.servers import _pki_dns_integration_active
 
     return _pki_dns_integration_active()
 
