@@ -99,7 +99,6 @@ help: ## Show this help
 	@printf $(H_CMD)  "make lint"          "ruff check"
 	@printf $(H_CMD)  "make format"        "ruff format, then ruff check --fix"
 	@printf $(H_CMD)  "make format-check"  "ruff format --check"
-	@printf $(H_CMD)  "make mypy"          "mypy type checking"
 	@printf $(H_CMD)  "make pre-commit"    "pre-commit hooks on every file"
 	@printf $(H_CMD)  "make check"         "lint, format-check and test"
 	@printf $(H_SECT) "PACKAGE"
@@ -213,15 +212,6 @@ format-check: ## Check formatting without changes
 	@printf '$(GREEN)✔ Format check passed.$(RESET)\n'
 
 # ---------------------------------------------------------------------------
-# Type checking
-# ---------------------------------------------------------------------------
-
-.PHONY: mypy
-mypy: ## Run mypy type checking
-	mypy $(PLUGIN_PKG)
-	@printf '$(GREEN)✔ Type check passed.$(RESET)\n'
-
-# ---------------------------------------------------------------------------
 # Combined checks
 # ---------------------------------------------------------------------------
 
@@ -256,6 +246,5 @@ clean: ## Remove build artifacts and caches
 	rm -rf *.egg-info $(DIST_DIR) build htmlcov .coverage $(SITE_DIR) .cache
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -type d -name .pytest_cache -exec rm -rf {} + 2>/dev/null || true
-	find . -type d -name .mypy_cache -exec rm -rf {} + 2>/dev/null || true
 	find . -type d -name .ruff_cache -exec rm -rf {} + 2>/dev/null || true
 	@printf '$(GREEN)✔ Cleaned.$(RESET)\n'

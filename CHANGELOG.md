@@ -62,6 +62,12 @@ A standard option definition can't be changed or deleted, but its page showed bo
 ### Added — `generate_kea_demo_data --seed`
 `--seed N` makes the command's random choices (lifetimes, which options and classes go on which subnet and pool) the same on every run, so the same seed on an empty database creates the same demo data.
 
+### Development — mypy is gone
+`make mypy` crashed inside django-stubs, and CI never ran it. NetBox has no type hints, so there was little for it to check. mypy and django-stubs are out of the `dev` extra, and the `make mypy` target is gone.
+
+### Development — more tests
+The list searches and custom filters, the option definition and option data forms, and the `repair_dhcp_services` command have tests. `tests/test_clientclass_redirect.py` tested a copy of the client class form's HA logic; it now submits the form.
+
 ### Development — the demo data command is split by object type
 The 2400-line `generate_kea_demo_data` command is now a package, `netbox_dhcp_kea_plugin/demo_data/`, with one mixin per object type: `options`, `client_classes`, `servers`, `ha`, `hooks`, `subnets`, `stork` and `ddns`, plus `prerequisites`, `cleanup` and `common` for the shared helpers and constants. The command keeps its arguments, `handle()` and `generate()`, which runs the steps in order. The methods moved unchanged, and the demo data comes out the same for a given seed.
 
