@@ -1,0 +1,1570 @@
+"""DHCP servers."""
+
+import ipaddress as ipaddress_module
+import re
+
+from dcim.choices import DeviceStatusChoices
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.urls import reverse
+from django.utils.translation import gettext_lazy as _
+from ipam.models import IPAddress, Service, ServiceTemplate
+from netbox.models import NetBoxModel
+
+from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
+
+from .common import normalize_fqdn, pki_allowed_zone_suffixes, validate_lease_timers, validate_user_context
+from .defaults import (
+    get_default_decline_probation_period,
+    get_default_reservations_global,
+    get_default_reservations_in_subnet,
+    get_default_reservations_out_of_pool,
+    get_default_server_max_valid_lifetime,
+    get_default_server_valid_lifetime,
+)
+
+# A class a test expression refers to: member('name')
+_MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
+
+
+def order_client_classes(classes):
+    """Client classes in the order a server's configuration lists them.
+
+    Kea evaluates classes in that order, and refuses a test that uses
+    member('X') when class X comes later ("Not defined client class"). So each
+    class comes after the classes its test refers to; apart from that, by name.
+    A class referred to but not among ``classes`` is left to Kea to report.
+    """
+    by_name = {cc.name: cc for cc in classes}
+    ordered = []
+    placed = set()
+    # A reference cycle, which Kea refuses anyway, must not recurse forever
+    visiting = set()
+
+    def place(cc):
+        if cc.name in placed or cc.name in visiting:
+            return
+        visiting.add(cc.name)
+        for name in sorted(set(_MEMBER_REFERENCE.findall(cc.test_expression or ""))):
+            if name in by_name:
+                place(by_name[name])
+        visiting.discard(cc.name)
+        placed.add(cc.name)
+        ordered.append(cc)
+
+    for name in sorted(by_name):
+        place(by_name[name])
+    return ordered
+
+
+class DHCPServer(NetBoxModel):
+    """ISC KEA DHCP Server instance"""
+
+    HA_ROLE_CHOICES = (
+        ("primary", "Primary"),
+        ("secondary", "Secondary"),
+        ("standby", "Standby"),
+        ("backup", "Backup"),
+    )
+
+    name = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=200, blank=True)
+    ip_address = models.ForeignKey(
+        IPAddress,
+        on_delete=models.PROTECT,
+        related_name="dhcp_servers",
+        help_text="IP address of the DHCP server (from NetBox IPAM)",
+    )
+    status = models.CharField(
+        verbose_name=_("status"),
+        max_length=50,
+        choices=DeviceStatusChoices,
+        default=DeviceStatusChoices.STATUS_ACTIVE,
+        help_text="Operational status of this DHCP server",
+    )
+    service_template = models.ForeignKey(
+        ServiceTemplate,
+        on_delete=models.PROTECT,
+        related_name="dhcp_servers",
+        help_text="Application service template to create a service on the assigned object",
+    )
+    option_data = models.ManyToManyField(
+        "OptionData",
+        blank=True,
+        related_name="dhcp_servers",
+        help_text="Global option data for this DHCP server",
+    )
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dhcp_servers",
+        help_text="Auto-created Application Service (managed automatically)",
+    )
+
+    # Global KEA reservation mode defaults (subnets can override per-subnet)
+    reservations_global = models.BooleanField(
+        default=get_default_reservations_global,
+        verbose_name="Reservations Global",
+        help_text="Default: look for host reservations in the global scope (subnets can override)",
+    )
+    reservations_in_subnet = models.BooleanField(
+        default=get_default_reservations_in_subnet,
+        verbose_name="Reservations In-Subnet",
+        help_text="Default: look for host reservations within subnets (subnets can override)",
+    )
+    reservations_out_of_pool = models.BooleanField(
+        default=get_default_reservations_out_of_pool,
+        verbose_name="Reservations Out-of-Pool",
+        help_text="Default: exclude reserved addresses from dynamic pool allocation (subnets can override)",
+    )
+
+    # HA-related fields (optional - only set if server is part of an HA relationship)
+    ha_relationship = models.ForeignKey(
+        "DHCPHARelationship",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="servers",
+        help_text="The HA relationship this server belongs to",
+    )
+    ha_role = models.CharField(
+        max_length=20,
+        choices=HA_ROLE_CHOICES,
+        blank=True,
+        help_text="Role in the HA relationship",
+    )
+    ha_address = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name="HA Address",
+        help_text="IP address for HA communication (e.g., 192.168.1.1)",
+    )
+    ha_port = models.PositiveIntegerField(
+        default=8080,
+        null=True,
+        blank=True,
+        verbose_name="HA Port",
+        help_text="Port for HA communication (default: 8080)",
+    )
+    ha_tls = models.BooleanField(
+        default=False,
+        verbose_name="HA TLS",
+        help_text="Use TLS (HTTPS) for HA communication",
+    )
+    ha_auto_failover = models.BooleanField(default=True, help_text="Enable automatic failover for this server in HA")
+    # PKI identity.
+    #
+    # pki_record_id is a *soft* reference to a netbox_dns.Record — deliberately
+    # not a ForeignKey. A string FK to an app that is not in INSTALLED_APPS is a
+    # fields.E300/E307 system-check error, which aborts migrate and runserver, so
+    # a real FK would make netbox-plugin-dns mandatory for everyone. Holding the
+    # pk instead keeps the DNS plugin optional, and signals.py supplies the
+    # integrity a FK would have given: the record cannot be deleted while bound,
+    # deleting the server deletes the record, and renaming the record re-derives
+    # pki_fqdn. Those signals are only connected when netbox_dns is importable.
+    #
+    # Named to read like Django's FK attname on purpose — it holds exactly that —
+    # but do not add a `pki_record` ForeignKey beside it without renaming this.
+    pki_record_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="PKI DNS record",
+        help_text="The netbox-plugin-dns record this identity is bound to, when that plugin is installed.",
+    )
+    pki_fqdn = models.CharField(
+        max_length=253,
+        blank=True,
+        verbose_name="PKI FQDN",
+        help_text=(
+            "Resolved from the PKI DNS record when one is set. This is the certificate CN, "
+            "the SAN peers pin, and the TLS SNI — one string, all three places."
+        ),
+    )
+    ha_egress_base_port = models.PositiveIntegerField(
+        default=18080,
+        null=True,
+        blank=True,
+        verbose_name="HA egress base port",
+        help_text=(
+            "First loopback port used for outbound HA connections when the reverse proxy is "
+            "enabled; one consecutive port per peer, ordered by peer name."
+        ),
+    )
+    ctrl_socket_proxy_enabled = models.BooleanField(
+        default=False,
+        verbose_name="Control socket reverse proxy",
+        help_text=(
+            "Expose the HTTP control socket through the local reverse proxy. The socket itself "
+            "must be bound to 127.0.0.1."
+        ),
+    )
+    valid_lifetime = models.PositiveIntegerField(
+        default=get_default_server_valid_lifetime,
+        verbose_name="Valid lifetime",
+        help_text="Default lease lifetime in seconds, applied where no subnet or class overrides it.",
+    )
+    max_valid_lifetime = models.PositiveIntegerField(
+        default=get_default_server_max_valid_lifetime,
+        verbose_name="Max valid lifetime",
+        help_text="Upper bound KEA will honour when a client requests a specific lease time.",
+    )
+    renew_timer = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Renew timer (T1)",
+        help_text="Seconds before the client begins renewing (T1). KEA sends it as option 58, and only when it is below the rebind timer. Leave blank to send nothing and let the client pick its own T1.",
+    )
+    rebind_timer = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Rebind timer (T2)",
+        help_text="Seconds before the client begins rebinding (T2). KEA sends it as option 59, and only when it is below the valid lifetime. Leave blank to send nothing.",
+    )
+    ddns_max_queue_size = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="DDNS max queue size",
+        help_text=(
+            "Maximum number of queued name-change requests before KEA starts dropping them. "
+            "Leave blank for KEA's default of 1024."
+        ),
+    )
+    ddns_user_context = models.JSONField(
+        null=True,
+        blank=True,
+        verbose_name="DDNS user context",
+        help_text='Arbitrary JSON object attached to the dhcp-ddns block as "user-context".',
+    )
+    decline_probation_period = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=get_default_decline_probation_period,
+        verbose_name="Decline probation period",
+        help_text=(
+            "Seconds an address stays unavailable after a client DECLINEs it. Leave blank "
+            "for KEA's default of 86400 — a full day per declined address, which a client "
+            "stuck in a decline loop will drain a pool with. Global only; KEA has no "
+            "per-subnet form of this setting."
+        ),
+    )
+    stork_proxy_enabled = models.BooleanField(
+        default=False,
+        verbose_name="Stork exporter reverse proxy",
+        help_text=(
+            "Expose the Stork agent's Prometheus exporter through the local reverse proxy. "
+            "The exporter then binds 127.0.0.1 instead of 0.0.0.0, leaving the public address "
+            "on that port free for the proxy to bind."
+        ),
+    )
+    stork_agent_group = models.ForeignKey(
+        "StorkAgentGroup",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="servers",
+        help_text="Stork agent group configuration for this DHCP server",
+    )
+    d2_daemon = models.ForeignKey(
+        "D2Daemon",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="servers",
+        help_text=(
+            "D2 daemon this server forwards NCRs to. Ignored when the server "
+            "is in an HA relationship with the field set."
+        ),
+    )
+    ddns_enable_updates = models.BooleanField(
+        default=True,
+        help_text="Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates)",
+    )
+    ddns_sender_ip = models.CharField(
+        max_length=45,
+        blank=True,
+        default="",
+        help_text="Source IP the DHCP server uses to send NCRs (optional)",
+    )
+    ddns_sender_port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Source port the DHCP server uses to send NCRs (optional)",
+    )
+    ddns_policy = models.ForeignKey(
+        "DDNSPolicy",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="servers",
+        help_text="Server-level DDNS policy (ddns-* tunables)",
+    )
+
+    # Control Socket
+    CTRL_SOCKET_TYPE_CHOICES = (
+        ("", "Disabled"),
+        ("http", "HTTP"),
+        ("unix", "Unix"),
+        ("both", "HTTP + Unix"),
+    )
+
+    ctrl_socket_type = models.CharField(
+        max_length=10,
+        choices=CTRL_SOCKET_TYPE_CHOICES,
+        blank=True,
+        default="",
+        verbose_name="Control socket type",
+        help_text="Type of control socket to enable for this KEA server",
+    )
+    ctrl_socket_http_address = models.CharField(
+        max_length=255,
+        default="127.0.0.1",
+        blank=True,
+        verbose_name="HTTP socket address",
+        help_text="IP address for the HTTP control socket (e.g., 127.0.0.1)",
+    )
+    ctrl_socket_http_port = models.PositiveIntegerField(
+        default=8000,
+        null=True,
+        blank=True,
+        verbose_name="HTTP socket port",
+        help_text="Port number for the HTTP control socket (e.g., 8000)",
+    )
+    ctrl_socket_unix_path = models.CharField(
+        max_length=255,
+        default="/var/run/kea/kea-dhcp4-socket",
+        blank=True,
+        verbose_name="Unix socket path",
+        help_text="File path for the Unix domain socket (e.g., /var/run/kea/kea-dhcp4-socket)",
+    )
+
+    @property
+    def ctrl_socket_http_enabled(self):
+        """Return True if HTTP control socket is enabled."""
+        return self.ctrl_socket_type in ("http", "both")
+
+    @property
+    def ctrl_socket_unix_enabled(self):
+        """Return True if Unix control socket is enabled."""
+        return self.ctrl_socket_type in ("unix", "both")
+
+    class Meta:
+        ordering = ("name",)
+        verbose_name = "DHCP Server"
+        verbose_name_plural = "DHCP Servers"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["ip_address", "service_template"],
+                name="unique_ip_address_service_template",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+    def get_absolute_url(self):
+        return reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", args=[self.pk])
+
+    def get_status_color(self):
+        """Return the color associated with the current status for badge display."""
+        return DeviceStatusChoices.colors.get(self.status, "secondary")
+
+    def pki_record(self):
+        """Resolve the bound netbox_dns record, or None.
+
+        Returns None when nothing is bound, when netbox_dns is not installed, or
+        when the row has gone missing — callers treat all three the same way.
+        """
+        if not self.pki_record_id:
+            return None
+        try:
+            from netbox_dns.models import Record as DNSRecord
+        except ImportError:
+            return None
+        return DNSRecord.objects.filter(pk=self.pki_record_id).first()
+
+    @staticmethod
+    def normalize_pki_fqdn(value):
+        """Normalise a PKI identity. See :func:`normalize_fqdn`."""
+        return normalize_fqdn(value)
+
+    def save(self, *args, **kwargs):
+        # A bound record is the authority; otherwise normalise whatever was typed.
+        bound = self.pki_record()
+        if bound is not None:
+            self.pki_fqdn = self.normalize_pki_fqdn(bound.fqdn)
+        else:
+            self.pki_fqdn = self.normalize_pki_fqdn(self.pki_fqdn)
+
+        # Check if this is a new instance or service_template changed
+        creating = self.pk is None
+        old_template = None
+        if not creating:
+            old_instance = DHCPServer.objects.filter(pk=self.pk).first()
+            if old_instance:
+                old_template = old_instance.service_template
+
+        super().save(*args, **kwargs)
+
+        # Reconcile the auto-created Application Service whenever a template is
+        # set. This covers three cases: a fresh server, a template change, and
+        # recovery when the back-reference was nulled (Service deleted with
+        # on_delete=SET_NULL) but the template is still present.
+        if self.service_template and (self.service_template != old_template or self.service_id is None):
+            self._create_service_from_template()
+
+    def _create_service_from_template(self):
+        """Ensure ``self.service`` points at the Application Service for this
+        server's IP parent object, creating it from the template if needed.
+
+        Idempotent: links an existing matching Service rather than duplicating
+        it, and guarantees the FK is populated whenever a template is set and
+        the IP has a parent object.
+        """
+        if not self.ip_address or not self.ip_address.assigned_object:
+            return  # IP not assigned to anything
+
+        # Get the parent object (device or VM) via the interface's parent_object
+        parent_object = self.ip_address.assigned_object.parent_object
+
+        if not parent_object:
+            return
+
+        with transaction.atomic():
+            # Link the matching Service if it already exists; otherwise create it.
+            service = find_service_for_template(parent_object, self.service_template)
+            if service is None:
+                service = Service.objects.create(
+                    parent_object_type=ContentType.objects.get_for_model(parent_object),
+                    parent_object_id=parent_object.pk,
+                    name=self.service_template.name,
+                    description=self.service_template.description or f"DHCP Server: {self.name}",
+                    **port_fields_from(self.service_template),
+                )
+            if self.ip_address not in service.ipaddresses.all():
+                service.ipaddresses.add(self.ip_address)
+
+            # Populate the back-reference in the same transaction so we can
+            # never end up with a Service but a null FK.
+            DHCPServer.objects.filter(pk=self.pk).update(service=service)
+            self.service = service
+
+    def delete(self, *args, **kwargs):
+        """Delete the auto-created Application Service when DHCPServer is deleted."""
+        service_to_delete = self.service
+        result = super().delete(*args, **kwargs)
+        if service_to_delete:
+            service_to_delete.delete()
+        return result
+
+    @property
+    def ha_url(self):
+        """Reconstruct the full HA URL from address, port, and TLS fields.
+
+        Returns:
+            str: Full URL like 'http://192.168.1.1:8080/' or empty string if no address set.
+        """
+        if not self.ha_address:
+            return ""
+        scheme = "https" if self.ha_tls else "http"
+        port = self.ha_port or 8080
+        return f"{scheme}://{self.ha_address}:{port}/"
+
+    def ha_peers(self):
+        """Return the other servers in this HA relationship, ordered by name.
+
+        The order defines the egress port assignment, so it must be stable and
+        identical wherever it is computed.
+        """
+        if not self.ha_relationship_id:
+            return []
+        return sorted(
+            (server for server in self.ha_relationship.servers.all() if server.pk != self.pk),
+            key=lambda server: server.name,
+        )
+
+    def ha_egress_port(self, peer):
+        """Return the loopback port KEA dials to reach *peer* through the proxy."""
+        base = self.ha_egress_base_port or 18080
+        for index, other in enumerate(self.ha_peers()):
+            if other.pk == peer.pk:
+                return base + index
+        return None
+
+    @property
+    def ha_proxy_enabled(self):
+        """Whether this server's HA traffic goes through a local reverse proxy.
+
+        Owned by the relationship, not the member: a cluster with the proxy on
+        some members and off others cannot work in either direction, so the flag
+        is read here rather than stored per server.
+        """
+        if not self.ha_relationship_id:
+            return False
+        return self.ha_relationship.ha_proxy_enabled
+
+    @property
+    def ha_proxy(self):
+        """Return the reverse-proxy plan for this server.
+
+        Consumed by Ansible (through the dynamic inventory) to build the Envoy
+        listeners. Both the KEA configuration and the proxy configuration are
+        derived from this one place so the two cannot disagree.
+        """
+        if not self.ha_proxy_enabled:
+            return {"enabled": False}
+
+        ctrl_port = None
+        if self.ctrl_socket_proxy_enabled and self.ctrl_socket_http_enabled:
+            ctrl_port = self.ctrl_socket_http_port
+
+        # The exporter moves to loopback when proxied, so the proxy has to know
+        # which port to bind publicly and forward — same contract as ctrl_port.
+        exporter_port = None
+        if self.stork_proxy_enabled and self.stork_agent_group_id:
+            exporter_port = self.stork_agent_group.prometheus_exporter_port
+
+        return {
+            "enabled": True,
+            "public_address": self.ha_address,
+            "public_port": self.ha_port or 8080,
+            "internal_address": "127.0.0.1",
+            "internal_port": self.ha_port or 8080,
+            "ctrl_port": ctrl_port,
+            "exporter_port": exporter_port,
+            "peers": [
+                {
+                    "name": peer.name,
+                    "egress_port": self.ha_egress_port(peer),
+                    "upstream_address": peer.ha_address,
+                    "upstream_port": peer.ha_port or 8080,
+                    # The peer's PKI identity: the egress cluster address, the
+                    # TLS SNI, and the exact SAN matcher are all this one string.
+                    # An address cannot serve here — SNI cannot carry one at all
+                    # (RFC 6066) — which is why sni is no longer ha_address.
+                    "fqdn": peer.pki_fqdn,
+                    "sni": peer.pki_fqdn,
+                }
+                for peer in self.ha_peers()
+            ],
+        }
+
+    @property
+    def relay_targets(self):
+        """DHCP relay target IPs (ip helper-address values) for this server.
+
+        For an HA member, returns every peer's IP so relays can target the
+        whole relationship; for a standalone server, just its own IP.
+        """
+        targets = []
+        if self.ha_relationship_id:
+            for peer in self.ha_relationship.servers.all():
+                if peer.ip_address:
+                    targets.append(str(peer.ip_address.address.ip))
+        elif self.ip_address:
+            targets.append(str(self.ip_address.address.ip))
+        return targets
+
+    def clean(self):
+        """Validate HA and control socket configuration."""
+        super().clean()
+
+        # If ha_relationship is set, ha_role and ha_address are required
+        if self.ha_relationship:
+            if not self.ha_role:
+                raise ValidationError({"ha_role": "HA role is required when server is part of an HA relationship."})
+            if not self.ha_address:
+                raise ValidationError(
+                    {"ha_address": "HA address is required when server is part of an HA relationship."}
+                )
+            if not self.ha_port:
+                raise ValidationError({"ha_port": "HA port is required when server is part of an HA relationship."})
+
+        # Validate ha_address is a valid IP address (when provided)
+        if self.ha_address:
+            try:
+                ipaddress_module.ip_address(self.ha_address)
+            except ValueError:
+                raise ValidationError(
+                    {"ha_address": "HA address must be a valid IP address (e.g., 192.168.1.1)."}
+                ) from None
+
+        # Validate control socket configuration
+        if self.ctrl_socket_http_enabled:
+            if not self.ctrl_socket_http_address:
+                raise ValidationError(
+                    {"ctrl_socket_http_address": "HTTP socket address is required when HTTP control socket is enabled."}
+                )
+            if not self.ctrl_socket_http_port:
+                raise ValidationError(
+                    {"ctrl_socket_http_port": "HTTP socket port is required when HTTP control socket is enabled."}
+                )
+
+        # Validate ctrl_socket_http_address is a valid IP address (when provided)
+        if self.ctrl_socket_http_address:
+            try:
+                ipaddress_module.ip_address(self.ctrl_socket_http_address)
+            except ValueError:
+                raise ValidationError(
+                    {"ctrl_socket_http_address": "HTTP socket address must be a valid IP address (e.g., 127.0.0.1)."}
+                ) from None
+
+        # Validate HA port and HTTP socket port are different (when both are actively in use)
+        if (
+            self.ctrl_socket_http_enabled
+            and self.ha_port
+            and self.ctrl_socket_http_port
+            and self.ha_port == self.ctrl_socket_http_port
+        ):
+            raise ValidationError(
+                {
+                    "ha_port": "HA port must be different from the HTTP control socket port.",
+                    "ctrl_socket_http_port": "HTTP control socket port must be different from the HA port.",
+                }
+            )
+
+        if self.ctrl_socket_unix_enabled:
+            if not self.ctrl_socket_unix_path:
+                raise ValidationError(
+                    {"ctrl_socket_unix_path": "Unix socket path is required when Unix control socket is enabled."}
+                )
+
+        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
+        validate_user_context(self.ddns_user_context, "ddns_user_context")
+        self._validate_ddns_sender()
+
+        # Validate the PKI identity
+        self._validate_pki_identity()
+
+        # Validate this server against the relationship's reverse-proxy setting
+        if self.ha_proxy_enabled:
+            errors = {}
+            if not self.ha_address:
+                errors["ha_address"] = "HA address is required when the HA reverse proxy is enabled."
+            if not self.ha_egress_base_port:
+                errors["ha_egress_base_port"] = "An egress base port is required when the HA reverse proxy is enabled."
+            if self.ha_tls:
+                errors["ha_tls"] = (
+                    "Leave HA TLS disabled: this server's HA relationship enables the reverse proxy, so KEA "
+                    "speaks plain HTTP to the proxy over loopback and the proxy owns the TLS connection."
+                )
+            if errors:
+                raise ValidationError(errors)
+
+        if self.stork_proxy_enabled:
+            group = self.stork_agent_group
+            if group is None:
+                raise ValidationError(
+                    {
+                        "stork_proxy_enabled": (
+                            "The Stork exporter reverse proxy needs a Stork agent group — there is no "
+                            "exporter to move to loopback without one."
+                        )
+                    }
+                )
+            if group.operating_mode not in ("both", "prometheus-only"):
+                raise ValidationError(
+                    {
+                        "stork_proxy_enabled": (
+                            f"Stork agent group '{group.name}' does not run the Prometheus exporter "
+                            f"(operating mode is {group.operating_mode}), so there is nothing to proxy."
+                        )
+                    }
+                )
+
+        if self.ctrl_socket_proxy_enabled:
+            errors = {}
+            if not self.ctrl_socket_http_enabled:
+                errors["ctrl_socket_proxy_enabled"] = (
+                    "The control socket reverse proxy requires the HTTP control socket to be enabled."
+                )
+            elif self.ctrl_socket_http_address not in ("127.0.0.1", "::1"):
+                errors["ctrl_socket_http_address"] = (
+                    "The HTTP control socket must be bound to 127.0.0.1 when the reverse proxy is enabled — "
+                    "the proxy binds the public address on the same port."
+                )
+            if errors:
+                raise ValidationError(errors)
+
+        # Validate no port conflicts between KEA daemon ports and Stork agent group ports
+        if self.stork_agent_group:
+            self._validate_stork_port_conflicts()
+
+        self._validate_ha_change_keeps_objects_served()
+
+    def _held_objects_summary(self):
+        """What this server holds itself, as text for a message; empty when it holds nothing."""
+        subnet_count = self.subnet_items.count()
+        class_count = self.client_classes.count()
+        option_count = self.option_data.count()
+        if not (subnet_count or class_count or option_count):
+            return ""
+        return f"{subnet_count} Subnet(s), {class_count} client class(es), and {option_count} option data"
+
+    def _validate_ha_change_keeps_objects_served(self):
+        """Refuse an HA change that would stop a server's own objects from being served.
+
+        The members of a relationship that has a primary are all configured from the
+        primary's subnets, client classes and global options; whatever another member
+        holds itself is left out of every configuration. Without a primary, each member
+        is configured from what it holds. Three changes can therefore drop objects:
+
+        1. a primary giving up its role while it holds any;
+        2. a server that holds any joining a relationship that has a primary, as
+           anything but primary;
+        3. a server becoming primary while the member configurations are built from
+           someone else's objects: the current primary's, or, when there is none, every
+           other member's.
+        """
+        old_server = DHCPServer.objects.filter(pk=self.pk).first() if self.pk else None
+        was_primary = old_server is not None and old_server.ha_role == "primary"
+        was_in_this_relationship = old_server is not None and old_server.ha_relationship_id == self.ha_relationship_id
+
+        current_primary = None
+        if self.ha_relationship_id:
+            current_primary = self.ha_relationship.servers.filter(ha_role="primary").exclude(pk=self.pk).first()
+
+        # 1 and 2: this server's own objects
+        demoted = was_primary and self.ha_role != "primary"
+        joins_under_a_primary = (
+            bool(self.ha_relationship_id)
+            and not was_in_this_relationship
+            and self.ha_role != "primary"
+            and current_primary is not None
+        )
+        if self.pk and (demoted or joins_under_a_primary):
+            held = self._held_objects_summary()
+            if held and demoted:
+                raise ValidationError(
+                    f"Cannot change role from Primary: server '{self.name}' has {held} assigned. "
+                    "Use 'Change primary' on the HA relationship, which moves these to the new primary "
+                    "and swaps the two roles."
+                )
+            if held:
+                raise ValidationError(
+                    f"Cannot join HA relationship '{self.ha_relationship}' as {self.get_ha_role_display()}: "
+                    f"server '{self.name}' has {held} assigned, and a non-primary member is configured from "
+                    f"the primary's instead of its own. Assign them to the primary '{current_primary.name}' first."
+                )
+
+        # 3: the other members' objects
+        becomes_primary = (
+            bool(self.ha_relationship_id)
+            and self.ha_role == "primary"
+            and not (was_in_this_relationship and was_primary)
+        )
+        if not becomes_primary:
+            return
+
+        if current_primary is not None:
+            held = current_primary._held_objects_summary()
+            if held:
+                if was_in_this_relationship:
+                    remedy = "Use 'Change primary' on the HA relationship"
+                else:
+                    remedy = f"Add '{self.name}' in another role, then use 'Change primary' on the HA relationship"
+                raise ValidationError(
+                    f"Cannot make '{self.name}' the primary of HA relationship '{self.ha_relationship}': "
+                    f"'{current_primary.name}' is its primary and has {held} assigned. "
+                    f"{remedy}, which moves these and swaps the two roles."
+                )
+            return
+
+        holders = []
+        for member in self.ha_relationship.servers.exclude(pk=self.pk).order_by("name"):
+            held = member._held_objects_summary()
+            if held:
+                holders.append(f"'{member.name}' ({held})")
+        if holders:
+            if self.pk:
+                remedy = f"Assign these to '{self.name}' first."
+            else:
+                remedy = f"Add '{self.name}' in another role, assign these to it, then make it primary."
+            raise ValidationError(
+                f"Cannot make '{self.name}' the primary of HA relationship '{self.ha_relationship}': "
+                "it has no primary yet, so each member is configured from what it holds itself, and "
+                f"{', '.join(holders)} would no longer be. {remedy}"
+            )
+
+    def _validate_ddns_sender(self):
+        """Refuse a DDNS sender endpoint kea-dhcp4 would refuse to load.
+
+        The sender IP is rendered verbatim into the dhcp-ddns block. KEA requires
+        it to share server-ip's address family, and rejects a sender that is the
+        server's exact IP and port. Left blank, KEA picks the wildcard address of
+        server-ip's family itself, so only an explicit value can go wrong.
+        """
+        if self.ddns_sender_port is not None and self.ddns_sender_port > 65535:
+            raise ValidationError({"ddns_sender_port": "DDNS sender port must be between 0 and 65535."})
+        if not self.ddns_sender_ip:
+            return
+        try:
+            sender_ip = ipaddress_module.ip_address(self.ddns_sender_ip)
+        except ValueError:
+            raise ValidationError(
+                {"ddns_sender_ip": "DDNS sender IP must be a valid IP address (e.g., 192.0.2.10)."}
+            ) from None
+
+        daemon = self.effective_d2_daemon
+        if daemon is None or daemon.listener_ip is None:
+            return
+        server_ip = ipaddress_module.ip_address(daemon.listener_ip)
+        if sender_ip.version != server_ip.version:
+            raise ValidationError(
+                {
+                    "ddns_sender_ip": (
+                        f"KEA requires the sender IP to match the D2 server's address family, and "
+                        f"D2 daemon '{daemon}' listens on {server_ip} (IPv{server_ip.version})."
+                    )
+                }
+            )
+        if sender_ip == server_ip and self.ddns_sender_port == daemon.port:
+            raise ValidationError(
+                {
+                    "ddns_sender_port": (
+                        f"KEA refuses a sender at the D2 server's own address and port ({server_ip} port "
+                        f"{daemon.port}). Pick another sender port, or leave it blank."
+                    )
+                }
+            )
+
+    def _validate_stork_port_conflicts(self):
+        """Check for port conflicts between KEA daemon ports and Stork agent group ports."""
+        group = self.stork_agent_group
+        errors = {}
+
+        # Collect active stork agent ports
+        stork_ports = {}
+        stork_ports[group.agent_port] = "Stork agent port"
+        if group.operating_mode in ("both", "prometheus-only") and group.prometheus_exporter_port:
+            stork_ports[group.prometheus_exporter_port] = "Stork Prometheus exporter port"
+
+        # Check HTTP control socket port conflicts
+        if self.ctrl_socket_http_enabled and self.ctrl_socket_http_port:
+            if self.ctrl_socket_http_port in stork_ports:
+                conflicting = stork_ports[self.ctrl_socket_http_port]
+                errors["ctrl_socket_http_port"] = (
+                    f"HTTP control socket port ({self.ctrl_socket_http_port}) conflicts with "
+                    f"{conflicting} in Stork agent group '{group.name}'."
+                )
+
+        # Check HA port conflicts
+        if self.ha_relationship and self.ha_port:
+            if self.ha_port in stork_ports:
+                conflicting = stork_ports[self.ha_port]
+                errors["ha_port"] = (
+                    f"HA port ({self.ha_port}) conflicts with {conflicting} in Stork agent group '{group.name}'."
+                )
+
+        # Check HA egress port conflicts — one loopback port per peer, so the
+        # whole range has to stay clear of the Stork agent ports.
+        if self.ha_proxy_enabled and self.ha_egress_base_port:
+            peer_count = max(len(self.ha_peers()), 1)
+            egress_ports = range(self.ha_egress_base_port, self.ha_egress_base_port + peer_count)
+            clashes = [port for port in egress_ports if port in stork_ports]
+            if clashes:
+                errors["ha_egress_base_port"] = (
+                    f"HA egress ports {list(egress_ports)} conflict with "
+                    f"{stork_ports[clashes[0]]} in Stork agent group '{group.name}'."
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def _validate_pki_identity(self):
+        """Validate the PKI identity used to pin this host by SAN."""
+        errors = {}
+        fqdn = self.normalize_pki_fqdn(self.pki_fqdn)
+
+        # An address can never be an identity: TLS SNI cannot carry one at all
+        # (RFC 6066), and a SAN matcher built from it will never match.
+        if fqdn:
+            try:
+                ipaddress_module.ip_address(fqdn)
+            except ValueError:
+                pass
+            else:
+                errors["pki_fqdn"] = (
+                    f"'{fqdn}' is an IP address. The PKI identity must be a DNS name — TLS SNI "
+                    "cannot carry an address (RFC 6066), so a certificate can never match one."
+                )
+
+        # Without an identity the proxy cannot be configured at all, so fail here
+        # rather than let the deployment render something that cannot handshake.
+        if self.ha_proxy_enabled and not fqdn:
+            errors["pki_fqdn"] = (
+                "A PKI identity is required when the HA relationship enables the reverse proxy: "
+                "peers pin each other by this exact name, and Envoy dials it as the SNI."
+            )
+
+        if errors:
+            raise ValidationError(errors)
+
+        if fqdn:
+            self._check_pki_fqdn_against_dns(fqdn)
+
+    def _check_pki_fqdn_against_dns(self, fqdn):
+        """Enforce the configured issuable zones.
+
+        Opt-in: ``pki_allowed_zone_suffixes`` is empty by default, which turns
+        the check off. An operator who sets it is declaring which zones their CA
+        will sign, so a name outside them is a save-time error rather than a log
+        line nobody reads — the certificate request would fail later anyway, at
+        a point much further from the person who typed the name.
+        """
+        suffixes = pki_allowed_zone_suffixes()
+        if not suffixes:
+            return
+
+        if not any(fqdn.endswith(suffix) for suffix in suffixes):
+            listed = ", ".join(sorted(suffixes))
+            raise ValidationError(
+                {
+                    "pki_fqdn": (
+                        f"'{fqdn}' is outside the zones this PKI issues certificates for ({listed}). "
+                        "Use a name in one of those zones, or add the new zone to the "
+                        "pki_allowed_zone_suffixes plugin setting once the CA can sign it."
+                    )
+                }
+            )
+
+    def pki_identity_advisories(self):
+        """Non-blocking observations about this host's PKI identity.
+
+        Surfaced on the detail page rather than raised: a name can be perfectly
+        valid while absent from NetBox's DNS records, because netbox_dns is
+        optional and a deployment may manage those records elsewhere. Blocking
+        on them would make the DNS plugin a de-facto requirement.
+        """
+        advisories = []
+        fqdn = self.normalize_pki_fqdn(self.pki_fqdn)
+        if not fqdn:
+            return advisories
+
+        try:
+            from netbox_dns.models import Record as DNSRecord
+        except ImportError:
+            return advisories
+
+        record = DNSRecord.objects.filter(fqdn__iexact=f"{fqdn}.", managed=False).first()
+        if record is None:
+            advisories.append(
+                f"No unmanaged DNS record in NetBox matches the PKI FQDN '{fqdn}'. PKI onboarding "
+                "resolves the name before minting a certificate and refuses one that does not resolve."
+            )
+        elif record.status != "active":
+            advisories.append(f"The DNS record for PKI FQDN '{fqdn}' is {record.status}, not active.")
+        return advisories
+
+    def get_ha_config(self, redact_secrets=False):
+        """Generate HA configuration if this server is part of an HA relationship.
+
+        Returns:
+            dict: KEA high-availability configuration, or None if not in HA.
+        """
+        if not self.ha_relationship:
+            return None
+
+        return self.ha_relationship.to_kea_dict(this_server=self, redact_secrets=redact_secrets)
+
+    def contains_secrets(self):
+        """Whether this server's Dhcp4 config carries a secret NetBox holds (the HA password)."""
+        return bool(self.ha_relationship_id and self.ha_relationship.holds_secret)
+
+    def requires_secret_substitution(self):
+        """Whether this server's Dhcp4 config carries a reference for the deployment to substitute."""
+        return bool(self.ha_relationship_id and self.ha_relationship.requires_secret_substitution)
+
+    @property
+    def effective_d2_daemon(self):
+        """Return the D2Daemon that actually applies to this server.
+
+        HA precedence: if the server is in an HA relationship whose
+        ``d2_daemon`` is set, that wins — peers must agree on the
+        ``dhcp-ddns`` block.
+        """
+        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
+            return self.ha_relationship.d2_daemon
+        return self.d2_daemon
+
+    @property
+    def effective_ddns_policy(self):
+        """Return the DDNSPolicy that actually applies to this server.
+
+        HA precedence: when the server is in an HA relationship whose
+        ``ddns_policy`` is set, that wins so peers emit identical
+        ``ddns-*`` overrides at the Dhcp4/6 root level.
+        """
+        if self.ha_relationship_id and self.ha_relationship.ddns_policy_id:
+            return self.ha_relationship.ddns_policy
+        return self.ddns_policy
+
+    def _effective_ddns_field(self, name, blank_sentinel=""):
+        """Resolve a DDNS scalar with HA precedence.
+
+        When the server is in an HA relationship whose ``d2_daemon`` is set,
+        the relationship's value wins so peers stay in sync. Otherwise the
+        server's own value is used. ``blank_sentinel`` lets callers treat
+        empty strings as "unset" without overriding meaningful zero/False
+        values on numeric/boolean fields.
+        """
+        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
+            return getattr(self.ha_relationship, name)
+        return getattr(self, name)
+
+    def effective_ddns_block(self):
+        """Build the ``dhcp-ddns`` block for kea-dhcp4/6, or None if not configured."""
+        daemon = self.effective_d2_daemon
+        if daemon is None:
+            return None
+        block = {
+            "enable-updates": self._effective_ddns_field("ddns_enable_updates"),
+            "server-ip": daemon.listener_ip,
+            "server-port": daemon.port,
+            "ncr-protocol": daemon.ncr_protocol,
+            "ncr-format": daemon.ncr_format,
+        }
+        if self.ddns_max_queue_size is not None:
+            block["max-queue-size"] = self.ddns_max_queue_size
+        if self.ddns_user_context:
+            block["user-context"] = self.ddns_user_context
+        # Sender IP/port are per-server (the local source endpoint that
+        # sends NCRs), not shared across HA peers — read directly from self.
+        if self.ddns_sender_ip:
+            block["sender-ip"] = self.ddns_sender_ip
+        if self.ddns_sender_port is not None:
+            block["sender-port"] = self.ddns_sender_port
+        return block
+
+    def derived_ddns(self):
+        """The DDNS domains this server's names and addresses fall in.
+
+        See ``netbox_dhcp_kea_plugin.ddns.derive_for_server``.
+        """
+        from netbox_dhcp_kea_plugin.ddns import derive_for_server
+
+        return derive_for_server(self)
+
+    def runs_local_d2(self):
+        """Whether this host runs its own D2, configured from this server."""
+        daemon = self.effective_d2_daemon
+        return daemon is not None and daemon.is_local and bool(self._effective_ddns_field("ddns_enable_updates"))
+
+    def d2_kea_dict(self, redact_secrets=False, derived=None):
+        """This host's ``kea-dhcp-ddns.conf``, or None when it runs no D2.
+
+        Only a server using a local D2 daemon with updates enabled gets one; a
+        remote daemon is configured as a whole (``D2Daemon.to_kea_dict``).
+        """
+        if not self.runs_local_d2():
+            return None
+        if derived is None:
+            derived = self.derived_ddns()
+        return self.effective_d2_daemon.render(derived.domain_list, redact_secrets=redact_secrets)
+
+    def d2_contains_secrets(self, derived=None):
+        """Whether this host's D2 configuration carries a secret NetBox holds."""
+        if not self.runs_local_d2():
+            return False
+        if derived is None:
+            derived = self.derived_ddns()
+        return self.effective_d2_daemon.contains_secrets(derived.domain_list)
+
+    def d2_requires_secret_substitution(self, derived=None):
+        """Whether this host's D2 configuration holds references to substitute."""
+        if not self.runs_local_d2():
+            return False
+        if derived is None:
+            derived = self.derived_ddns()
+        return self.effective_d2_daemon.requires_secret_substitution(derived.domain_list)
+
+    def get_ha_primary(self):
+        """Get the primary server in this server's HA relationship, if any.
+
+        Returns:
+            DHCPServer: The primary server, or None if not in HA or this is the primary.
+        """
+        if not self.ha_relationship:
+            return None
+
+        # Find the primary server in this relationship
+        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
+        if primary_server and primary_server.pk != self.pk:
+            return primary_server
+        return None
+
+    def get_unused_only_in_additional_list_classes(self):
+        """Get client classes with only_in_additional_list=True that are not used in any subnet or pool.
+
+        For HA standby/secondary servers, this always returns an empty list since they inherit
+        Subnets from the primary server.
+
+        Returns:
+            list: List of ClientClass instances that have only_in_additional_list=True
+                  but are not referenced in any subnet's client_class,
+                  evaluate_additional_classes, or any pool's client_class /
+                  evaluate_additional_classes.
+        """
+        # Skip validation for non-primary HA servers - they inherit configs from primary
+        if not self.is_ha_primary():
+            return []
+
+        # Get all classes with only_in_additional_list=True assigned to this server
+        only_in_list_classes = self.client_classes.filter(only_in_additional_list=True)
+
+        if not only_in_list_classes.exists():
+            return []
+
+        # Get all classes referenced in subnets and pools (use effective subnets for HA)
+        used_class_ids = set()
+        for subnet_item in self.get_effective_subnet_items():
+            # Subnet-level: restricting client_class + evaluate_additional_classes
+            for cc in subnet_item.get_all_subnet_client_classes():
+                used_class_ids.add(cc.id)
+            # Also check pool-level client classes
+            for cc in subnet_item.get_all_pool_client_classes():
+                used_class_ids.add(cc.id)
+
+        # Find classes that are not used
+        unused_classes = [cc for cc in only_in_list_classes if cc.id not in used_class_ids]
+        return unused_classes
+
+    def get_unreachable_subnet_restrictions(self):
+        """Get subnets whose restricting client_class has only_in_additional_list=True.
+
+        KEA evaluates the subnet-level ``client-class`` restriction *after*
+        global class evaluation.  Classes with ``only-in-additional-list``
+        are skipped during global evaluation and there is no higher scope
+        that could list them in ``evaluate-additional-classes``, so no
+        client would ever match — making the subnet permanently unreachable.
+
+        For HA standby/secondary servers this always returns an empty list
+        since they inherit subnets from the primary server.
+
+        Returns:
+            list[Subnet]: Subnets with an unreachable restricting class.
+        """
+        if not self.is_ha_primary():
+            return []
+
+        unreachable = []
+        for subnet in self.get_effective_subnet_items().select_related("client_class"):
+            if subnet.client_class_id and subnet.client_class.only_in_additional_list:
+                unreachable.append(subnet)
+        return unreachable
+
+    def get_unreachable_pool_restrictions(self):
+        """Get subnet pools whose restricting client_class has
+        only_in_additional_list=True and is NOT listed in the parent
+        subnet's evaluate_additional_classes.
+
+        At pool level, KEA checks the ``client-class`` restriction after
+        evaluating the subnet's ``evaluate-additional-classes``.  An
+        ``only-in-additional-list`` class used as a pool restriction is
+        therefore valid *only* if the parent subnet explicitly lists it in
+        ``evaluate_additional_classes`` (triggering its evaluation before
+        pool selection).  Without that, KEA never evaluates the class and
+        no client can obtain addresses from the pool.
+
+        For HA standby/secondary servers this always returns an empty list
+        since they inherit subnets from the primary server.
+
+        Returns:
+            list[SubnetPool]: Pools with an unreachable restricting class.
+        """
+        if not self.is_ha_primary():
+            return []
+
+        unreachable = []
+        for subnet in self.get_effective_subnet_items().prefetch_related(
+            "evaluate_additional_classes",
+            "subnet_pools__client_class",
+        ):
+            # Pre-compute the set of class IDs the subnet evaluates additionally
+            subnet_eval_ids = set(subnet.evaluate_additional_classes.values_list("pk", flat=True))
+
+            for pool in subnet.subnet_pools.all():
+                if (
+                    pool.client_class_id
+                    and pool.client_class.only_in_additional_list
+                    and pool.client_class_id not in subnet_eval_ids
+                ):
+                    unreachable.append(pool)
+        return unreachable
+
+    def is_ha_primary(self):
+        """Check if this server is the primary in its HA relationship.
+
+        Returns:
+            bool: True if primary or not in HA, False if secondary/standby/backup.
+        """
+        if not self.ha_relationship:
+            return True  # Not in HA, treat as primary
+        return self.ha_role == "primary"
+
+    def get_effective_subnet_items(self):
+        """Get subnets for this server, including from HA primary if applicable.
+
+        In HA mode, all servers serve the same subnets (from primary's config).
+
+        Returns:
+            QuerySet: Subnet instances this server should serve.
+        """
+        if not self.ha_relationship:
+            # Not in HA, return own configs
+            return self.subnet_items.all()
+
+        # In HA, get configs from the primary server
+        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
+        if primary_server:
+            return primary_server.subnet_items.all()
+
+        # Fallback to own configs if no primary found
+        return self.subnet_items.all()
+
+    def get_effective_client_classes(self):
+        """Get client classes for this server, including from HA primary if applicable.
+
+        Returns:
+            QuerySet: ClientClass instances this server should use.
+        """
+        if not self.ha_relationship:
+            return self.client_classes.all()
+
+        # In HA, get from primary
+        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
+        if primary_server:
+            return primary_server.client_classes.all()
+
+        return self.client_classes.all()
+
+    def get_effective_option_data(self):
+        """Get global option data for this server, including from HA primary if applicable.
+
+        Returns:
+            QuerySet: OptionData instances this server should use globally.
+        """
+        if not self.ha_relationship:
+            return self.option_data.all()
+
+        # In HA, get from primary
+        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
+        if primary_server:
+            return primary_server.option_data.all()
+
+        return self.option_data.all()
+
+    def get_hooks_libraries(self, process="kea-dhcp4"):
+        """Get all hooks-libraries entries for this server.
+
+        Collects hooks from all associated hook groups, filtered by the
+        specified process type, and deduplicates by library path.
+
+        Args:
+            process: KEA process identifier (default: 'kea-dhcp4')
+
+        Returns:
+            List of dictionaries suitable for KEA hooks-libraries configuration
+        """
+        hooks_libraries = []
+        seen_libraries = set()
+
+        for hook_group in self.hook_groups.all():
+            for hook_entry in hook_group.to_kea_hooks_libraries(process):
+                library_path = hook_entry.get("library")
+                if library_path not in seen_libraries:
+                    seen_libraries.add(library_path)
+                    hooks_libraries.append(hook_entry)
+
+        return hooks_libraries
+
+    def _resolve_ha_library_path(self, library_name):
+        """Resolve the full library path for an HA-injected hook.
+
+        When HA is enabled, the HA hook (``libdhcp_ha.so``) and its
+        prerequisite (``libdhcp_lease_cmds.so``) must be added to the
+        configuration.  Instead of hardcoding ``/usr/lib64/kea/hooks`` this
+        method determines the correct base path by inspecting the hook
+        groups assigned to this server:
+
+        1. If one of the assigned hook groups already contains a ``Hook``
+           whose ``library_name`` matches *library_name*, the full path
+           produced by that group (``library_path`` + ``library_name``) is
+           returned.  This way, a hook that is explicitly managed through a
+           group always uses that group's ``library_path``.
+        2. Otherwise, if the server has **exactly one** hook group, that
+           group's ``library_path`` is used as the base path.  This covers
+           the common case where all hooks on a server share the same
+           install location.
+        3. If multiple groups with **different** ``library_path`` values
+           exist and none of them contains the requested hook, the method
+           falls back to the default path ``/usr/lib64/kea/hooks``.
+
+        Args:
+            library_name: Library filename (e.g. ``libdhcp_ha.so``).
+
+        Returns:
+            str: Fully-qualified library path for use in KEA configuration.
+        """
+        default_base = "/usr/lib64/kea/hooks"
+        hook_groups = list(self.hook_groups.prefetch_related("hooks").all())
+
+        if not hook_groups:
+            # No hook groups assigned — use the default path.
+            base = default_base.rstrip("/")
+            lib = library_name.lstrip("/")
+            return f"{base}/{lib}"
+
+        # 1. Check if any assigned group already contains this hook by library_name.
+        for group in hook_groups:
+            for hook in group.hooks.all():
+                if hook.library_name == library_name:
+                    return hook.get_library_path(group.library_path)
+
+        # 2. Collect distinct library_path values across all groups.
+        distinct_paths = {g.library_path for g in hook_groups}
+
+        if len(distinct_paths) == 1:
+            base = distinct_paths.pop().rstrip("/")
+        else:
+            # 3. Multiple differing paths and no explicit hook — fall back to default.
+            base = default_base.rstrip("/")
+
+        lib = library_name.lstrip("/")
+        return f"{base}/{lib}"
+
+    def get_control_sockets(self):
+        """Return the control-sockets list for KEA configuration.
+
+        Returns a list of control socket dictionaries based on enabled socket types.
+        Returns an empty list if no control sockets are enabled.
+        """
+        sockets = []
+        if self.ctrl_socket_http_enabled:
+            sockets.append(
+                {
+                    "socket-type": "http",
+                    "socket-address": self.ctrl_socket_http_address,
+                    "socket-port": self.ctrl_socket_http_port,
+                }
+            )
+        if self.ctrl_socket_unix_enabled:
+            sockets.append(
+                {
+                    "socket-type": "unix",
+                    "socket-name": self.ctrl_socket_unix_path,
+                }
+            )
+        return sockets
+
+    def to_kea_dict(self, redact_secrets=False):
+        """Return a complete KEA Dhcp4 configuration dictionary for this server.
+
+        ``redact_secrets`` replaces the HA basic-auth password NetBox holds with a
+        placeholder; pass it when rendering for a user who may not see it.
+
+        In HA mode, this method uses get_effective_* methods to pull configuration
+        from the primary server, ensuring all HA peers have identical subnet configs.
+        """
+        result = {
+            "Dhcp4": {
+                "interfaces-config": {
+                    "interfaces": ["*"],  # Placeholder - should be configured per deployment
+                },
+                "valid-lifetime": self.valid_lifetime,
+                "max-valid-lifetime": self.max_valid_lifetime,
+                # Global reservation mode defaults (subnets can override per-subnet)
+                "reservations-global": self.reservations_global,
+                "reservations-in-subnet": self.reservations_in_subnet,
+                "reservations-out-of-pool": self.reservations_out_of_pool,
+            }
+        }
+
+        dhcp4 = result["Dhcp4"]
+
+        # Omitted rather than defaulted, so the rendered config does not assert a
+        # value the operator never chose.
+        if self.decline_probation_period is not None:
+            dhcp4["decline-probation-period"] = self.decline_probation_period
+        if self.renew_timer is not None:
+            dhcp4["renew-timer"] = self.renew_timer
+        if self.rebind_timer is not None:
+            dhcp4["rebind-timer"] = self.rebind_timer
+
+        # Add control sockets if configured
+        control_sockets = self.get_control_sockets()
+        if control_sockets:
+            dhcp4["control-sockets"] = control_sockets
+
+        # Use effective methods that respect HA configuration
+        effective_subnet_items = self.get_effective_subnet_items()
+        effective_client_classes = self.get_effective_client_classes()
+        effective_option_data = self.get_effective_option_data()
+
+        # Collect all option data and their definitions from all sources
+        all_option_data = set()
+        vendor_spaces = set()
+
+        # From subnet_items (using effective items for HA)
+        for subnet_item in effective_subnet_items:
+            for opt in subnet_item.option_data.all():
+                all_option_data.add(opt)
+                if opt.vendor_option_space:
+                    vendor_spaces.add(opt.vendor_option_space)
+            # Subnet-level client classes (restricting + evaluate-additional)
+            for cc in subnet_item.get_all_subnet_client_classes():
+                for opt in cc.option_data.all():
+                    all_option_data.add(opt)
+                    if opt.vendor_option_space:
+                        vendor_spaces.add(opt.vendor_option_space)
+            # From subnet pool-level configurations
+            for opt in subnet_item.get_all_pool_option_data():
+                all_option_data.add(opt)
+                if opt.vendor_option_space:
+                    vendor_spaces.add(opt.vendor_option_space)
+            for cc in subnet_item.get_all_pool_client_classes():
+                for opt in cc.option_data.all():
+                    all_option_data.add(opt)
+                    if opt.vendor_option_space:
+                        vendor_spaces.add(opt.vendor_option_space)
+
+        # From server-level client classes (using effective classes for HA)
+        for cc in effective_client_classes:
+            for opt in cc.option_data.all():
+                all_option_data.add(opt)
+                if opt.vendor_option_space:
+                    vendor_spaces.add(opt.vendor_option_space)
+
+        # From server-level global option data (using effective options for HA)
+        for opt in effective_option_data:
+            all_option_data.add(opt)
+            if opt.vendor_option_space:
+                vendor_spaces.add(opt.vendor_option_space)
+
+        # Add global option-data if any
+        global_option_data = [opt.to_kea_dict() for opt in effective_option_data]
+        if global_option_data:
+            dhcp4["option-data"] = global_option_data
+
+        # Collect all client-classes from subnets, pools, and server-level (using effective)
+        # All classes are included in global client-classes array
+        # The only-in-additional-list flag tells KEA not to auto-evaluate them globally
+        all_client_classes = set()
+        for subnet_item in effective_subnet_items:
+            # Subnet-level: restricting client_class + evaluate_additional_classes
+            for cc in subnet_item.get_all_subnet_client_classes():
+                all_client_classes.add(cc)
+            # Include client classes from pool-level configurations
+            for cc in subnet_item.get_all_pool_client_classes():
+                all_client_classes.add(cc)
+        # Add client classes directly linked to this server (using effective)
+        for cc in effective_client_classes:
+            all_client_classes.add(cc)
+
+        # Collect ALL option definitions needed (vendor + standard custom + client class definitions)
+        option_defs = []
+        seen_definitions = set()  # Track by (code, space) to avoid duplicates
+
+        # From vendor spaces
+        for vs in vendor_spaces:
+            for definition in vs.option_definitions.all():
+                def_key = (definition.code, definition.space_name)
+                if def_key not in seen_definitions:
+                    seen_definitions.add(def_key)
+                    option_defs.append(definition.to_kea_dict())
+
+        # From option data that uses custom (non-standard) definitions in dhcp4/dhcp6 space
+        for opt in all_option_data:
+            if opt.definition:
+                definition = opt.definition
+                # Include if it's a custom definition (not standard) and not already added
+                if not definition.is_standard:
+                    def_key = (definition.code, definition.space_name)
+                    if def_key not in seen_definitions:
+                        seen_definitions.add(def_key)
+                        option_defs.append(definition.to_kea_dict())
+
+        # From client classes - add their suboption definitions (Option 43 and VIVSO spaces).
+        # The option 43 definition itself lives in the class: see ClientClass.get_kea_option43_def().
+        for cc in all_client_classes:
+            for opt_def_dict in cc.get_kea_option_defs():
+                # Track by (code, space) to avoid duplicates
+                def_key = (opt_def_dict.get("code"), opt_def_dict.get("space"))
+                if def_key not in seen_definitions:
+                    seen_definitions.add(def_key)
+                    option_defs.append(opt_def_dict)
+
+        # The sets above iterate in an order that follows primary keys, so the same
+        # objects could render in a different order after an unrelated change.
+        # Kea doesn't mind the order of option-def; sorted, the output is stable.
+        if option_defs:
+            dhcp4["option-def"] = sorted(
+                option_defs,
+                key=lambda d: (d.get("space", ""), d.get("code", 0), d.get("name", "")),
+            )
+
+        if all_client_classes:
+            dhcp4["client-classes"] = [cc.to_kea_dict() for cc in order_client_classes(all_client_classes)]
+
+        # Add subnets (subnet4) - using effective subnets for HA
+        # Also collect global reservations from subnets where effective
+        # reservations_global is True (explicit or inherited from server)
+        subnets = []
+        global_reservations = []
+        for subnet_item in effective_subnet_items:
+            # Only include IPv4 prefixes
+            if subnet_item.prefix.prefix.version == 4:
+                subnets.append(subnet_item.to_kea_dict())
+                if subnet_item.effective_reservations_global:
+                    global_reservations.extend(subnet_item.get_kea_global_reservations())
+
+        if subnets:
+            dhcp4["subnet4"] = subnets
+
+        if global_reservations:
+            dhcp4["reservations"] = global_reservations
+
+        # Build hooks-libraries from hook groups assigned to this server
+        hooks_libraries = self.get_hooks_libraries("kea-dhcp4")
+
+        # Add HA hooks-libraries if this server is part of an HA relationship
+        ha_config = self.get_ha_config(redact_secrets=redact_secrets)
+        if ha_config:
+            # Track libraries already added from hook groups
+            seen_libraries = {h.get("library") for h in hooks_libraries}
+
+            # Add lease_cmds hook if not already present (required for HA)
+            lease_cmds_lib = self._resolve_ha_library_path("libdhcp_lease_cmds.so")
+            if lease_cmds_lib not in seen_libraries:
+                hooks_libraries.append({"library": lease_cmds_lib})
+                seen_libraries.add(lease_cmds_lib)
+
+            # Add HA hook with configuration
+            ha_lib = self._resolve_ha_library_path("libdhcp_ha.so")
+            # Remove any existing HA hook entry (we need to add our configured one)
+            hooks_libraries = [h for h in hooks_libraries if h.get("library") != ha_lib]
+            hooks_libraries.append(
+                {
+                    "library": ha_lib,
+                    "parameters": {"high-availability": [ha_config]},
+                }
+            )
+
+        if hooks_libraries:
+            dhcp4["hooks-libraries"] = hooks_libraries
+
+        # DDNS: emit connection block + server-level policy overrides.
+        # Kea resolves the override chain at packet-processing time —
+        # subnet- and pool-level overrides are emitted separately in
+        # Subnet.to_kea_dict() / SubnetPool.apply_to_pool_dict().
+        ddns_block = self.effective_ddns_block()
+        if ddns_block is not None:
+            dhcp4["dhcp-ddns"] = ddns_block
+        eff_policy = self.effective_ddns_policy
+        if eff_policy is not None:
+            dhcp4.update(eff_policy.to_kea_overrides())
+
+        return result

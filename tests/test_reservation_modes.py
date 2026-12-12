@@ -291,7 +291,7 @@ class TestSubnetGetKeaGlobalReservations:
         ]
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
-            with patch("netbox_dhcp_kea_plugin.models.ContentType") as mock_ct:
+            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
                 mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
@@ -314,7 +314,7 @@ class TestSubnetGetKeaGlobalReservations:
         ]
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
-            with patch("netbox_dhcp_kea_plugin.models.ContentType") as mock_ct:
+            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
                 mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
@@ -335,7 +335,7 @@ class TestSubnetGetKeaGlobalReservations:
         ]
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
-            with patch("netbox_dhcp_kea_plugin.models.ContentType") as mock_ct:
+            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
                 mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
@@ -353,7 +353,7 @@ class TestSubnetGetKeaGlobalReservations:
         mock_prefix.get_child_ips.return_value = []
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
-            with patch("netbox_dhcp_kea_plugin.models.ContentType") as mock_ct:
+            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
                 mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
