@@ -55,7 +55,7 @@ plugin types and to **native NetBox types**:
 | `ClientClassType` | — | `servers` |
 | `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet` |
 | `D2DaemonType` | `ip_address` → IPAM IP address | computed `servers` (the DHCP servers using it) |
-| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `tsig_key`, `server_overrides`, `always_include`; computed `is_reverse`, `scope`, `ha_relationship_id` |
+| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `tsig_key`, `server_overrides`; computed `is_reverse`, `scope`, `ha_relationship_id` (`always_include` is a Boolean field) |
 | `DDNSServerOverrideType` | `nameserver` → netbox-dns nameserver | `ddns_domain`, `tsig_key` |
 | `DDNSPolicyType` | — | `servers`, `subnets`, `pools` |
 | `TSIGKeyType` | — | — |
