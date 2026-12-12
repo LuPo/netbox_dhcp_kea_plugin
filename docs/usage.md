@@ -780,6 +780,9 @@ python manage.py generate_kea_demo_data --force
 # Put the demo data on an existing server or HA relationship
 python manage.py generate_kea_demo_data --force --destination test-pair
 
+# The same random choices every time, on an empty database
+python manage.py generate_kea_demo_data --force --seed 1
+
 # Clear and regenerate
 python manage.py generate_kea_demo_data --clear --force
 

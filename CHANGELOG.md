@@ -12,6 +12,17 @@ A subnet's or pool's restricting class rendered as `client-class`, and a D2 daem
 
 Anything that reads the rendered configuration and looks for the old keys has to look for the lists.
 
+### Fixed — a server's client classes and option definitions rendered in a shifting order
+A server's `client-classes` and `option-def` came out in an order that followed the objects' database IDs, so the same objects could render in a different order after an unrelated change, and a deployment would see a configuration change where there was none. Worse, Kea evaluates client classes in the order they are listed and refuses a test that uses `member('X')` when class X comes later, so a configuration could fail `kea-dhcp4 -t` depending on the IDs.
+
+Client classes are now listed by name, except that a class comes after the classes its test uses with `member()`. Option definitions are sorted by space and code. Expect a one-time reordering of both in every server's configuration.
+
+### Added — `generate_kea_demo_data --seed`
+`--seed N` makes the command's random choices (lifetimes, which options and classes go on which subnet and pool) the same on every run, so the same seed on an empty database creates the same demo data.
+
+### Development — a snapshot of the demo data's rendered configuration
+`tests/test_demo_config_snapshot.py` generates the demo data with a fixed seed and compares each server's rendered configuration with the files in `tests/snapshots/demo_data/`. A change to how the plugin renders a configuration now shows in the pull request's diff; `make snapshots` rewrites the files after an intended change.
+
 ### Development — formatted and linted, and CI checks it
 - The code is formatted with `ruff format` and passes `ruff check`. The formatting is one commit, listed in `.git-blame-ignore-revs`.
 - A *Lint* job runs the pre-commit hooks on every file, so ruff's release is pinned in one place, `.pre-commit-config.yaml`.
