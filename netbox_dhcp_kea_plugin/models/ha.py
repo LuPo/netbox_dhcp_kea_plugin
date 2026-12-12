@@ -8,7 +8,7 @@ from django.urls import reverse
 from netbox.models import NetBoxModel
 
 from .ddns import TSIGKey
-from .servers import DHCPServer
+from .servers import HA_TLS_UNSUPPORTED, DHCPServer
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -338,6 +338,11 @@ class DHCPHARelationship(NetBoxModel):
 
         if self.ha_proxy_enabled:
             errors.extend(self._proxy_member_problems())
+        else:
+            # A member saved with HA TLS before it was refused
+            errors.extend(
+                f"{server.name}: {HA_TLS_UNSUPPORTED}" for server in self.servers.order_by("name") if server.ha_tls
+            )
 
         return errors
 

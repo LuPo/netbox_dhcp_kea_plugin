@@ -28,6 +28,14 @@ from .hooks import join_library_path
 # A class a test expression refers to: member('name')
 _MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
 
+# ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
+# and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
+HA_TLS_UNSUPPORTED = (
+    "HA TLS is not supported yet: Kea needs a trust anchor, certificate and key for it, which the plugin "
+    "doesn't set, so Kea refuses the https:// peer URLs. Leave it off, and enable the HA reverse proxy on "
+    "the relationship for TLS."
+)
+
 
 def order_client_classes(classes):
     """Client classes in the order a server's configuration lists them.
@@ -154,7 +162,7 @@ class DHCPServer(NetBoxModel):
     ha_tls = models.BooleanField(
         default=False,
         verbose_name="HA TLS",
-        help_text="Use TLS (HTTPS) for HA communication",
+        help_text="Not supported yet: leave it off, and enable the HA reverse proxy on the relationship for TLS",
     )
     ha_auto_failover = models.BooleanField(default=True, help_text="Enable automatic failover for this server in HA")
     # PKI identity.
@@ -639,6 +647,9 @@ class DHCPServer(NetBoxModel):
 
         # Validate the PKI identity
         self._validate_pki_identity()
+
+        if self.ha_tls:
+            raise ValidationError({"ha_tls": HA_TLS_UNSUPPORTED})
 
         # Validate this server against the relationship's reverse-proxy setting
         if self.ha_proxy_enabled:

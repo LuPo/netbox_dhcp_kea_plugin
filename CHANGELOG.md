@@ -16,6 +16,9 @@ A new object's checkbox column left out of a CSV import was saved as false, even
 
 Objects imported before keep false. Check them if their CSV left the column out.
 
+### Fixed — `ha_tls` rendered a configuration Kea refuses
+A server with `ha_tls` on got `https://` HA peer URLs, but the plugin sets none of the files Kea's HA TLS needs, so Kea refused the configuration: `https scheme is not supported for server kea-a where TLS is disabled`. `ha_tls` is now refused until the plugin supports HA TLS; the HA reverse proxy provides TLS instead. A server saved with it on is listed in its relationship's configuration errors: turn it off. (#73)
+
 ### Fixed — a client class sent option data without its IP sources
 A client class wrote its option data's stored value, where a server and a subnet assemble it from the IP sources and record fields. Option data with IP sources went out with whatever value was typed by hand, and a record option with an IP field went out empty. A class now sends the same data as a server or a subnet. Its *KEA Configuration Preview* in ASCII still decodes hex data. (#74)
 

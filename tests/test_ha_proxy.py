@@ -230,6 +230,26 @@ class TestHAProxyValidation:
 
         assert "ha_address" in exc.value.message_dict
 
+    def test_ha_tls_is_refused(self, ha_pair):
+        """The plugin sets none of the files Kea's HA TLS needs, so its https:// URLs would be refused."""
+        _, primary, _ = ha_pair
+        primary.ha_tls = True
+
+        with pytest.raises(ValidationError) as exc:
+            primary.clean()
+
+        assert "not supported yet" in exc.value.message_dict["ha_tls"][0]
+
+    def test_a_member_saved_with_ha_tls_is_reported(self, ha_pair):
+        relationship, primary, _ = ha_pair
+        primary.ha_tls = True
+        primary.save()
+
+        errors = relationship.configuration_errors()
+
+        assert len(errors) == 1
+        assert errors[0].startswith("kea-a: HA TLS is not supported yet")
+
     def test_turning_the_proxy_on_checks_every_member(self, ha_pair):
         """A member's own clean() runs only when it is saved, so the relationship checks them."""
         relationship, primary, standby = ha_pair
