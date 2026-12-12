@@ -612,13 +612,13 @@
     ],
     "hooks-libraries": [
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_lease_cmds.so"
+        "library": "libdhcp_lease_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_stat_cmds.so"
+        "library": "libdhcp_stat_cmds.so"
       },
       {
-        "library": "/usr/lib64/kea/hooks/libdhcp_ha.so",
+        "library": "libdhcp_ha.so",
         "parameters": {
           "high-availability": [
             {

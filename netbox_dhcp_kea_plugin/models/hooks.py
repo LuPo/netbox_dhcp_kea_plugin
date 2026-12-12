@@ -9,6 +9,19 @@ from netbox.models import NetBoxModel
 from utilities.exceptions import AbortRequest
 
 
+def join_library_path(directory, library_name):
+    """The ``library`` Kea is given for a hook: the file name, or the file in ``directory``.
+
+    Kea 3.0 and later look a bare file name up in their hooks directory, which
+    ``kea-dhcp4 -W`` prints and ``KEA_HOOKS_PATH`` overrides, and refuse a library
+    anywhere else. So a bare name works on every platform, while a directory has to
+    be that one.
+    """
+    if not directory:
+        return library_name
+    return f"{directory.rstrip('/')}/{library_name.lstrip('/')}"
+
+
 class Hook(NetBoxModel):
     """KEA Hook Library configuration.
 
@@ -108,12 +121,7 @@ class Hook(NetBoxModel):
         Returns:
             The full library path/filename for KEA configuration
         """
-        if base_path:
-            # Remove trailing slash from base_path and leading slash from library_name
-            base = base_path.rstrip("/")
-            lib = self.library_name.lstrip("/")
-            return f"{base}/{lib}"
-        return self.library_name
+        return join_library_path(base_path, self.library_name)
 
     def to_kea_dict(self, base_path=""):
         """Generate the KEA hooks-libraries entry for this hook.
@@ -134,8 +142,8 @@ class HookGroup(NetBoxModel):
     """Group of KEA Hook Libraries.
 
     Hook groups allow organizing hooks together and associating them with
-    DHCP servers. The library_path field specifies where hook libraries
-    are installed on the target system.
+    DHCP servers. An empty library_path, the default, renders bare file names,
+    which Kea looks up in its own hooks directory.
     """
 
     name = models.CharField(
@@ -150,9 +158,10 @@ class HookGroup(NetBoxModel):
     library_path = models.CharField(
         max_length=255,
         blank=True,
-        default="/usr/lib64/kea/hooks",
-        help_text="Base path where hook libraries are installed (e.g., /usr/lib64/kea/hooks). "
-        "Leave empty to use only the library filename.",
+        default="",
+        help_text="Leave empty and Kea loads the libraries from its own hooks directory. "
+        "A directory set here must be that one (kea-dhcp4 -W prints it) or the one in KEA_HOOKS_PATH; "
+        "Kea refuses hook libraries anywhere else.",
     )
     hooks = models.ManyToManyField(
         Hook,

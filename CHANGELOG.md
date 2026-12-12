@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed — hook libraries load from Kea's own hooks directory
+Kea 3.0 and later load hook libraries only from their hooks directory, and refuse any other: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. That directory differs between platforms, so a hook group's old default, RHEL's `/usr/lib64/kea/hooks`, failed on Debian and Ubuntu.
+
+A hook group's `library_path` is now empty by default, and its libraries render as bare file names such as `libdhcp_lease_cmds.so`, which Kea looks up in its hooks directory (`kea-dhcp4 -W` prints it; `KEA_HOOKS_PATH` overrides it). The HA libraries the plugin adds use bare file names too when the server's hook groups name no common directory, where they used `/usr/lib64/kea/hooks`. The demo data's hook groups have no directory.
+
+Existing hook groups keep their `library_path`. Clear it, unless it is Kea's hooks directory on every server the group is assigned to. Needs migration `0019`.
+
+### Fixed — HA libraries rendered as `/libdhcp_ha.so`
+A server in an HA relationship whose hook groups all had an empty `library_path`, and did not list the HA libraries, got `/libdhcp_ha.so` and `/libdhcp_lease_cmds.so`, which Kea refuses. They are now bare file names.
+
 ### Fixed — subnets, pools and the D2 daemon used keys newer Kea refuses
 A subnet's or pool's restricting class rendered as `client-class`, and a D2 daemon's control socket as `control-socket`. Kea 3.0 deprecated both for the lists `client-classes` and `control-sockets`, and Kea's newer grammar no longer has the singular keys, so a configuration using them would fail `kea-dhcp4 -t` or `kea-dhcp-ddns -t` after an upgrade. The plugin now renders the lists, which Kea 3.0 already takes:
 

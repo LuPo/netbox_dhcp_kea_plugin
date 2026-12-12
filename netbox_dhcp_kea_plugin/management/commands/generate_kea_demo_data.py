@@ -1239,18 +1239,17 @@ class Command(BaseCommand):
         """
         self.stdout.write("\nCreating HookGroup objects...")
 
-        # Define hook group configurations
+        # Define hook group configurations. No library_path: Kea then loads the
+        # libraries from its own hooks directory, whatever the platform.
         hook_group_configs = [
             {
                 "name": "Basic DHCP4 Hooks",
                 "description": "Essential hooks for DHCPv4 operations including lease commands and statistics",
-                "library_path": "/usr/lib64/kea/hooks",
                 "hook_names": ["Lease Commands", "Statistics Commands", "High Availability"],
             },
             {
                 "name": "Extended DHCP4 Hooks",
                 "description": "Additional hooks for advanced DHCPv4 features",
-                "library_path": "/usr/lib64/kea/hooks",
                 "hook_names": ["Host Commands", "Subnet Commands", "Config Backend Commands"],
             },
         ]
@@ -1264,10 +1263,7 @@ class Command(BaseCommand):
             try:
                 hook_group, created = HookGroup.objects.get_or_create(
                     name=config["name"],
-                    defaults={
-                        "description": config["description"],
-                        "library_path": config["library_path"],
-                    },
+                    defaults={"description": config["description"]},
                 )
 
                 if created:

@@ -23,6 +23,7 @@ from .defaults import (
     get_default_server_max_valid_lifetime,
     get_default_server_valid_lifetime,
 )
+from .hooks import join_library_path
 
 # A class a test expression refers to: member('name')
 _MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
@@ -1282,59 +1283,43 @@ class DHCPServer(NetBoxModel):
         return hooks_libraries
 
     def _resolve_ha_library_path(self, library_name):
-        """Resolve the full library path for an HA-injected hook.
+        """The ``library`` of a hook the plugin adds for HA.
 
         When HA is enabled, the HA hook (``libdhcp_ha.so``) and its
         prerequisite (``libdhcp_lease_cmds.so``) must be added to the
-        configuration.  Instead of hardcoding ``/usr/lib64/kea/hooks`` this
-        method determines the correct base path by inspecting the hook
-        groups assigned to this server:
+        configuration. Their directory follows the hook groups assigned to
+        this server:
 
         1. If one of the assigned hook groups already contains a ``Hook``
-           whose ``library_name`` matches *library_name*, the full path
-           produced by that group (``library_path`` + ``library_name``) is
-           returned.  This way, a hook that is explicitly managed through a
-           group always uses that group's ``library_path``.
-        2. Otherwise, if the server has **exactly one** hook group, that
-           group's ``library_path`` is used as the base path.  This covers
-           the common case where all hooks on a server share the same
-           install location.
-        3. If multiple groups with **different** ``library_path`` values
-           exist and none of them contains the requested hook, the method
-           falls back to the default path ``/usr/lib64/kea/hooks``.
+           whose ``library_name`` matches *library_name*, that group's
+           ``library_path`` is used. This way, a hook that is explicitly
+           managed through a group always uses that group's directory.
+        2. Otherwise, if all the server's hook groups share one
+           ``library_path``, that one is used.
+        3. Otherwise (no hook groups, or groups with different directories)
+           the bare file name is used, which Kea looks up in its own hooks
+           directory.
+
+        An empty ``library_path`` gives the bare file name too.
 
         Args:
             library_name: Library filename (e.g. ``libdhcp_ha.so``).
 
         Returns:
-            str: Fully-qualified library path for use in KEA configuration.
+            str: The library path or file name for the Kea configuration.
         """
-        default_base = "/usr/lib64/kea/hooks"
         hook_groups = list(self.hook_groups.prefetch_related("hooks").all())
 
-        if not hook_groups:
-            # No hook groups assigned — use the default path.
-            base = default_base.rstrip("/")
-            lib = library_name.lstrip("/")
-            return f"{base}/{lib}"
-
-        # 1. Check if any assigned group already contains this hook by library_name.
+        # 1. A group that lists the library decides its directory
         for group in hook_groups:
             for hook in group.hooks.all():
                 if hook.library_name == library_name:
                     return hook.get_library_path(group.library_path)
 
-        # 2. Collect distinct library_path values across all groups.
-        distinct_paths = {g.library_path for g in hook_groups}
-
-        if len(distinct_paths) == 1:
-            base = distinct_paths.pop().rstrip("/")
-        else:
-            # 3. Multiple differing paths and no explicit hook — fall back to default.
-            base = default_base.rstrip("/")
-
-        lib = library_name.lstrip("/")
-        return f"{base}/{lib}"
+        # 2. The one directory all the server's groups share; 3. else Kea's own
+        distinct_paths = {group.library_path for group in hook_groups}
+        directory = distinct_paths.pop() if len(distinct_paths) == 1 else ""
+        return join_library_path(directory, library_name)
 
     def get_control_sockets(self):
         """Return the control-sockets list for KEA configuration.

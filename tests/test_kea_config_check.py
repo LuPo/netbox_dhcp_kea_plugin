@@ -52,27 +52,26 @@ def run_kea(binary, flag, config, directory, name):
 
 @pytest.fixture(scope="module")
 def hooks_directory():
-    """The one directory Kea 3.0 and later load hook libraries from, from its own report."""
+    """Kea's hooks directory, from its own report; bare library names are looked up there."""
     report = subprocess.run([KEA_DHCP4, "-W"], capture_output=True, text=True, timeout=60).stdout
     match = re.search(r"Hooks directory:\s*(\S+)", report)
     assert match, f"kea-dhcp4 -W names no hooks directory:\n{report}"
     return PurePosixPath(match.group(1))
 
 
-def use_installed_hooks(dhcp4, hooks_directory, standard_libraries):
-    """Point the hook libraries at Kea's hooks directory, which differs between platforms.
+def leave_out_missing_standard_hooks(dhcp4, hooks_directory, standard_libraries):
+    """Leave out a standard hook the installed packages lack, such as the premium libdhcp_cb_cmds.so.
 
-    The demo data names RHEL's directory, and Kea refuses any other than its
-    own. A standard hook the installed packages lack (a premium hook such as
-    libdhcp_cb_cmds.so) is left out; any other missing library stays, and fails.
+    Any other missing library stays, and fails the check. The paths stay as
+    rendered: the demo data's hook groups have no directory, so Kea looks the
+    bare file names up in its own hooks directory.
     """
     libraries = []
     for entry in dhcp4.get("hooks-libraries", []):
         name = PurePosixPath(entry["library"]).name
-        local = hooks_directory / name
-        if not os.path.exists(local) and name in standard_libraries:
+        if not os.path.exists(hooks_directory / name) and name in standard_libraries:
             continue
-        libraries.append({**entry, "library": str(local)})
+        libraries.append(entry)
     if libraries:
         dhcp4["hooks-libraries"] = libraries
     else:
@@ -94,7 +93,9 @@ def test_the_demo_data_passes_keas_checks(tmp_path, hooks_directory):
     d2_checked = 0
     for server in servers:
         config = server.to_kea_dict()
-        use_installed_hooks(config["Dhcp4"], hooks_directory, standard_libraries)
+        libraries = [entry["library"] for entry in config["Dhcp4"].get("hooks-libraries", [])]
+        assert all("/" not in library for library in libraries), f"{server.name}: {libraries}"
+        leave_out_missing_standard_hooks(config["Dhcp4"], hooks_directory, standard_libraries)
         failures.append(run_kea(KEA_DHCP4, "-T", config, tmp_path, f"{server.name}-dhcp4.json"))
 
         d2 = server.d2_kea_dict()
