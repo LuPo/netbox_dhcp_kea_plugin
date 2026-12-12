@@ -129,6 +129,26 @@ class TestUI:
 
         assert Hook.objects.filter(pk__in=[standard_hook.pk, custom_hook.pk]).count() == 2
 
+    @pytest.mark.parametrize("view", ["hook", "hook_hook_groups"])
+    def test_a_standard_hooks_pages_have_no_delete_button(self, client, admin_user, standard_hook, view):
+        client.force_login(admin_user)
+
+        resp = client.get(reverse(f"plugins:netbox_dhcp_kea_plugin:{view}", args=[standard_hook.pk]))
+
+        assert resp.status_code == 200
+        content = resp.content.decode()
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_edit", args=[standard_hook.pk]) in content
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_delete", args=[standard_hook.pk]) not in content
+
+    @pytest.mark.parametrize("view", ["hook", "hook_hook_groups"])
+    def test_a_custom_hooks_pages_have_a_delete_button(self, client, admin_user, custom_hook, view):
+        client.force_login(admin_user)
+
+        resp = client.get(reverse(f"plugins:netbox_dhcp_kea_plugin:{view}", args=[custom_hook.pk]))
+
+        assert resp.status_code == 200
+        assert reverse("plugins:netbox_dhcp_kea_plugin:hook_delete", args=[custom_hook.pk]) in resp.content.decode()
+
 
 class TestCSVImport:
     def test_an_import_cannot_change_a_standard_hook(self, standard_hook):

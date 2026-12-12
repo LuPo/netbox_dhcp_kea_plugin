@@ -3,6 +3,7 @@
 from django.db.models import Count
 from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
+from netbox.object_actions import DeleteObject
 from netbox.ui import layout
 from netbox.ui.panels import JSONPanel, ObjectsTablePanel
 from netbox.views import generic
@@ -12,9 +13,28 @@ from .. import filtersets, forms, models, tables
 from ..ui import panels as ui_panels
 
 
+class StandardHookActionsMixin:
+    """No Delete button on a standard hook's pages: ``Hook.delete`` refuses it anyway.
+
+    The buttons come from ``get_permitted_actions``, which a tab of child objects
+    calls with the child model, so the hook is kept from ``get_object``.
+    """
+
+    def get_object(self, **kwargs):
+        self.hook = super().get_object(**kwargs)
+        return self.hook
+
+    def get_permitted_actions(self, user, model=None):
+        actions = super().get_permitted_actions(user, model=model)
+        hook = getattr(self, "hook", None)
+        if hook is not None and hook.is_standard:
+            actions = [action for action in actions if action is not DeleteObject]
+        return actions
+
+
 # Hook Views
 @register_model_view(models.Hook)
-class HookView(generic.ObjectView):
+class HookView(StandardHookActionsMixin, generic.ObjectView):
     queryset = models.Hook.objects.prefetch_related("hook_groups")
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
@@ -75,7 +95,7 @@ def get_hook_group_count(obj):
 
 
 @register_model_view(models.Hook, name="hook_groups", path="hook-groups")
-class HookHookGroupsView(generic.ObjectChildrenView):
+class HookHookGroupsView(StandardHookActionsMixin, generic.ObjectChildrenView):
     queryset = models.Hook.objects.all()
     child_model = models.HookGroup
     table = tables.HookGroupTable

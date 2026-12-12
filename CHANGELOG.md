@@ -12,6 +12,9 @@ Existing hook groups keep their `library_path`. Clear it, unless it is Kea's hoo
 ### Fixed — HA libraries rendered as `/libdhcp_ha.so`
 A server in an HA relationship whose hook groups all had an empty `library_path`, and did not list the HA libraries, got `/libdhcp_ha.so` and `/libdhcp_lease_cmds.so`, which Kea refuses. They are now bare file names.
 
+### Fixed — a standard hook's page showed a Delete button
+A standard hook can't be deleted, but its page and its Hook Groups tab still showed the Delete button, which only led to the refusal message. A standard hook's pages no longer show it.
+
 ### Changed — the demo data uses open source hooks only
 The demo data's "Extended DHCP4 Hooks" group had "Config Backend Commands" (`libdhcp_cb_cmds.so`), a premium hook that ISC's `isc-kea-hooks` package doesn't ship, so Kea refused the demo configuration on a plain install. The group now has "Class Commands" (`libdhcp_class_cmds.so`) in its place. Demo data generated before keeps the old hook; `generate_kea_demo_data --clear` recreates it.
 
