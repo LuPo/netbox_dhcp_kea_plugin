@@ -140,11 +140,11 @@ class HookImportForm(NetBoxModelImportForm):
         # NetBox's JSON field: blank instead of "null" when empty, and a value
         # carried through an HTMX re-render is not quoted into a JSON string.
         field_classes = {"parameters": JSONField}
+        # No is_standard: only the hooks the plugin ships are standard, so an import creates custom hooks.
         fields = (
             "name",
             "library_name",
             "description",
-            "is_standard",
             "allowed_processes",
             "parameters",
             "tags",
