@@ -42,6 +42,9 @@ Client classes are now listed by name, except that a class comes after the class
 ### Added — `generate_kea_demo_data --seed`
 `--seed N` makes the command's random choices (lifetimes, which options and classes go on which subnet and pool) the same on every run, so the same seed on an empty database creates the same demo data.
 
+### Development — the demo data command is split by object type
+The 2400-line `generate_kea_demo_data` command is now a package, `netbox_dhcp_kea_plugin/demo_data/`, with one mixin per object type: `options`, `client_classes`, `servers`, `ha`, `hooks`, `subnets`, `stork` and `ddns`, plus `prerequisites`, `cleanup` and `common` for the shared helpers and constants. The command keeps its arguments, `handle()` and `generate()`, which runs the steps in order. The methods moved unchanged, and the demo data comes out the same for a given seed.
+
 ### Development — a snapshot of the demo data's rendered configuration
 `tests/test_demo_config_snapshot.py` generates the demo data with a fixed seed and compares each server's rendered configuration with the files in `tests/snapshots/demo_data/`. A change to how the plugin renders a configuration now shows in the pull request's diff; `make snapshots` rewrites the files after an intended change.
 
