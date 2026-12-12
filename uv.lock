@@ -639,7 +639,6 @@ wheels = [
 
 [[package]]
 name = "netbox-dhcp-kea-plugin"
-version = "0.13.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
