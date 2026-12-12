@@ -132,6 +132,40 @@ def validate_classes_assigned_to_server(instance, server):
         raise ValidationError(errors)
 
 
+# A class a test expression refers to: member('name')
+_MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
+
+
+def order_client_classes(classes):
+    """Client classes in the order a server's configuration lists them.
+
+    Kea evaluates classes in that order, and refuses a test that uses
+    member('X') when class X comes later ("Not defined client class"). So each
+    class comes after the classes its test refers to; apart from that, by name.
+    A class referred to but not among ``classes`` is left to Kea to report.
+    """
+    by_name = {cc.name: cc for cc in classes}
+    ordered = []
+    placed = set()
+    # A reference cycle, which Kea refuses anyway, must not recurse forever
+    visiting = set()
+
+    def place(cc):
+        if cc.name in placed or cc.name in visiting:
+            return
+        visiting.add(cc.name)
+        for name in sorted(set(_MEMBER_REFERENCE.findall(cc.test_expression or ""))):
+            if name in by_name:
+                place(by_name[name])
+        visiting.discard(cc.name)
+        placed.add(cc.name)
+        ordered.append(cc)
+
+    for name in sorted(by_name):
+        place(by_name[name])
+    return ordered
+
+
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -1867,12 +1901,17 @@ class DHCPServer(NetBoxModel):
                     seen_definitions.add(def_key)
                     option_defs.append(opt_def_dict)
 
+        # The sets above iterate in an order that follows primary keys, so the same
+        # objects could render in a different order after an unrelated change.
+        # Kea doesn't mind the order of option-def; sorted, the output is stable.
         if option_defs:
-            dhcp4["option-def"] = option_defs
+            dhcp4["option-def"] = sorted(
+                option_defs,
+                key=lambda d: (d.get("space", ""), d.get("code", 0), d.get("name", "")),
+            )
 
-        # Add client-classes
         if all_client_classes:
-            dhcp4["client-classes"] = [cc.to_kea_dict() for cc in all_client_classes]
+            dhcp4["client-classes"] = [cc.to_kea_dict() for cc in order_client_classes(all_client_classes)]
 
         # Add subnets (subnet4) - using effective subnets for HA
         # Also collect global reservations from subnets where effective
