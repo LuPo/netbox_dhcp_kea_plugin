@@ -54,23 +54,16 @@ jobs:
             workers: 4
             pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
             check-migrations: true
-          # Only the Kea check, on newer Kea. Kea 3.2 and later refuse an HTTP
-          # control socket without TLS or authentication, and a TSIG secret
-          # written into the configuration, which the plugin cannot render
-          # otherwise yet. -X turns those security checks off; the grammar and
-          # everything else is still checked.
+          # Only the Kea check, on Kea 3.2, the newer stable release. Only
+          # released stable versions are tested, not Kea's development series.
+          # Kea 3.2 refuses an HTTP control socket without TLS or
+          # authentication, and a TSIG secret written into the configuration,
+          # which the plugin cannot render otherwise yet. -X turns those
+          # security checks off; the grammar and everything else is still checked.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
             kea: kea-3-2
-            kea-flags: "-X"
-            tests: tests/test_kea_config_check.py
-            workers: 0
-            pytest-args: ""
-          - netbox: v4.7.7
-            netbox-dns: "~=1.7.0"
-            python: "3.14"
-            kea: kea-dev
             kea-flags: "-X"
             tests: tests/test_kea_config_check.py
             workers: 0
