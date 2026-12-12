@@ -208,3 +208,54 @@ def test_a_record_with_an_address_gets_it_from_ipam():
     saved = form.save()
     assert saved.data == ""
     assert saved.to_kea_dict()["data"] == "5, 192.0.2.10"
+
+
+@pytest.fixture
+def dns_record(db):
+    """An A record in a netbox-dns zone."""
+    from netbox_dns.models import NameServer, Record, View, Zone
+
+    view, _ = View.objects.get_or_create(name="default")
+    soa, _ = NameServer.objects.get_or_create(name="ns-soa.example.com")
+    zone = Zone.objects.create(name="example.com", view=view, soa_mname=soa, soa_rname="hostmaster.example.com")
+    return Record.objects.create(zone=zone, name="ns1", type="A", value="192.0.2.53")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_an_address_option_offers_dns_records_only_with_netbox_dns(settings, monkeypatch, enabled):
+    monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", enabled)
+    servers = definition("custom-servers", "ipv4-address", is_array=True)
+
+    assert ("dns_record_sources" in option_data_form(servers).fields) is enabled
+
+
+def test_an_address_list_option_takes_ipam_addresses_and_dns_records(settings, monkeypatch, dns_record):
+    """The IPAM addresses come first, then the DNS records."""
+    monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", True)
+    servers = definition("custom-servers", "ipv4-address", is_array=True)
+    address = ip("192.0.2.10/24")
+
+    form = option_data_form(servers, ipam_ip_sources=[address.pk], dns_record_sources=[dns_record.pk])
+
+    assert form.is_valid(), form.errors
+    saved = form.save()
+    sources = OptionDataIPSource.objects.filter(option_data=saved).order_by("ordinal")
+    assert [(source.content_type.model, source.object_id) for source in sources] == [
+        ("ipaddress", address.pk),
+        ("record", dns_record.pk),
+    ]
+    assert saved.to_kea_dict()["data"] == "192.0.2.10, 192.0.2.53"
+    # Edited again, the form shows both selections
+    initial = OptionDataForm(instance=saved).initial
+    assert initial["ipam_ip_sources"] == [address.pk]
+    assert initial["dns_record_sources"] == [dns_record.pk]
+
+
+def test_a_single_address_option_refuses_an_address_and_a_record(settings, monkeypatch, dns_record):
+    monkeypatch.setitem(settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"], "enable_netbox_dns", True)
+    gateway = definition("custom-gateway", "ipv4-address")
+
+    form = option_data_form(gateway, ipam_ip_sources=ip("192.0.2.1/24").pk, dns_record_sources=dns_record.pk)
+
+    assert not form.is_valid()
+    assert "is not an array: choose an IPAM address or a DNS record, not both" in str(form.non_field_errors())
