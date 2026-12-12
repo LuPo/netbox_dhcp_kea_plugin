@@ -12,6 +12,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 from .ddns import _d2_config_context
 
@@ -122,7 +123,8 @@ class DHCPServerView(generic.ObjectView):
 
 
 @register_model_view(models.DHCPServer, "list", path="", detail=False)
-class DHCPServerListView(generic.ObjectListView):
+class DHCPServerListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.DHCPServerImportForm
     queryset = models.DHCPServer.objects.all()
     table = tables.DHCPServerTable
     filterset = filtersets.DHCPServerFilterSet

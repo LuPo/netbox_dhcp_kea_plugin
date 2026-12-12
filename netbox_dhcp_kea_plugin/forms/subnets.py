@@ -241,6 +241,12 @@ class SubnetImportForm(NetBoxModelImportForm):
         required=False,
         help_text="VRF name (leave empty for global)",
     )
+
+    @staticmethod
+    def export_vrf(subnet):
+        """The export's vrf column: the prefix's VRF, empty for global."""
+        return subnet.prefix.vrf.name if subnet.prefix.vrf_id else ""
+
     server = CSVModelChoiceField(
         queryset=DHCPServer.objects.all(),
         to_field_name="name",

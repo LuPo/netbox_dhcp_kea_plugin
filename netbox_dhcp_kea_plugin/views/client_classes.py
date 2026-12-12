@@ -10,6 +10,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 
 
@@ -37,7 +38,8 @@ class ClientClassView(generic.ObjectView):
 
 
 @register_model_view(models.ClientClass, "list", path="", detail=False)
-class ClientClassListView(generic.ObjectListView):
+class ClientClassListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.ClientClassImportForm
     queryset = models.ClientClass.objects.annotate(option_data_count=Count("option_data"))
     table = tables.ClientClassTable
     filterset = filtersets.ClientClassFilterSet

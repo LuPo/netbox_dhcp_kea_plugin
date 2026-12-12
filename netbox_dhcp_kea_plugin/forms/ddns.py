@@ -105,6 +105,9 @@ class TSIGKeyFilterForm(NetBoxModelFilterSetForm):
 
 
 class TSIGKeyImportForm(NetBoxModelImportForm):
+    # The export writes the secret only for a user who may see it
+    export_secrets = {"secret_plaintext": "netbox_dhcp_kea_plugin.view_secret_tsigkey"}
+
     class Meta:
         model = TSIGKey
         fields = (

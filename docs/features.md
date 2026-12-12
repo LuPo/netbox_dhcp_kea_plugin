@@ -325,4 +325,4 @@ Kea resolves the precedence chain itself when processing packets. Client classes
 - Full REST API surface for every model.
 - Tag support on every model.
 - Change logging and audit trail.
-- Bulk import / export through NetBox's standard CSV machinery.
+- Bulk import / export through NetBox's standard CSV machinery. A list's *All Data* export is the CSV file its import reads, so it can be imported back ([Import and export](usage.md#import-and-export)).

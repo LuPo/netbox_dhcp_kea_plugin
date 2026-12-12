@@ -13,6 +13,7 @@ from netbox.views import generic
 from utilities.views import register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 from ..ui.attrs import hinted
 
@@ -62,7 +63,8 @@ class DHCPHARelationshipView(generic.ObjectView):
 
 
 @register_model_view(models.DHCPHARelationship, "list", path="", detail=False)
-class DHCPHARelationshipListView(generic.ObjectListView):
+class DHCPHARelationshipListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.DHCPHARelationshipImportForm
     queryset = models.DHCPHARelationship.objects.annotate(servers_count=Count("servers"))
     table = tables.DHCPHARelationshipTable
     filterset = filtersets.DHCPHARelationshipFilterSet

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed — a list's "All Data" export is the CSV its import reads
+No list's export could be imported back. The headings mixed field names and display names, which the import refuses, and the file had timestamps and other columns the import doesn't take.
+
+*All Data* now writes `id`, then the import's columns in the import's format, then the tags and custom fields. Imported with its `id` column, each row updates the object it came from; without it, each row creates one. The file follows the list's filters, leaves out standard option definitions and hooks, and has a TSIG key's secret or an HA relationship's password only for a user with the permission to view it. DDNS server overrides have no import and keep NetBox's export. See *Import and export* in the usage guide.
+
+*Current View* writes the table as shown. The table headings that were field names, such as `ip_address`, are now readable, such as *IP Address*. The separate export tables of subnets, option definitions and option data are gone, so their *Current View* now has the columns you chose.
+
+### Fixed — the "Current View" export of option definitions and option data failed
+Exporting either list's current view failed with a server error.
+
 ### Fixed — the option definition CSV import
 - A row without an `option_space` column skipped the check that a definition outside a vendor option space doesn't take a standard option's code, so it could import a custom dhcp4 definition on a standard code, which the edit form and the API refuse and Kea rejects. The row gets `dhcp4`, the default, and the check.
 - A `space` that is neither `dhcp4`, `dhcp6` nor a vendor option space's name put the definition in `dhcp4`. It is now refused: `No vendor option space is named '...'`.

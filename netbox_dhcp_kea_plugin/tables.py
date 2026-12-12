@@ -109,10 +109,10 @@ def get_has_vendor_attribute(record):
 
 
 class VendorOptionSpaceTable(NetBoxTable):
-    name = tables.Column(linkify=True, verbose_name="name")
-    enterprise_id = tables.Column(verbose_name="enterprise_id")
+    name = tables.Column(linkify=True, verbose_name="Name")
+    enterprise_id = tables.Column(verbose_name="Enterprise ID")
     manufacturer = tables.Column(linkify=True, verbose_name="Manufacturer")
-    description = tables.Column(verbose_name="description")
+    description = tables.Column(verbose_name="Description")
     definitions_count = tables.Column(verbose_name="Definitions", accessor="option_definitions__count", orderable=False)
 
     class Meta(NetBoxTable.Meta):
@@ -122,19 +122,19 @@ class VendorOptionSpaceTable(NetBoxTable):
 
 
 class OptionDefinitionTable(NetBoxTable):
-    name = tables.Column(linkify=True, verbose_name="name")
-    id = tables.Column(verbose_name="id")
-    code = tables.Column(verbose_name="code")
-    option_type = RawValueColumn(field_name="option_type", verbose_name="option_type")
-    option_space = RawValueColumn(field_name="option_space", verbose_name="option_space")
+    name = tables.Column(linkify=True, verbose_name="Name")
+    id = tables.Column(verbose_name="ID")
+    code = tables.Column(verbose_name="Code")
+    option_type = RawValueColumn(field_name="option_type", verbose_name="Option Type")
+    option_space = RawValueColumn(field_name="option_space", verbose_name="Option Space")
     vendor_option_space = tables.Column(
-        linkify=True, verbose_name="vendor_option_space", accessor="vendor_option_space__name"
+        linkify=True, verbose_name="Vendor Option Space", accessor="vendor_option_space__name"
     )
-    is_standard = BooleanColumn(verbose_name="is_standard")
-    is_array = BooleanColumn(verbose_name="is_array")
-    encapsulate = tables.Column(verbose_name="encapsulate")
-    record_types = tables.Column(verbose_name="record_types")
-    description = tables.Column(verbose_name="description")
+    is_standard = BooleanColumn(verbose_name="Standard")
+    is_array = BooleanColumn(verbose_name="Array")
+    encapsulate = tables.Column(verbose_name="Encapsulate")
+    record_types = tables.Column(verbose_name="Record Types")
+    description = tables.Column(verbose_name="Description")
 
     class Meta(NetBoxTable.Meta):
         model = OptionDefinition
@@ -160,56 +160,26 @@ class OptionDefinitionTable(NetBoxTable):
         }
 
 
-class OptionDefinitionExportTable(NetBoxTable):
-    """Export-specific table without is_standard column."""
-
-    name = tables.Column(verbose_name="name")
-    code = tables.Column(verbose_name="code")
-    option_type = RawValueColumn(field_name="option_type", verbose_name="option_type")
-    option_space = RawValueColumn(field_name="option_space", verbose_name="option_space")
-    vendor_option_space = tables.Column(verbose_name="vendor_option_space", accessor="vendor_option_space__name")
-    is_array = BooleanColumn(verbose_name="is_array")
-    encapsulate = tables.Column(verbose_name="encapsulate")
-    record_types = tables.Column(verbose_name="record_types")
-    description = tables.Column(verbose_name="description")
-
-    class Meta(NetBoxTable.Meta):
-        model = OptionDefinition
-        fields = (
-            "name",
-            "code",
-            "option_type",
-            "option_space",
-            "vendor_option_space",
-            "is_array",
-            "encapsulate",
-            "record_types",
-            "description",
-        )
-        default_columns = ("name", "code", "option_type", "vendor_option_space", "is_array")
-        exclude = ("id",)
-
-
 class OptionDataTable(NetBoxTable):
     distinctive_name = tables.Column(linkify=True, verbose_name="Distinctive Name")
-    id = tables.Column(verbose_name="id")
+    id = tables.Column(verbose_name="ID")
     definition = tables.Column(
         linkify=lambda record: record.definition.get_absolute_url() if record.definition else None,
         verbose_name="Definition",
         accessor="definition__name",
     )
     code = tables.Column(verbose_name="Code", accessor="definition__code")
-    option_space = ChoiceFieldColumn(verbose_name="option_space")
-    vendor_option_space = tables.Column(linkify=True, verbose_name="vendor_option_space")
+    option_space = ChoiceFieldColumn(verbose_name="Option Space")
+    vendor_option_space = tables.Column(linkify=True, verbose_name="Vendor Option Space")
     delivery_type = ChoiceFieldColumn(verbose_name="Delivery Type")
     ascii_data = tables.Column(
         verbose_name="Data (ASCII)",
         accessor="ascii_data",
         attrs={"td": {"class": "text-truncate", "style": "max-width: 200px;"}},
     )
-    always_send = BooleanColumn(verbose_name="always_send")
-    csv_format = BooleanColumn(verbose_name="csv_format")
-    description = tables.Column(verbose_name="description")
+    always_send = BooleanColumn(verbose_name="Always Send")
+    csv_format = BooleanColumn(verbose_name="CSV Format")
+    description = tables.Column(verbose_name="Description")
 
     class Meta(NetBoxTable.Meta):
         model = OptionData
@@ -238,42 +208,12 @@ class OptionDataTable(NetBoxTable):
         )
 
 
-class OptionDataExportTable(NetBoxTable):
-    """Export-specific table for OptionData with consistent naming."""
-
-    distinctive_name = tables.Column(verbose_name="distinctive_name")
-    definition = tables.Column(verbose_name="definition", accessor="definition__name")
-    option_space = RawValueColumn(field_name="option_space", verbose_name="option_space")
-    vendor_option_space = tables.Column(verbose_name="vendor_option_space", accessor="vendor_option_space__name")
-    delivery_type = RawValueColumn(field_name="delivery_type", verbose_name="delivery_type")
-    data = tables.Column(verbose_name="data")
-    always_send = BooleanColumn(verbose_name="always_send")
-    csv_format = BooleanColumn(verbose_name="csv_format")
-    description = tables.Column(verbose_name="description")
-
-    class Meta(NetBoxTable.Meta):
-        model = OptionData
-        fields = (
-            "distinctive_name",
-            "definition",
-            "option_space",
-            "vendor_option_space",
-            "delivery_type",
-            "data",
-            "always_send",
-            "csv_format",
-            "description",
-        )
-        default_columns = ("distinctive_name", "definition", "delivery_type", "vendor_option_space", "data")
-        exclude = ("id",)
-
-
 class DHCPServerTable(NetBoxTable):
-    name = tables.Column(linkify=True, verbose_name="name")
-    description = tables.Column(verbose_name="description")
-    ip_address = tables.Column(linkify=True, verbose_name="ip_address")
-    status = ChoiceFieldColumn(verbose_name="status")
-    service_template = tables.Column(linkify=True, verbose_name="service_template", accessor="service_template__pk")
+    name = tables.Column(linkify=True, verbose_name="Name")
+    description = tables.Column(verbose_name="Description")
+    ip_address = tables.Column(linkify=True, verbose_name="IP Address")
+    status = ChoiceFieldColumn(verbose_name="Status")
+    service_template = tables.Column(linkify=True, verbose_name="Service Template", accessor="service_template__pk")
     service = tables.Column(linkify=True, verbose_name="Application Service")
     ha_relationship = tables.Column(linkify=True, verbose_name="HA Relationship")
     ha_role = RawValueColumn(field_name="ha_role", verbose_name="HA Role")
@@ -286,7 +226,7 @@ class DHCPServerTable(NetBoxTable):
     reservations_in_subnet = BooleanColumn(verbose_name="Reservations In-Subnet")
     reservations_out_of_pool = BooleanColumn(verbose_name="Reservations Out-of-Pool")
 
-    pki_fqdn = tables.Column(verbose_name="pki_fqdn")
+    pki_fqdn = tables.Column(verbose_name="PKI FQDN")
 
     class Meta(NetBoxTable.Meta):
         model = DHCPServer
@@ -315,16 +255,16 @@ class DHCPServerTable(NetBoxTable):
 
 
 class ClientClassTable(NetBoxTable):
-    name = tables.Column(linkify=True, verbose_name="name")
-    id = tables.Column(verbose_name="id")
-    test_expression = tables.Column(verbose_name="test_expression")
+    name = tables.Column(linkify=True, verbose_name="Name")
+    id = tables.Column(verbose_name="ID")
+    test_expression = tables.Column(verbose_name="Test Expression")
     only_in_additional_list = BooleanColumn(verbose_name="Only in Additional List")
-    next_server = tables.Column(verbose_name="next_server")
-    server_hostname = tables.Column(verbose_name="server_hostname")
-    boot_file_name = tables.Column(verbose_name="boot_file_name")
-    option_data_count = tables.Column(verbose_name="option_data_count", accessor="option_data__count", orderable=False)
-    description = tables.Column(verbose_name="description")
-    template_test = BooleanColumn(verbose_name="template")
+    next_server = tables.Column(verbose_name="Next Server")
+    server_hostname = tables.Column(verbose_name="Server Hostname")
+    boot_file_name = tables.Column(verbose_name="Boot File Name")
+    option_data_count = tables.Column(verbose_name="Option Data", accessor="option_data__count", orderable=False)
+    description = tables.Column(verbose_name="Description")
+    template_test = BooleanColumn(verbose_name="Template")
 
     class Meta(NetBoxTable.Meta):
         model = ClientClass
@@ -347,7 +287,7 @@ class ClientClassTable(NetBoxTable):
 
 class SubnetTable(NetBoxTable):
     prefix = tables.Column(linkify=True)
-    id = tables.Column(verbose_name="id")
+    id = tables.Column(verbose_name="ID")
     server = tables.Column(linkify=True)
     valid_lifetime = tables.Column(verbose_name="Valid Lifetime")
     max_lifetime = tables.Column(verbose_name="Max Lifetime")
@@ -405,23 +345,6 @@ class SubnetTable(NetBoxTable):
             "option_data_count",
             "actions",
         )
-
-
-class SubnetExportTable(NetBoxTable):
-    """Export-specific table for Subnet with VRF for prefix identification."""
-
-    prefix = tables.Column(accessor="prefix__prefix", verbose_name="prefix")
-    vrf = tables.Column(accessor="prefix__vrf__name", verbose_name="vrf")
-    server = tables.Column(accessor="server__name", verbose_name="server")
-    valid_lifetime = tables.Column(verbose_name="valid_lifetime")
-    max_lifetime = tables.Column(verbose_name="max_lifetime")
-    routers_option_offset = tables.Column(verbose_name="routers_option_offset")
-
-    class Meta(NetBoxTable.Meta):
-        model = Subnet
-        fields = ("prefix", "vrf", "server", "valid_lifetime", "max_lifetime", "routers_option_offset")
-        default_columns = ("prefix", "vrf", "server", "valid_lifetime", "max_lifetime", "routers_option_offset")
-        exclude = ("id",)
 
 
 class SubnetPoolTable(NetBoxTable):
@@ -518,24 +441,24 @@ class StaticReservationTable(NetBoxTable):
 
 
 class DHCPHARelationshipTable(NetBoxTable):
-    name = tables.Column(linkify=True, verbose_name="name")
-    mode = RawValueColumn(field_name="mode", verbose_name="mode")
-    heartbeat_delay = tables.Column(verbose_name="heartbeat_delay")
-    max_response_delay = tables.Column(verbose_name="max_response_delay")
-    max_ack_delay = tables.Column(verbose_name="max_ack_delay")
-    max_unacked_clients = tables.Column(verbose_name="max_unacked_clients")
-    max_rejected_lease_updates = tables.Column(verbose_name="max_rejected_lease_updates")
-    enable_multi_threading = BooleanColumn(verbose_name="enable_multi_threading")
-    http_dedicated_listener = BooleanColumn(verbose_name="http_dedicated_listener")
-    http_listener_threads = tables.Column(verbose_name="http_listener_threads")
-    http_client_threads = tables.Column(verbose_name="http_client_threads")
-    description = tables.Column(verbose_name="description")
-    servers_count = tables.Column(verbose_name="servers", accessor="servers__count", orderable=False)
-    ha_proxy_enabled = BooleanColumn(verbose_name="ha_proxy")
-    ha_basic_auth_user = tables.Column(verbose_name="basic_auth_user")
+    name = tables.Column(linkify=True, verbose_name="Name")
+    mode = RawValueColumn(field_name="mode", verbose_name="Mode")
+    heartbeat_delay = tables.Column(verbose_name="Heartbeat Delay")
+    max_response_delay = tables.Column(verbose_name="Max Response Delay")
+    max_ack_delay = tables.Column(verbose_name="Max Ack Delay")
+    max_unacked_clients = tables.Column(verbose_name="Max Unacked Clients")
+    max_rejected_lease_updates = tables.Column(verbose_name="Max Rejected Lease Updates")
+    enable_multi_threading = BooleanColumn(verbose_name="Multi-threading")
+    http_dedicated_listener = BooleanColumn(verbose_name="HTTP Dedicated Listener")
+    http_listener_threads = tables.Column(verbose_name="HTTP Listener Threads")
+    http_client_threads = tables.Column(verbose_name="HTTP Client Threads")
+    description = tables.Column(verbose_name="Description")
+    servers_count = tables.Column(verbose_name="Servers", accessor="servers__count", orderable=False)
+    ha_proxy_enabled = BooleanColumn(verbose_name="HA Proxy")
+    ha_basic_auth_user = tables.Column(verbose_name="Basic Auth User")
     # Whether the channel is authenticated, never the secret itself.
     ha_basic_auth = BooleanColumn(
-        verbose_name="basic_auth",
+        verbose_name="Basic Auth",
         accessor="ha_basic_auth_user",
         orderable=False,
         # Without this, a blank user is an "empty value" and django-tables2 shows a
@@ -655,8 +578,8 @@ class StorkServerTable(NetBoxTable):
         linkify=False,
     )
 
-    endpoint_type = tables.Column(verbose_name="endpoint_type")
-    endpoint_fqdn = tables.Column(verbose_name="endpoint_fqdn")
+    endpoint_type = tables.Column(verbose_name="Endpoint Type")
+    endpoint_fqdn = tables.Column(verbose_name="Endpoint FQDN")
 
     class Meta(NetBoxTable.Meta):
         model = StorkServer

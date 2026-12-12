@@ -9,6 +9,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 from ..ui.attrs import hinted
 
@@ -45,7 +46,8 @@ class StorkServerView(generic.ObjectView):
 
 
 @register_model_view(models.StorkServer, "list", path="", detail=False)
-class StorkServerListView(generic.ObjectListView):
+class StorkServerListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.StorkServerImportForm
     queryset = models.StorkServer.objects.annotate(
         agent_groups_count=Count("agent_groups", distinct=True),
     )
@@ -157,7 +159,8 @@ class StorkAgentGroupView(generic.ObjectView):
 
 
 @register_model_view(models.StorkAgentGroup, "list", path="", detail=False)
-class StorkAgentGroupListView(generic.ObjectListView):
+class StorkAgentGroupListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.StorkAgentGroupImportForm
     queryset = models.StorkAgentGroup.objects.annotate(
         servers_count=Count("servers", distinct=True),
     )

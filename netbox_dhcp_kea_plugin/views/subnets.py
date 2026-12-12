@@ -10,6 +10,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..models import SubnetPool
 from ..ui import panels as ui_panels
 
@@ -47,19 +48,14 @@ class SubnetView(generic.ObjectView):
 
 
 @register_model_view(models.Subnet, "list", path="", detail=False)
-class SubnetListView(generic.ObjectListView):
+class SubnetListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.SubnetImportForm
     queryset = models.Subnet.objects.select_related("prefix", "server").annotate(
         pool_count=Count("subnet_pools"),
     )
     table = tables.SubnetTable
     filterset = filtersets.SubnetFilterSet
     filterset_form = forms.SubnetFilterForm
-
-    def get_table(self, data, request, bulk_actions=True):
-        # Use export table for CSV/YAML exports
-        if request.GET.get("export"):
-            return tables.SubnetExportTable(data)
-        return super().get_table(data, request, bulk_actions)
 
 
 @register_model_view(models.Subnet, "add", detail=False)
@@ -249,7 +245,8 @@ class SubnetPoolView(generic.ObjectView):
 
 
 @register_model_view(models.SubnetPool, "list", path="", detail=False)
-class SubnetPoolListView(generic.ObjectListView):
+class SubnetPoolListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.SubnetPoolImportForm
     queryset = SubnetPool.objects.select_related("subnet", "ip_range", "client_class")
     table = tables.SubnetPoolTable
     filterset = filtersets.SubnetPoolFilterSet
@@ -306,7 +303,8 @@ class StaticReservationView(generic.ObjectView):
 
 
 @register_model_view(models.StaticReservation, "list", path="", detail=False)
-class StaticReservationListView(generic.ObjectListView):
+class StaticReservationListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.StaticReservationImportForm
     queryset = models.StaticReservation.objects.select_related("subnet", "ip_address", "mac_address")
     table = tables.StaticReservationTable
     filterset = filtersets.StaticReservationFilterSet

@@ -13,6 +13,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 
 
@@ -55,7 +56,8 @@ class VendorOptionSpaceView(generic.ObjectView):
 
 
 @register_model_view(models.VendorOptionSpace, "list", path="", detail=False)
-class VendorOptionSpaceListView(generic.ObjectListView):
+class VendorOptionSpaceListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.VendorOptionSpaceImportForm
     queryset = models.VendorOptionSpace.objects.annotate(definitions_count=Count("option_definitions"))
     table = tables.VendorOptionSpaceTable
     filterset = filtersets.VendorOptionSpaceFilterSet
@@ -134,19 +136,17 @@ class OptionDefinitionView(generic.ObjectView):
 
 
 @register_model_view(models.OptionDefinition, "list", path="", detail=False)
-class OptionDefinitionListView(generic.ObjectListView):
+class OptionDefinitionListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.OptionDefinitionImportForm
     queryset = models.OptionDefinition.objects.select_related("vendor_option_space")
     table = tables.OptionDefinitionTable
     filterset = filtersets.OptionDefinitionFilterSet
     filterset_form = forms.OptionDefinitionFilterForm
     template_name = "netbox_dhcp_kea_plugin/optiondefinition_list.html"
 
-    def get_table(self, data, request, bulk_actions=True):
-        # Use export table (without is_standard) for exports
-        if request.GET.get("export"):
-            table = tables.OptionDefinitionExportTable(data, user=request.user)
-            return table
-        return super().get_table(data, request, bulk_actions)
+    def export_queryset(self, queryset):
+        # The standard definitions ship with the plugin; the import can't create or change them
+        return queryset.filter(is_standard=False)
 
 
 @register_model_view(models.OptionDefinition, "add", detail=False)
@@ -230,18 +230,12 @@ class OptionDataView(generic.ObjectView):
 
 
 @register_model_view(models.OptionData, "list", path="", detail=False)
-class OptionDataListView(generic.ObjectListView):
+class OptionDataListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.OptionDataImportForm
     queryset = models.OptionData.objects.select_related("definition", "vendor_option_space")
     table = tables.OptionDataTable
     filterset = filtersets.OptionDataFilterSet
     filterset_form = forms.OptionDataFilterForm
-
-    def get_table(self, data, request, bulk_actions=True):
-        # Use export table (with consistent naming) for exports
-        if request.GET.get("export"):
-            table = tables.OptionDataExportTable(data, user=request.user)
-            return table
-        return super().get_table(data, request, bulk_actions)
 
 
 @register_model_view(models.OptionData, "add", detail=False)

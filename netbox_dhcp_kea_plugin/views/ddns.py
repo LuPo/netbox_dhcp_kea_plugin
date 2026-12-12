@@ -9,6 +9,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 
 # --- TSIGKey Views ---
@@ -37,7 +38,8 @@ class TSIGKeyView(generic.ObjectView):
 
 
 @register_model_view(models.TSIGKey, "list", path="", detail=False)
-class TSIGKeyListView(generic.ObjectListView):
+class TSIGKeyListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.TSIGKeyImportForm
     queryset = models.TSIGKey.objects.all()
     table = tables.TSIGKeyTable
     filterset = filtersets.TSIGKeyFilterSet
@@ -97,7 +99,8 @@ class D2DaemonView(generic.ObjectView):
 
 
 @register_model_view(models.D2Daemon, "list", path="", detail=False)
-class D2DaemonListView(generic.ObjectListView):
+class D2DaemonListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.D2DaemonImportForm
     queryset = models.D2Daemon.objects.all()
     table = tables.D2DaemonTable
     filterset = filtersets.D2DaemonFilterSet
@@ -228,7 +231,8 @@ class DDNSDomainView(generic.ObjectView):
 
 
 @register_model_view(models.DDNSDomain, "list", path="", detail=False)
-class DDNSDomainListView(generic.ObjectListView):
+class DDNSDomainListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.DDNSDomainImportForm
     queryset = models.DDNSDomain.objects.all()
     table = tables.DDNSDomainTable
     filterset = filtersets.DDNSDomainFilterSet
@@ -336,7 +340,8 @@ class DDNSPolicyView(generic.ObjectView):
 
 
 @register_model_view(models.DDNSPolicy, "list", path="", detail=False)
-class DDNSPolicyListView(generic.ObjectListView):
+class DDNSPolicyListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.DDNSPolicyImportForm
     queryset = models.DDNSPolicy.objects.annotate(
         servers_count=Count("servers", distinct=True),
         subnets_count=Count("subnets", distinct=True),

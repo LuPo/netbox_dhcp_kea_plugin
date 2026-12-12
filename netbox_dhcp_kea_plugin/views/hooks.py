@@ -10,6 +10,7 @@ from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
+from ..export import ImportReadyExportMixin
 from ..ui import panels as ui_panels
 
 
@@ -57,11 +58,16 @@ class HookView(StandardHookActionsMixin, generic.ObjectView):
 
 
 @register_model_view(models.Hook, "list", path="", detail=False)
-class HookListView(generic.ObjectListView):
+class HookListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.HookImportForm
     queryset = models.Hook.objects.annotate(hook_groups_count=Count("hook_groups"))
     table = tables.HookTable
     filterset = filtersets.HookFilterSet
     filterset_form = forms.HookFilterForm
+
+    def export_queryset(self, queryset):
+        # The standard hooks ship with the plugin; the import can't create or change them
+        return queryset.filter(is_standard=False)
 
 
 @register_model_view(models.Hook, "add", detail=False)
@@ -128,7 +134,8 @@ class HookGroupView(generic.ObjectView):
 
 
 @register_model_view(models.HookGroup, "list", path="", detail=False)
-class HookGroupListView(generic.ObjectListView):
+class HookGroupListView(ImportReadyExportMixin, generic.ObjectListView):
+    import_form = forms.HookGroupImportForm
     queryset = models.HookGroup.objects.annotate(
         hooks_count=Count("hooks", distinct=True),
         servers_count=Count("servers", distinct=True),
