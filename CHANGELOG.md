@@ -28,7 +28,6 @@ Anything that reads the rendered configuration and looks for the old keys has to
 Kea 3.2 and later refuse an HTTP control socket without TLS or authentication, and a TSIG secret written into the configuration. The plugin cannot render either otherwise yet, so those two jobs run Kea with `-X`, which turns the security checks off; the configuration is still checked against the newer grammar. The features page says so under *Control sockets*.
 
 ### Development — more CI checks
-- The suite also runs on the oldest versions the plugin supports: NetBox 4.7.0 with netbox-plugin-dns 1.7.0, on Python 3.12. A migration that depends on a newer NetBox or netbox-dns migration fails there.
 - CI fails on a model change without a migration (`makemigrations --check`).
 - The strict docs build runs on pull requests too, so a broken link fails the pull request instead of the deploy after the merge.
 - The version is set only in `netbox_dhcp_kea_plugin/__init__.py`; `pyproject.toml` reads it from there.
