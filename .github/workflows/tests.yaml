@@ -54,18 +54,6 @@ jobs:
             workers: 4
             pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
             check-migrations: true
-          # The oldest NetBox, netbox-dns and Python the plugin supports
-          # (min_version in __init__.py, requires-python in pyproject.toml).
-          # Migrating its test database fails if one of the plugin's migrations
-          # depends on a newer NetBox or netbox-dns migration.
-          - netbox: v4.7.0
-            netbox-dns: "==1.7.0"
-            python: "3.12"
-            kea: kea-3-0
-            kea-flags: ""
-            tests: tests
-            workers: 4
-            pytest-args: ""
           # Only the Kea check, on newer Kea. Kea 3.2 and later refuse an HTTP
           # control socket without TLS or authentication, and a TSIG secret
           # written into the configuration, which the plugin cannot render

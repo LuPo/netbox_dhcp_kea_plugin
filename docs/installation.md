@@ -15,7 +15,7 @@ description: Install the plugin into a NetBox deployment.
 
 On NetBox 4.5, use 4.5.4 or later: the plugin's first migration depends on a `dcim` migration that 4.5.4 added.
 
-The plugin declares NetBox 4.7.0 as its minimum. An older NetBox starts without it and warns `Unable to load plugin netbox_dhcp_kea_plugin`, so its menus, pages and API are missing.
+The plugin declares NetBox 4.7 as its minimum. An older NetBox starts without it and warns `Unable to load plugin netbox_dhcp_kea_plugin`, so its menus, pages and API are missing.
 
 [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns) is required since 0.8.0: the DDNS models reference its zones, and a migration depends on it, so NetBox neither starts nor migrates without it. Install the release that matches your NetBox version from the table. Its integration features stay off until you turn them on; see `enable_netbox_dns` in [Configuration](configuration.md).
 
