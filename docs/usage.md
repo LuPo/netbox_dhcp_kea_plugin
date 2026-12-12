@@ -642,6 +642,48 @@ Responses:
     Use the [GraphQL API](graphql.md) to read a subnet's `available_out_of_pool_count` *before*
     provisioning, and its `static_reservations` afterwards — both in one round-trip.
 
+## Import and export
+
+Every list has NetBox's **Import** button and **Export** menu. The menu's two entries write
+different files:
+
+- **All Data** writes the CSV file the list's import reads. Its columns are `id`, then the
+  import's columns in the import's format, then the tags and custom fields. It has no
+  timestamps and no columns computed for display.
+- **Current View** writes the table as shown, with the columns you chose and their headings.
+  It is for reading, and the import refuses it.
+
+An *All Data* file can go back through **Import** unchanged:
+
+- with its `id` column, each row updates the object it came from;
+- without the `id` column, each row creates a new object, for example on another NetBox
+  instance or after you delete the objects.
+
+The export follows the list's filters and search, and has only the objects you may view.
+It leaves out:
+
+- standard option definitions and standard hooks, which the plugin creates when it is
+  installed;
+- a TSIG key's `secret_plaintext` and an HA relationship's `ha_basic_auth_password`, unless
+  you have the `view_secret_tsigkey` or `view_secret_dhcpharelationship` permission.
+
+Settings that the import doesn't take aren't in the file either, such as a server's hook
+groups and option data; set them on the object's edit form. DDNS server overrides have no
+import, so their *All Data* is NetBox's table export.
+
+!!! note "Columns that take an ID"
+    Most columns name the related object: a server by name, a prefix by its CIDR and `vrf`,
+    an IP address by its address. A few take the related object's ID instead:
+
+    - a DHCP server's `service_template`;
+    - a subnet pool's `subnet` and `ip_range`;
+    - a static reservation's `subnet`;
+    - a DDNS domain's `zone`;
+    - a Stork server's `ip_address` and a Stork agent group's `stork_server`.
+
+    These IDs belong to the NetBox instance the file came from. Before importing the file into
+    another instance, change them to that instance's IDs.
+
 ## REST API endpoints
 
 | Endpoint | Description |

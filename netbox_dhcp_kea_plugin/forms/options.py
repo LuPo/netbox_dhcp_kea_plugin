@@ -233,6 +233,9 @@ class OptionDefinitionFilterForm(NetBoxModelFilterSetForm):
 
 
 class OptionDefinitionImportForm(NetBoxModelImportForm):
+    # Kea's names for option_type and option_space, which the export writes instead
+    export_exclude = ("type", "space")
+
     # Model fields
     option_type = CSVChoiceField(
         choices=OptionDefinition.OPTION_TYPE_CHOICES,

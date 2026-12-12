@@ -170,6 +170,9 @@ class DHCPHARelationshipFilterForm(NetBoxModelFilterSetForm):
 
 
 class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    # The export writes the password only for a user who may see it
+    export_secrets = {"ha_basic_auth_password": "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"}
+
     mode = CSVChoiceField(
         choices=DHCPHARelationship.HA_MODE_CHOICES,
         help_text="HA mode: hot-standby, load-balancing, or passive-backup",
