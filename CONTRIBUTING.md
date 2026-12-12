@@ -116,6 +116,13 @@ $ make test-ci
 
 `tests/test_kea_config_check.py` checks the demo data's rendered configurations with Kea itself, and is skipped unless `kea-dhcp4` and `kea-dhcp-ddns` are on `PATH`. `KEA_DHCP4` and `KEA_DHCP_DDNS` point it at other binaries, such as wrappers that run Kea in a container, and `KEA_CHECK_FLAGS` adds flags (CI passes `-X` to Kea 3.2 and later). `.github/scripts/install-kea.sh` installs Kea from ISC's packages on Ubuntu or Debian, as CI does.
 
+`tests/test_demo_config_snapshot.py` renders the demo data, generated with a fixed seed, and compares it with the files in `tests/snapshots/demo_data/`: one per DHCP server and remote D2 daemon, as their `kea-config` endpoints serve them, with secrets redacted. A change to the rendered configuration fails it with a diff. When the change is intended, rewrite the files and commit them with it, so the pull request shows what the configuration looks like now:
+
+```
+$ make snapshots
+$ git diff tests/snapshots/
+```
+
 `make help` lists every target and variable.
 
 ## Building the docs
