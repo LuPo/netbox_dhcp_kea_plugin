@@ -1250,7 +1250,8 @@ class Command(BaseCommand):
             {
                 "name": "Extended DHCP4 Hooks",
                 "description": "Additional hooks for advanced DHCPv4 features",
-                "hook_names": ["Host Commands", "Subnet Commands", "Config Backend Commands"],
+                # Open source hooks only, so Kea accepts the demo configuration on a plain install
+                "hook_names": ["Host Commands", "Subnet Commands", "Class Commands"],
             },
         ]
 
