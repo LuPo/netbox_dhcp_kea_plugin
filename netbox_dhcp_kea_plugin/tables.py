@@ -454,6 +454,7 @@ class DHCPHARelationshipTable(NetBoxTable):
     max_rejected_lease_updates = tables.Column(verbose_name="Max Rejected Lease Updates")
     enable_multi_threading = BooleanColumn(verbose_name="Multi-threading")
     http_dedicated_listener = BooleanColumn(verbose_name="HTTP Dedicated Listener")
+    restrict_commands = BooleanColumn(verbose_name="Restrict Commands")
     http_listener_threads = tables.Column(verbose_name="HTTP Listener Threads")
     http_client_threads = tables.Column(verbose_name="HTTP Client Threads")
     description = tables.Column(verbose_name="Description")
@@ -485,6 +486,7 @@ class DHCPHARelationshipTable(NetBoxTable):
             "max_rejected_lease_updates",
             "enable_multi_threading",
             "http_dedicated_listener",
+            "restrict_commands",
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",

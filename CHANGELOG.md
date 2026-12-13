@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — HA `restrict-commands`, on by default
+An HA relationship has *Restrict commands*, on by default, rendered as `restrict-commands`. The HA listener then accepts only the commands HA peers send each other. Kea 3.2 changed its own default to true; rendered for every version, a Kea 3.0 server gets the same behaviour now rather than at its upgrade. Anything that sends other commands to the HA port has to use the control socket instead. Needs migration `0023`.
+
 ### Changed — secrets are files Kea reads, for every Kea version
 A rendered configuration no longer holds a secret. Kea reads each one from a file under the new `kea_secret_dir` setting, `/etc/kea/secrets` by default:
 - a TSIG key renders `secret-file`, not `secret`;

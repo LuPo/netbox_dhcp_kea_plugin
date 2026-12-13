@@ -949,6 +949,7 @@ class DHCPHARelationshipSerializer(NetBoxModelSerializer):
             "max_rejected_lease_updates",
             "enable_multi_threading",
             "http_dedicated_listener",
+            "restrict_commands",
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",

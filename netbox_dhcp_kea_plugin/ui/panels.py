@@ -574,6 +574,7 @@ class HAMultiThreadingPanel(AttributesPanel):
 
     enable_multi_threading = attrs.BooleanAttr("enable_multi_threading")
     http_dedicated_listener = attrs.BooleanAttr("http_dedicated_listener", label=_("HTTP Dedicated Listener"))
+    restrict_commands = attrs.BooleanAttr("restrict_commands", label=_("Restrict Commands"))
     http_listener_threads = attrs.NumericAttr("http_listener_threads", label=_("HTTP Listener Threads"))
     http_client_threads = attrs.NumericAttr("http_client_threads", label=_("HTTP Client Threads"))
 
