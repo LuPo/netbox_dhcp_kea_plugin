@@ -502,6 +502,8 @@ class DHCPServerFilterForm(NetBoxModelFilterSetForm):
 
 
 class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    keep_required = ("status",)
+
     log_severity, log_debuglevel = log_import_fields()
 
     # The export writes the password only for a user who may see it

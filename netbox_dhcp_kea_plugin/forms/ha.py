@@ -173,6 +173,8 @@ class DHCPHARelationshipFilterForm(NetBoxModelFilterSetForm):
 
 
 class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    keep_required = ("mode",)
+
     # The export writes the password only for a user who may see it
     export_secrets = {"ha_basic_auth_password": "netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"}
 

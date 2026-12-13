@@ -147,7 +147,9 @@ class StorkServerFilterForm(NetBoxModelFilterSetForm):
     enable_metrics = forms.NullBooleanField(required=False)
 
 
-class StorkServerImportForm(NetBoxModelImportForm):
+class StorkServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    keep_required = ("status",)
+
     class Meta:
         model = StorkServer
         fields = (

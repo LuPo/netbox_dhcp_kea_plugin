@@ -20,7 +20,7 @@ from ..models import (
     Hook,
     HookGroup,
 )
-from .common import BootstrapCheckboxSelectMultiple
+from .common import BootstrapCheckboxSelectMultiple, ImportModelDefaultsMixin
 
 
 # Hook Forms
@@ -134,7 +134,9 @@ class HookFilterForm(NetBoxModelFilterSetForm):
     )
 
 
-class HookImportForm(NetBoxModelImportForm):
+class HookImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    keep_required = ("allowed_processes",)
+
     class Meta:
         model = Hook
         # NetBox's JSON field: blank instead of "null" when empty, and a value

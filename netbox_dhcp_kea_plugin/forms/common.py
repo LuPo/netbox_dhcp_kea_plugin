@@ -6,27 +6,52 @@ from django.utils.safestring import mark_safe
 
 
 class ImportModelDefaultsMixin:
-    """A new object's checkbox column left out of an import gets the model field's default.
+    """A new object's import column with a model default may be left out or blank.
 
-    A form BooleanField reads a value it isn't given as False, and NetBox's bulk import
-    fills in only custom field defaults, so a field that defaults to True came in False.
+    The object then gets the model field's default:
+    - A column the form would require becomes optional. List in keep_required
+      the ones a row must still give.
+    - A checkbox column left out reads as False in a form BooleanField, and NetBox's
+      bulk import fills in only custom field defaults, so it gets the default too.
+
+    The defaults go in before the form's clean(), which sees them like given values.
     An update keeps its stored value: NetBox drops the fields its row leaves out.
     """
 
-    def clean(self):
-        super().clean()
+    keep_required = ()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._defaulted = {}
         if self.instance.pk is not None:
-            return self.cleaned_data
+            return
         for name, field in self.fields.items():
-            if not isinstance(field, forms.BooleanField) or name in self.data:
+            model_field = self._model_field(name)
+            if model_field is None or not model_field.has_default():
                 continue
-            try:
-                model_field = self.instance._meta.get_field(name)
-            except FieldDoesNotExist:
-                continue
-            if model_field.has_default():
+            if isinstance(field, forms.BooleanField):
+                self._defaulted[name] = model_field
+            elif field.required and name not in self.keep_required:
+                field.required = False
+                self._defaulted[name] = model_field
+
+    def _model_field(self, name):
+        try:
+            return self.instance._meta.get_field(name)
+        except FieldDoesNotExist:
+            return None
+
+    def _clean_fields(self):
+        super()._clean_fields()
+        for name, model_field in self._defaulted.items():
+            if name not in self.cleaned_data:
+                continue  # the field failed validation
+            if isinstance(self.fields[name], forms.BooleanField):
+                left_out = name not in self.data
+            else:
+                left_out = self.cleaned_data[name] in self.fields[name].empty_values
+            if left_out:
                 self.cleaned_data[name] = model_field.get_default()
-        return self.cleaned_data
 
 
 def log_import_fields():
