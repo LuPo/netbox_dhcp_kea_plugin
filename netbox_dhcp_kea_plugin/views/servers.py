@@ -51,6 +51,7 @@ class DHCPServerView(generic.ObjectView):
             layout.Column(
                 ui_panels.DHCPServerPanel(),
                 ui_panels.DHCPServerProxyPanel(),
+                TagsPanel(),
                 PluginContentPanel("left_page"),
             ),
             layout.Column(
@@ -66,7 +67,6 @@ class DHCPServerView(generic.ObjectView):
                 ),
                 ui_panels.LoggingPanel(),
                 CustomFieldsPanel(),
-                TagsPanel(),
                 PluginContentPanel("right_page"),
             ),
         ),
