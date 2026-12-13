@@ -56,7 +56,7 @@ DHCP servers can be configured with Kea control sockets for management access:
 - **Authentication** — An HTTP control socket with a user gets HTTP basic authentication. Kea reads the user and password from [secret files](usage.md#secret-files), never from the configuration. The password is stored in NetBox (generated when left blank) and readable with `view_secret_dhcpserver`, or is an OpenBao reference. The form suggests `stork-api`: Stork's agent uses a user starting with `stork`.
 - **Validation** — `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled; `ha_address` and `ctrl_socket_http_address` must be valid IP addresses. A server running Kea 3.2 or later needs a user on its HTTP control socket.
 
-The plugin emits Kea 3.0's plural `control-sockets` array (`socket-type: http` with `socket-address` / `socket-port`, and `socket-type: unix` with `socket-name`). The standalone `kea-ctrl-agent` (Control Agent) is **removed in Kea 3.0** — the DHCP daemons open their HTTP / Unix control sockets directly, which is exactly what this block models. You no longer configure a separate CA process.
+The plugin emits Kea 3.0's plural `control-sockets` array (`socket-type: http` with `socket-address` / `socket-port`, and `socket-type: unix` with `socket-name`). The Control Agent (`kea-ctrl-agent`) is deprecated in Kea 3.0 and removed in Kea 3.2. The DHCP daemons open their HTTP and Unix control sockets themselves, which is what this block models, so the plugin renders no Control Agent configuration and a hook can't be loaded into one.
 
 !!! warning "Kea 3.2 and later"
 

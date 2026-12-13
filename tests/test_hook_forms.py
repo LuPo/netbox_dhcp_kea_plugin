@@ -104,7 +104,7 @@ class TestHookFormCreation:
             "name": "Single Process Hook",
             "library_name": "libsingle.so",
             "description": "Single process",
-            "allowed_processes": ["kea-ctrl-agent"],
+            "allowed_processes": ["kea-dhcp-ddns"],
             "parameters": "",
         }
         form = HookForm(data=form_data)
@@ -112,7 +112,7 @@ class TestHookFormCreation:
         assert form.is_valid(), f"Form errors: {form.errors}"
         hook = form.save()
 
-        assert hook.allowed_processes == ["kea-ctrl-agent"]
+        assert hook.allowed_processes == ["kea-dhcp-ddns"]
 
     def test_create_hook_with_all_processes(self, db):
         """Test creating a hook with all allowed processes."""
@@ -122,7 +122,7 @@ class TestHookFormCreation:
             "name": "All Process Hook",
             "library_name": "liball.so",
             "description": "All processes",
-            "allowed_processes": ["kea-ctrl-agent", "kea-dhcp4", "kea-dhcp6", "kea-dhcp-ddns"],
+            "allowed_processes": ["kea-dhcp4", "kea-dhcp6", "kea-dhcp-ddns"],
             "parameters": "",
         }
         form = HookForm(data=form_data)
@@ -130,7 +130,7 @@ class TestHookFormCreation:
         assert form.is_valid(), f"Form errors: {form.errors}"
         hook = form.save()
 
-        assert len(hook.allowed_processes) == 4
+        assert len(hook.allowed_processes) == 3
 
     def test_create_hook_with_json_parameters(self, db):
         """Test creating a hook with JSON parameters."""
@@ -224,7 +224,7 @@ class TestHookFormEditingStandardHook:
             "name": "Should Be Ignored",
             "library_name": "should_be_ignored.so",
             "description": "Should be ignored",
-            "allowed_processes": ["kea-ctrl-agent"],
+            "allowed_processes": ["kea-dhcp-ddns"],
             "parameters": '{"new": "params"}',
         }
         form = HookForm(data=form_data, instance=standard_hook)

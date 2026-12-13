@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Removed — the Control Agent as a hook process
+Kea 3.0 deprecated the Control Agent and Kea 3.2 removed it; the plugin never rendered a configuration for it. A hook can no longer list `kea-ctrl-agent` among its processes, and the migration removes it from the hooks that did. The standard *Role-Based Access Control* hook (`libdhcp_rbac.so`), which listed only the Control Agent, now lists `kea-dhcp4`, `kea-dhcp6` and `kea-dhcp-ddns`, which is where Kea 3.0 and 3.2 load it. It is available to ISC support subscribers only. Needs migration `0025`.
+
 ### Added — Kea logs to a file, which Stork can show
 A DHCP server and a D2 daemon render a `loggers` section. By default Kea logs at INFO to `/var/log/kea/kea-dhcp4.log` or `kea-dhcp-ddns.log`, which it rotates at 20 MiB keeping 5 files, and to stdout as before. Stork's agent finds the file there and shows it; without `loggers` it logged that it found none on every poll. Each server and daemon has *Log to file*, *Log to stdout*, *Log severity* and *Log debug level*; with both outputs off no `loggers` is rendered. New settings: `kea_log_dir`, which has to be Kea's log directory since Kea 3.0 refuses any other, `kea_log_maxsize` and `kea_log_maxver`. Every server's configuration changes once. Needs migration `0024`.
 
