@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — Kea logs to a file, which Stork can show
+A DHCP server and a D2 daemon render a `loggers` section. By default Kea logs at INFO to `/var/log/kea/kea-dhcp4.log` or `kea-dhcp-ddns.log`, which it rotates at 20 MiB keeping 5 files, and to stdout as before. Stork's agent finds the file there and shows it; without `loggers` it logged that it found none on every poll. Each server and daemon has *Log to file*, *Log to stdout*, *Log severity* and *Log debug level*; with both outputs off no `loggers` is rendered. New settings: `kea_log_dir`, which has to be Kea's log directory since Kea 3.0 refuses any other, `kea_log_maxsize` and `kea_log_maxver`. Every server's configuration changes once. Needs migration `0024`.
+
 ### Added — HA `restrict-commands`, on by default
 An HA relationship has *Restrict commands*, on by default, rendered as `restrict-commands`. The HA listener then accepts only the commands HA peers send each other. Kea 3.2 changed its own default to true; rendered for every version, a Kea 3.0 server gets the same behaviour now rather than at its upgrade. Anything that sends other commands to the HA port has to use the control socket instead. Needs migration `0023`.
 

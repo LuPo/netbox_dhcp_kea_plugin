@@ -29,6 +29,31 @@ class ImportModelDefaultsMixin:
         return self.cleaned_data
 
 
+def log_import_fields():
+    """The severity and debug-level columns of an import, in that order, optional so a CSV can leave them out.
+
+    A new object then gets the model's default (INFO, 0): Django skips a field
+    with a default that the data doesn't mention.
+    """
+    from utilities.forms.fields import CSVChoiceField
+
+    from ..models.loggers import LOG_SEVERITY_CHOICES, MAX_LOG_DEBUGLEVEL
+
+    return (
+        CSVChoiceField(
+            choices=LOG_SEVERITY_CHOICES,
+            required=False,
+            help_text="FATAL, ERROR, WARN, INFO or DEBUG (default INFO)",
+        ),
+        forms.IntegerField(
+            required=False,
+            min_value=0,
+            max_value=MAX_LOG_DEBUGLEVEL,
+            help_text="0 to 99, only with DEBUG (default 0)",
+        ),
+    )
+
+
 class BootstrapCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
     """
     A CheckboxSelectMultiple widget styled for Bootstrap 5.

@@ -71,6 +71,9 @@ class DHCPServerFilterSet(NetBoxModelFilterSet):
             "ctrl_socket_type",
             "d2_daemon",
             "ddns_policy",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
         ]
 
     def search(self, queryset, name, value):
@@ -398,7 +401,17 @@ class TSIGKeyFilterSet(NetBoxModelFilterSet):
 class D2DaemonFilterSet(NetBoxModelFilterSet):
     class Meta:
         model = D2Daemon
-        fields = ["id", "name", "ip_address", "port", "ncr_protocol", "ncr_format"]
+        fields = [
+            "id",
+            "name",
+            "ip_address",
+            "port",
+            "ncr_protocol",
+            "ncr_format",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
+        ]
 
     def search(self, queryset, name, value):
         if not value.strip():

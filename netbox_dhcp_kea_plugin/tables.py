@@ -227,6 +227,9 @@ class DHCPServerTable(NetBoxTable):
     reservations_global = BooleanColumn(verbose_name="Reservations Global")
     reservations_in_subnet = BooleanColumn(verbose_name="Reservations In-Subnet")
     reservations_out_of_pool = BooleanColumn(verbose_name="Reservations Out-of-Pool")
+    log_to_file = BooleanColumn(verbose_name="Log to File")
+    log_to_stdout = BooleanColumn(verbose_name="Log to Stdout")
+    log_severity = ChoiceFieldColumn(verbose_name="Log Severity")
 
     pki_fqdn = tables.Column(verbose_name="PKI FQDN")
 
@@ -252,6 +255,9 @@ class DHCPServerTable(NetBoxTable):
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
             "actions",
         )
         default_columns = ("name", "description", "ip_address", "status", "ha_relationship", "ha_role")
@@ -692,6 +698,9 @@ class D2DaemonTable(NetBoxTable):
     port = tables.Column(verbose_name="Port")
     ncr_protocol = tables.Column(verbose_name="NCR Protocol")
     ncr_format = tables.Column(verbose_name="NCR Format")
+    log_to_file = BooleanColumn(verbose_name="Log to File")
+    log_to_stdout = BooleanColumn(verbose_name="Log to Stdout")
+    log_severity = ChoiceFieldColumn(verbose_name="Log Severity")
     servers_count = tables.Column(
         verbose_name="Servers",
         empty_values=(),
@@ -709,6 +718,9 @@ class D2DaemonTable(NetBoxTable):
             "port",
             "ncr_protocol",
             "ncr_format",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
             "servers_count",
             "description",
             "actions",

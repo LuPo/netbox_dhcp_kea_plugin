@@ -16,6 +16,9 @@ PLUGINS_CONFIG = {
         "enable_netbox_dns": False,
         "default_kea_version": "3.0",
         "kea_secret_dir": "/etc/kea/secrets",
+        "kea_log_dir": "/var/log/kea",
+        "kea_log_maxsize": 20971520,
+        "kea_log_maxver": 5,
         "enable_ddns": False,
         "pki_allowed_zone_suffixes": [],
         "ddns_secret_backend": "plaintext",
@@ -53,6 +56,9 @@ Every setting is optional; omitted keys fall back to their default. The values a
 | `enable_netbox_dns` | `False` | Toggle the [`netbox-plugin-dns`](https://github.com/peteeckel/netbox-plugin-dns) integration: DNS A / AAAA / CNAME records as IP sources on `OptionData`, and the DNS record picker for a server's `pki_fqdn`. Required for `enable_ddns`. With it off, those fields fall back to plain values. netbox-plugin-dns itself must still be installed and enabled — see [Installation](installation.md). |
 | `default_kea_version` | `"3.0"` | The Kea version a DHCP server runs when neither it nor its HA relationship sets `kea_version`: a release train such as `"3.2"`, or a full version such as `"3.2.1"`. NetBox refuses to start with anything else. A server's API shows the result as `effective_kea_version`; the deployment installs Kea from it. See [Kea version](usage.md#kea-version). |
 | `kea_secret_dir` | `"/etc/kea/secrets"` | The directory Kea reads its secrets from: TSIG keys, HA passwords and control socket credentials are files under it, which the deployment writes from the `secret-files/` endpoints. It must be an absolute, normalised path; NetBox refuses to start otherwise. The deployment removes what is under it and not listed, so give it a directory of its own. See [Secret files](usage.md#secret-files). |
+| `kea_log_dir` | `"/var/log/kea"` | The directory Kea writes its log files in: `kea-dhcp4.log` and `kea-dhcp-ddns.log`. Kea 3.0 and later write log files only in their own log directory, `/var/log/kea` or `KEA_LOG_FILE_DIR`, and refuse to start otherwise, so this has to match it. It must be an absolute, normalised path; NetBox refuses to start otherwise. See [Logging](usage.md#logging). |
+| `kea_log_maxsize` | `20971520` | The size in bytes, 20 MiB by default, at which Kea rotates a log file. |
+| `kea_log_maxver` | `5` | How many rotated log files Kea keeps. |
 | `enable_ddns` | `False` | Toggle the optional Kea 3.0+ Dynamic DNS subsystem (D2 daemons, TSIG keys, DDNS domains, DDNS policies). Requires `enable_netbox_dns: True`. |
 | `ddns_secret_backend` | `"plaintext"` | The backend a new `TSIGKey` starts with: the add form's choice, and the API's when a request leaves `secret_backend` out. `"plaintext"` reads the secret from the NetBox database; `"vault"` emits a reference for the deployment to substitute. |
 | `ddns_secret_reference_template` | `"${BAO:{ref}}"` | The `reference` a [secret file](usage.md#secret-files) gets when its secret is in OpenBao: a `vault`-backed TSIG key, HA basic-auth password or control socket password. `{ref}` is replaced with the object's reference. NetBox never contacts the secret store, so this only has to match whatever resolves the reference on the target. |

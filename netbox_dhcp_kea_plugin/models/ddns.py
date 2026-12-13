@@ -11,6 +11,7 @@ from netbox.models import NetBoxModel
 
 from .common import validate_user_context
 from .defaults import get_default_secret_backend
+from .loggers import KeaLoggersModel
 from .servers import DHCPServer
 
 TSIG_ALGORITHM_CHOICES = (
@@ -269,7 +270,7 @@ class LocalD2DaemonError(Exception):
     """A local D2 daemon has one configuration per DHCP host, not one of its own."""
 
 
-class D2Daemon(NetBoxModel):
+class D2Daemon(KeaLoggersModel, NetBoxModel):
     """Settings for kea-dhcp-ddns (D2): listener, control socket, NCR transport.
 
     The domains are not listed here. They are derived from the DHCP servers
@@ -281,6 +282,8 @@ class D2Daemon(NetBoxModel):
     - **remote** — one shared D2 at the IPAM address, configured with the
       domains of every server that uses it.
     """
+
+    KEA_LOGGER_NAME = "kea-dhcp-ddns"
 
     LISTENER_MODE_LOCAL = "local"
     LISTENER_MODE_REMOTE = "remote"
@@ -390,6 +393,7 @@ class D2Daemon(NetBoxModel):
     def clean(self):
         super().clean()
         errors = self.config_problems()
+        errors.update(self.logging_problems())
         if self.listener_mode == self.LISTENER_MODE_REMOTE and self.ip_address is None:
             errors["ip_address"] = "Required when listener mode is 'remote'."
         if errors:
@@ -514,6 +518,9 @@ class D2Daemon(NetBoxModel):
                     "socket-name": self.control_socket_path,
                 }
             ]
+        loggers = self.kea_loggers()
+        if loggers:
+            dhcp_ddns["loggers"] = loggers
         tsig_keys = self.tsig_keys(domains)
         if tsig_keys:
             dhcp_ddns["tsig-keys"] = [key.to_kea_dict() for key in tsig_keys]

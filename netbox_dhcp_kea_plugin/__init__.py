@@ -36,6 +36,13 @@ class DHCPKEAConfig(PluginConfig):
         # deployment writes from the secret-files endpoints. Absolute and
         # normalised: the deployment deletes what is under it and not listed.
         "kea_secret_dir": "/etc/kea/secrets",
+        # Where Kea writes its log files: kea-dhcp4.log and kea-dhcp-ddns.log.
+        # Kea 3.0 and later refuse any other directory than their own log
+        # directory (/var/log/kea, or KEA_LOG_FILE_DIR), so this has to match it.
+        "kea_log_dir": "/var/log/kea",
+        # Kea rotates a log file at this size in bytes, keeping this many old ones
+        "kea_log_maxsize": 20 * 1024 * 1024,
+        "kea_log_maxver": 5,
         # Zone suffixes the internal PKI will issue certificates for. When set, a
         # pki_fqdn outside them is refused on save, and the DNS record picker only
         # offers records in these zones. Empty (the default) disables the check.
@@ -133,6 +140,7 @@ class DHCPKEAConfig(PluginConfig):
 
         self._validate_default_kea_version()
         self._validate_kea_secret_dir()
+        self._validate_kea_logging()
 
     @staticmethod
     def _validate_kea_secret_dir():
@@ -146,6 +154,26 @@ class DHCPKEAConfig(PluginConfig):
         problem = secret_dir_problem(value)
         if problem:
             raise ImproperlyConfigured(f"netbox_dhcp_kea_plugin: kea_secret_dir {value!r} is not usable: {problem}.")
+
+    @staticmethod
+    def _validate_kea_logging():
+        """Raise if kea_log_dir, kea_log_maxsize or kea_log_maxver can't be rendered."""
+        from django.core.exceptions import ImproperlyConfigured
+        from netbox.plugins import get_plugin_config
+
+        from .models.loggers import log_rotation_problem
+        from .secret_files import secret_dir_problem
+
+        value = get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_dir")
+        problem = secret_dir_problem(value)
+        if problem:
+            raise ImproperlyConfigured(f"netbox_dhcp_kea_plugin: kea_log_dir {value!r} is not usable: {problem}.")
+        problem = log_rotation_problem(
+            get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_maxsize"),
+            get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_maxver"),
+        )
+        if problem:
+            raise ImproperlyConfigured(f"netbox_dhcp_kea_plugin: {problem}.")
 
     @staticmethod
     def _validate_default_kea_version():

@@ -13,7 +13,8 @@ pytestmark = pytest.mark.django_db
 TRUE_DEFAULTS = {
     "OptionDataImportForm": ["csv_format"],
     "DHCPHARelationshipImportForm": ["enable_multi_threading", "http_dedicated_listener", "restrict_commands"],
-    "DHCPServerImportForm": ["ha_auto_failover"],
+    "D2DaemonImportForm": ["log_to_file", "log_to_stdout"],
+    "DHCPServerImportForm": ["ha_auto_failover", "log_to_file", "log_to_stdout"],
     "StorkAgentGroupImportForm": ["prometheus_per_subnet_stats"],
 }
 

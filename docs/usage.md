@@ -173,6 +173,36 @@ GET /api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/
 
 The `kea-config/` endpoints and the configuration tabs need no secret permission, since there is nothing to hide. The *KEA Configuration* tab lists the server's secret files, with where each comes from, but never their content.
 
+### Logging
+
+A DHCP server and a D2 daemon each render a `loggers` section, so Kea logs to a file that Stork can show, and to stdout as before:
+
+```json
+"loggers": [
+  {
+    "name": "kea-dhcp4",
+    "severity": "INFO",
+    "output-options": [
+      {"output": "/var/log/kea/kea-dhcp4.log", "maxsize": 20971520, "maxver": 5, "flush": true},
+      {"output": "stdout"}
+    ]
+  }
+]
+```
+
+| Field | Default | |
+|---|---|---|
+| *Log to file* | on | `<dir>/kea-dhcp4.log`, or `kea-dhcp-ddns.log` for D2. Kea rotates it at `kea_log_maxsize` bytes and keeps `kea_log_maxver` old files, so it needs no logrotate rule. |
+| *Log to stdout* | on | systemd keeps stdout in the journal. |
+| *Log severity* | Info | The least severe messages logged. |
+| *Log debug level* | 0 | 0 to 99, more verbose as it rises. Only with the Debug severity, and rendered only then. |
+
+`<dir>` is the [`kea_log_dir`](configuration.md#core-settings) setting, `/var/log/kea` by default. Kea 3.0 and later write log files only in their own log directory, `/var/log/kea` or `KEA_LOG_FILE_DIR`, and refuse to start with any other path; `kea-dhcp4 -t` doesn't catch it. So the file name and directory are not fields: the setting has to match what Kea uses.
+
+With both outputs off, no `loggers` section is rendered and Kea uses its own default, stdout. A local D2 daemon's settings apply on every host that runs it.
+
+Kea creates the log file readable by its group only. For Stork to show it, the Stork agent has to be in Kea's group.
+
 ### HA fields on DHCPServer
 
 When updating DHCP servers via the API (`PATCH`), HA peer connection details are split across discrete fields. The API can't create a server or put it in a relationship: `ip_address`, `service_template` and `ha_relationship` are read-only there. Do both in the UI or by CSV import.
