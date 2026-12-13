@@ -17,6 +17,8 @@ NetBox becomes the source of truth for *what Kea should be*; deploying the rende
 | 4.6    | 0.9.0 to 0.10.4  | 1.6               |
 | 4.5.4+ | 0.8.x            | 1.5               |
 
+The rendered configuration is for Kea 3.0 and 3.2, and CI checks it with both. Set each server's Kea version, or the `default_kea_version` setting, to the one it runs.
+
 [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns) is required since 0.8.0. Install the release that matches your NetBox version, and enable it alongside this plugin.
 
 ## Quick install

@@ -13,6 +13,8 @@ description: Install the plugin into a NetBox deployment.
 | 4.6    | 0.9.0 to 0.10.4  | 1.6               |
 | 4.5.4+ | 0.8.x            | 1.5               |
 
+The rendered configuration is for Kea 3.0 and 3.2, and CI checks it with both. Set each server's Kea version, or the `default_kea_version` setting, to the one it runs.
+
 On NetBox 4.5, use 4.5.4 or later: the plugin's first migration depends on a `dcim` migration that 4.5.4 added.
 
 The plugin declares NetBox 4.7 as its minimum. An older NetBox starts without it and warns `Unable to load plugin netbox_dhcp_kea_plugin`, so its menus, pages and API are missing.
