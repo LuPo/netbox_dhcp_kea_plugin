@@ -76,8 +76,9 @@ jobs:
           POSTGRES_DB: netbox
         ports:
           - 5432:5432
+        # As the netbox role: pg_isready as root logs "role root does not exist"
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U netbox"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
