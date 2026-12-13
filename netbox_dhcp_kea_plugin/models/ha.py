@@ -86,6 +86,16 @@ class DHCPHARelationship(NetBoxModel):
     http_dedicated_listener = models.BooleanField(
         default=True, help_text="Use dedicated HTTP listener for HA communication"
     )
+    # Kea 3.2 changed Kea's own default to true; rendered always, so a 3.0
+    # server behaves the same before and after an upgrade.
+    restrict_commands = models.BooleanField(
+        default=True,
+        verbose_name="Restrict commands",
+        help_text=(
+            "The HA listener accepts only the commands HA peers send each other (Kea 3.2's default). "
+            "Send every other command to the control socket."
+        ),
+    )
     http_listener_threads = models.PositiveIntegerField(
         default=4, help_text="Number of HTTP listener threads (0 = auto)"
     )
@@ -370,6 +380,7 @@ class DHCPHARelationship(NetBoxModel):
             "max-ack-delay": self.max_ack_delay,
             "max-unacked-clients": self.max_unacked_clients,
             "max-rejected-lease-updates": self.max_rejected_lease_updates,
+            "restrict-commands": self.restrict_commands,
         }
 
         # Add multi-threading config if enabled

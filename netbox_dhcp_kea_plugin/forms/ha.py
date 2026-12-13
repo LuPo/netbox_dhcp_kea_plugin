@@ -73,6 +73,7 @@ class DHCPHARelationshipForm(NetBoxModelForm):
         FieldSet(
             "enable_multi_threading",
             "http_dedicated_listener",
+            "restrict_commands",
             InlineFields("http_listener_threads", "http_client_threads", label="Thread Counts"),
             name="Multi-Threading",
         ),
@@ -108,6 +109,7 @@ class DHCPHARelationshipForm(NetBoxModelForm):
             "max_rejected_lease_updates",
             "enable_multi_threading",
             "http_dedicated_listener",
+            "restrict_commands",
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
@@ -192,6 +194,7 @@ class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportFo
             "max_rejected_lease_updates",
             "enable_multi_threading",
             "http_dedicated_listener",
+            "restrict_commands",
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",

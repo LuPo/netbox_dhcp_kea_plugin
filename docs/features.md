@@ -77,6 +77,10 @@ It depends entirely on what you want Kea to *do*. A control socket is **not** re
 
     Each peer URL (`ha_url`) is the HA hook's own listener, `ha_address:ha_port`, which the dedicated listener provides. The plugin refuses an `ha_port` equal to `ctrl_socket_http_port`, as both would bind it. Without the dedicated listener, Kea takes HA traffic on the HTTP control socket instead, so keep the relationship's multi-threading and dedicated listener on.
 
+!!! note "The HA listener takes only HA commands"
+
+    The relationship's *Restrict commands*, on by default, renders `restrict-commands: true`: the HA listener then accepts only the commands peers send each other. Kea 3.2 made that its own default; the plugin renders it for every version, so a Kea 3.0 server behaves the same before and after an upgrade. Send `status-get`, `config-get`, lease commands and the like to the control socket, not to `ha_port`. Turning it off lets the HA listener take any command again, and Kea 3.2 logs a warning.
+
 D2 daemons have their own separate control socket (`control_socket_path`) — see [Dynamic DNS (DDNS)](#dynamic-dns-ddns).
 
 ## Reservation modes

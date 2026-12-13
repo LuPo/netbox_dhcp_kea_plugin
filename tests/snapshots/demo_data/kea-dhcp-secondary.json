@@ -646,6 +646,7 @@
               "max-ack-delay": 5000,
               "max-unacked-clients": 5,
               "max-rejected-lease-updates": 10,
+              "restrict-commands": true,
               "multi-threading": {
                 "enable-multi-threading": true,
                 "http-dedicated-listener": true,

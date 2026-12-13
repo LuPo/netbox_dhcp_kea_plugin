@@ -287,7 +287,7 @@ class DHCPHARelationshipFilterSet(NetBoxModelFilterSet):
 
     class Meta:
         model = DHCPHARelationship
-        fields = ["id", "name", "mode", "kea_version", "enable_multi_threading"]
+        fields = ["id", "name", "mode", "kea_version", "enable_multi_threading", "restrict_commands"]
 
     def search(self, queryset, name, value):
         if not value.strip():

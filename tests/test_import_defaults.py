@@ -12,7 +12,7 @@ pytestmark = pytest.mark.django_db
 # Import form -> its fields whose model default is True
 TRUE_DEFAULTS = {
     "OptionDataImportForm": ["csv_format"],
-    "DHCPHARelationshipImportForm": ["enable_multi_threading", "http_dedicated_listener"],
+    "DHCPHARelationshipImportForm": ["enable_multi_threading", "http_dedicated_listener", "restrict_commands"],
     "DHCPServerImportForm": ["ha_auto_failover"],
     "StorkAgentGroupImportForm": ["prometheus_per_subnet_stats"],
 }
