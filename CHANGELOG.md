@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — a CSV import may leave out columns that have a default
+A new object's row had to give every column whose field has a default, or the import refused it with "This field is required": a new HA relationship needed all its timing and thread columns and the password backend. Such a column may now be left out or blank, and the object gets the default. This covers DHCP servers, HA relationships, subnets, option data, D2 daemons, TSIG keys, Stork servers and Stork agent groups. A DHCP server's and a Stork server's `status`, an HA relationship's `mode` and a hook's `allowed_processes` stay required. A row that updates an object still changes only its columns.
+
 ### Removed — the Control Agent as a hook process
 Kea 3.0 deprecated the Control Agent and Kea 3.2 removed it; the plugin never rendered a configuration for it. A hook can no longer list `kea-ctrl-agent` among its processes, and the migration removes it from the hooks that did. The standard *Role-Based Access Control* hook (`libdhcp_rbac.so`), which listed only the Control Agent, now lists `kea-dhcp4`, `kea-dhcp6` and `kea-dhcp-ddns`, which is where Kea 3.0 and 3.2 load it. It is available to ISC support subscribers only. Needs migration `0025`.
 

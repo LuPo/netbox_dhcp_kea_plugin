@@ -735,6 +735,13 @@ An *All Data* file can go back through **Import** unchanged:
 - without the `id` column, each row creates a new object, for example on another NetBox
   instance or after you delete the objects.
 
+A file you write yourself needs only the columns you want to set. A new object gets the
+field's default for a column the file leaves out or leaves blank, such as an HA
+relationship's timings or a subnet's lifetimes. A few columns are required even though the
+field has a default: a DHCP server's and a Stork server's `status`, an HA relationship's
+`mode` and a hook's `allowed_processes`. A row that updates an object changes only the
+columns the file has.
+
 The export follows the list's filters and search, and has only the objects you may view.
 It leaves out:
 

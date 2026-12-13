@@ -29,7 +29,7 @@ from ..models import (
     Subnet,
     SubnetPool,
 )
-from .common import redirect_servers_to_ha_primary, validate_unique_option_data_space_code
+from .common import ImportModelDefaultsMixin, redirect_servers_to_ha_primary, validate_unique_option_data_space_code
 
 
 class SubnetForm(NetBoxModelForm):
@@ -231,7 +231,7 @@ class SubnetFilterForm(NetBoxModelFilterSetForm):
     server = DynamicModelChoiceField(queryset=DHCPServer.objects.all(), required=False)
 
 
-class SubnetImportForm(NetBoxModelImportForm):
+class SubnetImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     prefix = CSVModelChoiceField(  # type: ignore[assignment]
         queryset=Prefix.objects.all(),
         to_field_name="prefix",
