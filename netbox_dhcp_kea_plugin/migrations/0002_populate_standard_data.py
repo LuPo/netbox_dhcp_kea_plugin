@@ -279,8 +279,8 @@ STANDARD_HOOKS = [
     {
         "name": "Role-Based Access Control",
         "library_name": "libdhcp_rbac.so",
-        "description": "Provides role-based access control for the KEA control agent API.",
-        "allowed_processes": ["kea-ctrl-agent"],
+        "description": "Role-based access control of the commands the DHCP and DHCP-DDNS servers accept.",
+        "allowed_processes": ["kea-dhcp4", "kea-dhcp6", "kea-dhcp-ddns"],
     },
     {
         "name": "Run Script",

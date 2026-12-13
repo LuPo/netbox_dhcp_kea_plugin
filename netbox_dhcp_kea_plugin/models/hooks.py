@@ -30,9 +30,9 @@ class Hook(NetBoxModel):
     can be created by users.
     """
 
-    # Process type choices - which KEA processes can load this hook
+    # Which KEA processes can load this hook. No Control Agent: Kea 3.0
+    # deprecated it and 3.2 removed it, and the plugin never rendered one.
     PROCESS_CHOICES = (
-        ("kea-ctrl-agent", "KEA Control Agent"),
         ("kea-dhcp4", "KEA DHCPv4"),
         ("kea-dhcp6", "KEA DHCPv6"),
         ("kea-dhcp-ddns", "KEA DHCP-DDNS"),
