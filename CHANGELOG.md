@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-14)
+
+The first stable release. It targets NetBox 4.7 with netbox-plugin-dns 1.7, and Kea 3.0 and 3.2: CI checks the rendered configuration with `kea-dhcp4 -T` and `kea-dhcp-ddns -t` on both.
+
+### Upgrading from 0.13
+Run `python manage.py migrate` (migrations `0018` to `0026`), restart NetBox, then `python manage.py reindex netbox_dhcp_kea_plugin`. Every server's configuration changes once. Before deploying it:
+
+- **Secrets are files.** The configuration names files under `kea_secret_dir` instead of holding TSIG secrets and passwords. The deployment has to write them from the new `secret-files/` endpoints first. See *Changed — secrets are files Kea reads*.
+- **Hook libraries are bare file names** that Kea finds in its hooks directory. Clear a hook group's `library_path` unless it is that directory on every server.
+- **New keys and orders:** `loggers` (Kea logs to `/var/log/kea`), HA `restrict-commands: true`, the `client-classes` and `control-sockets` lists in place of `client-class` and `control-socket`, and client classes and option definitions in a stable order. Anything parsing the configuration for the old keys has to read the lists.
+- **Kea 3.2:** a server on Kea 3.2 needs a control socket user when its HTTP control socket is on. Set *Kea version* on each server or HA relationship, or the `default_kea_version` setting, which is `3.0`.
+- **Removed:** `renew_timer` and `rebind_timer` on client classes, which Kea refused (their values are dropped); `kea-ctrl-agent` as a hook process; the `is_standard` column of the hook CSV import.
 
 ### Added — adaptive lease times, the allocator and the min valid lifetime
 A server and a subnet have *Min valid lifetime*, *Allocator* (iterative, random or flq) and *Adaptive lease time threshold*, rendered as `min-valid-lifetime`, `allocator` and `adaptive-lease-time-threshold` when set; a subnet takes the server's where its own are blank. Above the threshold, the share of a subnet's pool addresses in use, new clients get the min valid lifetime, so a busy pool such as guest Wi-Fi gets its addresses back sooner. The threshold needs Kea 3.1.1 or later, by the server's *Kea version*, and the flq allocator: Kea 3.0 refuses the key, and later Kea ignores it with another allocator. A server before Kea 3.1.1 never gets the threshold in its configuration, even one saved before its version, or the `default_kea_version` setting, was lowered: the first part of the configuration that depends on the version. Saving a server or a subnet now checks min ≤ valid ≤ max lifetime as Kea does, counting a minimum a subnet takes from its server; a server's valid lifetime above its max was not checked before. Nothing changes in a configuration until the fields are set. Needs migration `0026`.

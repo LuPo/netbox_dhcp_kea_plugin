@@ -19,7 +19,7 @@ license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 keywords = ["KEA", "DHCP"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Framework :: Django",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
