@@ -17,6 +17,13 @@ from .common import (
     validate_user_context,
 )
 from .defaults import get_default_max_lifetime, get_default_reservations_only, get_default_valid_lifetime
+from .leases import (
+    ALLOCATOR_CHOICES,
+    THRESHOLD_VALIDATORS,
+    lifetime_problems,
+    render_lease_keys,
+    threshold_problem,
+)
 from .options import OptionData
 from .servers import DHCPServer
 
@@ -88,6 +95,34 @@ class Subnet(NetBoxModel):
     )
     max_lifetime = models.PositiveIntegerField(
         default=get_default_max_lifetime, help_text="Maximum lease lifetime in seconds"
+    )
+    min_valid_lifetime = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Min valid lifetime",
+        help_text=(
+            "Lower bound for a client that asks for a shorter lease, and the lease a new client gets "
+            "when adaptive lease times apply. Leave blank to inherit from server."
+        ),
+    )
+    allocator = models.CharField(
+        max_length=20,
+        blank=True,
+        choices=ALLOCATOR_CHOICES,
+        verbose_name="Allocator",
+        help_text="How KEA picks a free address. Adaptive lease times need flq. Leave blank to inherit from server.",
+    )
+    adaptive_lease_time_threshold = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=THRESHOLD_VALIDATORS,
+        verbose_name="Adaptive lease time threshold",
+        help_text=(
+            "Share of the pool addresses in use, above 0 up to 1, above which new clients get the min valid "
+            "lifetime. Needs KEA 3.1.1 or later and the flq allocator. Leave blank to inherit from server."
+        ),
     )
     routers_option_offset = models.PositiveIntegerField(
         default=1,
@@ -217,13 +252,50 @@ class Subnet(NetBoxModel):
             "relay_targets": server.relay_targets,
         }
 
+    def rendering_servers(self):
+        """The servers whose configuration has this subnet: its server, or every member of its HA relationship."""
+        server = self.server if self.server_id else None
+        if server is None:
+            return []
+        if server.ha_relationship_id:
+            return list(server.ha_relationship.servers.all())
+        return [server]
+
+    def lease_problems(self):
+        """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
+
+        Blank, the min valid lifetime and the allocator come from each server that
+        serves the subnet, and the threshold needs that server's Kea version.
+        """
+        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_lifetime)
+        for server in self.rendering_servers():
+            if (
+                self.min_valid_lifetime is None
+                and server.min_valid_lifetime is not None
+                and server.min_valid_lifetime > self.valid_lifetime
+            ):
+                errors.setdefault(
+                    "valid_lifetime",
+                    f"Valid lifetime ({self.valid_lifetime}) is below the min valid lifetime of server "
+                    f"{server} ({server.min_valid_lifetime}), which the subnet takes as it sets none of its own.",
+                )
+            problem = threshold_problem(
+                self.adaptive_lease_time_threshold,
+                self.allocator or server.allocator,
+                server.effective_kea_version,
+            )
+            if problem:
+                errors.setdefault("adaptive_lease_time_threshold", f"Server {server}: {problem[1]}")
+        return errors
+
     def clean(self):
         super().clean()
         validate_user_context(self.user_context)
         validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
 
-        if self.max_lifetime < self.valid_lifetime:
-            raise ValidationError({"valid_lifetime": "Valid lifetime cannot be greater than max lifetime."})
+        lease_problems = self.lease_problems()
+        if lease_problems:
+            raise ValidationError(lease_problems)
 
         # Validate routers_option_offset is within prefix range
         if self.routers_option_offset and self.prefix_id:  # type: ignore[attr-defined]
@@ -832,6 +904,14 @@ class Subnet(NetBoxModel):
             "valid-lifetime": self.valid_lifetime,
             "max-valid-lifetime": self.max_lifetime,
         }
+        # HA members share the relationship's Kea version, so the subnet's server speaks for them all
+        render_lease_keys(
+            result,
+            self.min_valid_lifetime,
+            self.allocator,
+            self.adaptive_lease_time_threshold,
+            self.server.effective_kea_version if self.server_id else "",
+        )
 
         if self.renew_timer is not None:
             result["renew-timer"] = self.renew_timer

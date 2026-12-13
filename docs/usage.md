@@ -134,7 +134,7 @@ The server API returns both values:
 | `kea_version` | The server's own value, as stored. Blank means the HA relationship or the default decides. |
 | `effective_kea_version` | *(read-only)* The version the server runs: its HA relationship's, its own, or the default, in that order. A deployment installs Kea from this one. |
 
-A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders doesn't depend on the version.
+A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders depends on the version in one place: a server on a Kea before 3.1.1 gets no [adaptive lease time threshold](#adaptive-lease-times), which it would refuse.
 
 ### Secret files
 
@@ -431,12 +431,46 @@ globally and per subnet only: Kea refuses them in a client class.
 
 | Level | Fields |
 |---|---|
-| `DHCPServer` (global) | `valid_lifetime` (default 3600), `max_valid_lifetime` (7200), `renew_timer`, `rebind_timer` |
-| `Subnet` | `valid_lifetime`, `max_lifetime`, `renew_timer`, `rebind_timer` |
+| `DHCPServer` (global) | `valid_lifetime` (default 3600), `max_valid_lifetime` (7200), `min_valid_lifetime`, `renew_timer`, `rebind_timer` |
+| `Subnet` | `valid_lifetime`, `max_lifetime`, `min_valid_lifetime`, `renew_timer`, `rebind_timer` |
 | `ClientClass` | `valid_lifetime` — needs Kea 1.9.5+ |
 
 The timers are optional; left blank, nothing is emitted and the client picks its own T1/T2
 from the lease time.
+
+`min_valid_lifetime` is optional too: left blank on the server, Kea's minimum is the valid
+lifetime; left blank on a subnet, the subnet takes the server's. Kea refuses a configuration
+unless min ≤ valid ≤ max holds in every subnet, counting a minimum the subnet takes from
+the server, and the plugin checks the same when a server or a subnet is saved.
+
+### Adaptive lease times
+
+With adaptive lease times, a busy pool gives new clients shorter leases, so it gets its
+addresses back sooner, for example on guest Wi-Fi with many short visits. When the share of
+a subnet's pool addresses in use goes above the *adaptive lease time threshold*, a new client
+gets the min valid lifetime, and a renewing client keeps at least the rest of its lease.
+
+| Field | On | Rendered as |
+|---|---|---|
+| `allocator` | server, subnet | `allocator`: `iterative`, `random` or `flq`; blank is Kea's default, iterative, and on a subnet the server's |
+| `adaptive_lease_time_threshold` | server, subnet | `adaptive-lease-time-threshold`, above 0 up to 1; blank is off, and on a subnet the server's |
+| `min_valid_lifetime` | server, subnet | `min-valid-lifetime`, the lease a new client gets above the threshold |
+
+Each key is rendered only when it is set. The plugin refuses a threshold:
+
+- unless the allocator in effect is the free lease queue, `flq`. Kea takes the threshold with
+  another allocator but ignores it, without a warning.
+- unless the server runs Kea 3.1.1 or later (its *Kea version*, or its HA relationship's).
+  Kea 3.0 refuses the key and does not start. Lowering the version of a server or an HA
+  relationship whose servers or subnets set a threshold is refused too.
+
+A version can still drop under a saved threshold, for example when the `default_kea_version`
+setting is lowered for servers with a blank version. The configuration then leaves the
+threshold out for a server before Kea 3.1.1, and renders it again once the server's
+version is raised.
+
+Set the min valid lifetime as well: without it, the minimum is the valid lifetime, and the
+threshold changes nothing. Kea 3.0 takes `allocator` and `min-valid-lifetime`.
 
 !!! warning "Set the parameters, not the options"
 

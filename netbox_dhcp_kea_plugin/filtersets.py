@@ -74,6 +74,7 @@ class DHCPServerFilterSet(NetBoxModelFilterSet):
             "log_to_file",
             "log_to_stdout",
             "log_severity",
+            "allocator",
         ]
 
     def search(self, queryset, name, value):
@@ -242,6 +243,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
             "reservations_in_subnet",
             "reservations_out_of_pool",
             "reservations_only",
+            "allocator",
         ]
 
     def search(self, queryset, name, value):

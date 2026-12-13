@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — adaptive lease times, the allocator and the min valid lifetime
+A server and a subnet have *Min valid lifetime*, *Allocator* (iterative, random or flq) and *Adaptive lease time threshold*, rendered as `min-valid-lifetime`, `allocator` and `adaptive-lease-time-threshold` when set; a subnet takes the server's where its own are blank. Above the threshold, the share of a subnet's pool addresses in use, new clients get the min valid lifetime, so a busy pool such as guest Wi-Fi gets its addresses back sooner. The threshold needs Kea 3.1.1 or later, by the server's *Kea version*, and the flq allocator: Kea 3.0 refuses the key, and later Kea ignores it with another allocator. A server before Kea 3.1.1 never gets the threshold in its configuration, even one saved before its version, or the `default_kea_version` setting, was lowered: the first part of the configuration that depends on the version. Saving a server or a subnet now checks min ≤ valid ≤ max lifetime as Kea does, counting a minimum a subnet takes from its server; a server's valid lifetime above its max was not checked before. Nothing changes in a configuration until the fields are set. Needs migration `0026`.
+
 ### Changed — a CSV import may leave out columns that have a default
 A new object's row had to give every column whose field has a default, or the import refused it with "This field is required": a new HA relationship needed all its timing and thread columns and the password backend. Such a column may now be left out or blank, and the object gets the default. This covers DHCP servers, HA relationships, subnets, option data, D2 daemons, TSIG keys, Stork servers and Stork agent groups. A DHCP server's and a Stork server's `status`, an HA relationship's `mode` and a hook's `allowed_processes` stay required. A row that updates an object still changes only its columns.
 
