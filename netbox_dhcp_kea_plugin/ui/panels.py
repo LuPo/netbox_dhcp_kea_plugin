@@ -8,6 +8,7 @@ from netbox.ui.actions import CopyContent, PanelAction
 
 from netbox_dhcp_kea_plugin.ui.attrs import (
     DefaultedAttr,
+    DefaultedChoiceAttr,
     InheritedBooleanAttr,
     InheritedFromHAAttr,
     JSONAttr,
@@ -399,6 +400,16 @@ class SubnetPanel(AttributesPanel):
     server = attrs.RelatedObjectAttr("server", linkify=True)
     valid_lifetime = SecondsAttr("valid_lifetime")
     max_lifetime = SecondsAttr("max_lifetime")
+    min_valid_lifetime = SecondsAttr("min_valid_lifetime", label=_("Min Valid Lifetime"))
+    allocator = DefaultedChoiceAttr("allocator", default_label=_("Inherited"))
+    adaptive_lease_time_threshold = DefaultedAttr(
+        "adaptive_lease_time_threshold",
+        default_label=_("Inherited"),
+        label=hinted(
+            _("Adaptive Lease Time Threshold"),
+            _("Above this share of pool addresses in use, new clients get the min valid lifetime."),
+        ),
+    )
     renew_timer = SecondsAttr("renew_timer", label=_("Renew Timer (T1)"))
     rebind_timer = SecondsAttr("rebind_timer", label=_("Rebind Timer (T2)"))
     user_context = JSONAttr(
@@ -726,6 +737,18 @@ class DHCPServerLeasePanel(AttributesPanel):
 
     valid_lifetime = SecondsAttr("valid_lifetime")
     max_valid_lifetime = SecondsAttr("max_valid_lifetime")
+    min_valid_lifetime = SecondsAttr(
+        "min_valid_lifetime", label=_("Min Valid Lifetime"), inherited_label=_("Valid lifetime (KEA default)")
+    )
+    allocator = DefaultedChoiceAttr("allocator", default_label=_("Iterative (KEA default)"))
+    adaptive_lease_time_threshold = DefaultedAttr(
+        "adaptive_lease_time_threshold",
+        default_label=_("Off"),
+        label=hinted(
+            _("Adaptive Lease Time Threshold"),
+            _("Above this share of a subnet's pool addresses in use, new clients get the min valid lifetime."),
+        ),
+    )
     renew_timer = SecondsAttr(
         "renew_timer", label=_("Renew Timer (T1)"), inherited_label=_("Not sent (client chooses)")
     )

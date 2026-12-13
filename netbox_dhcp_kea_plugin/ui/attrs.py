@@ -129,3 +129,11 @@ class DefaultedAttr(attrs.TextAttr):
     def __init__(self, *args, default_label, **kwargs):
         super().__init__(*args, **kwargs)
         self.placeholder = format_html('<span class="text-muted">{}</span>', default_label)
+
+
+class DefaultedChoiceAttr(attrs.ChoiceAttr):
+    """A choice with a stated default shown when it is blank, e.g. "Iterative (KEA default)"."""
+
+    def __init__(self, *args, default_label, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.placeholder = format_html('<span class="text-muted">{}</span>', default_label)

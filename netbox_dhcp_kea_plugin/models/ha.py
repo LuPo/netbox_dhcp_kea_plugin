@@ -7,6 +7,7 @@ from netbox.models import NetBoxModel
 
 from .common import credential_problems
 from .ddns import TSIGKey
+from .leases import adaptive_lease_supported
 from .servers import (
     HA_TLS_UNSUPPORTED,
     DHCPServer,
@@ -264,6 +265,11 @@ class DHCPHARelationship(NetBoxModel):
                     f"which {', '.join(unauthenticated)} would have. Set a control socket user on each first."
                 )
 
+        if self.pk and not errors.get("kea_version"):
+            problem = self._adaptive_lease_version_problem()
+            if problem:
+                errors["kea_version"] = problem
+
         # A member checks the proxy's needs only when it is saved, so turning the proxy on checks them all.
         # Once it is on, the detail page lists what a member lacks (configuration_errors), and the
         # relationship's other fields stay editable.
@@ -274,6 +280,24 @@ class DHCPHARelationship(NetBoxModel):
 
         if errors:
             raise ValidationError(errors)
+
+    def _adaptive_lease_version_problem(self):
+        """A member checks its thresholds against the version when it is saved; a version changed here checks them all."""
+        if adaptive_lease_supported(self.effective_kea_version):
+            return None
+        users = set()
+        for server in self.servers.all():
+            if server.adaptive_lease_time_threshold is not None:
+                users.add(f"server {server.name}")
+            for subnet in server.get_effective_subnet_items():
+                if subnet.adaptive_lease_time_threshold is not None:
+                    users.add(f"subnet {subnet}")
+        if not users:
+            return None
+        return (
+            f"Kea {self.effective_kea_version} refuses adaptive lease times, which {', '.join(sorted(users))} "
+            "set. Adaptive lease times need Kea 3.1.1 or later; clear the threshold first."
+        )
 
     def _proxy_was_enabled(self):
         return type(self).objects.filter(pk=self.pk, ha_proxy_enabled=True).exists()

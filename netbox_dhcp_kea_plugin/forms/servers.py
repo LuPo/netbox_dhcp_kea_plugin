@@ -129,6 +129,8 @@ class DHCPServerForm(NetBoxModelForm):
             FieldSet("option_data", "client_classes", name="DHCP Configuration"),
             FieldSet(
                 InlineFields("valid_lifetime", "max_valid_lifetime", label="Lifetime"),
+                "min_valid_lifetime",
+                InlineFields("allocator", "adaptive_lease_time_threshold", label="Adaptive Lease Times"),
                 InlineFields("renew_timer", "rebind_timer", label="Timers (T1 / T2)"),
                 "decline_probation_period",
                 name="Lease Handling",
@@ -220,6 +222,9 @@ class DHCPServerForm(NetBoxModelForm):
             "ha_egress_base_port",
             "valid_lifetime",
             "max_valid_lifetime",
+            "min_valid_lifetime",
+            "allocator",
+            "adaptive_lease_time_threshold",
             "renew_timer",
             "rebind_timer",
             "decline_probation_period",

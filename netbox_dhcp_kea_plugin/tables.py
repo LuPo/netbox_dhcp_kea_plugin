@@ -230,6 +230,8 @@ class DHCPServerTable(NetBoxTable):
     log_to_file = BooleanColumn(verbose_name="Log to File")
     log_to_stdout = BooleanColumn(verbose_name="Log to Stdout")
     log_severity = ChoiceFieldColumn(verbose_name="Log Severity")
+    allocator = ChoiceFieldColumn(verbose_name="Allocator")
+    adaptive_lease_time_threshold = tables.Column(verbose_name="Adaptive Lease Threshold")
 
     pki_fqdn = tables.Column(verbose_name="PKI FQDN")
 
@@ -258,6 +260,8 @@ class DHCPServerTable(NetBoxTable):
             "log_to_file",
             "log_to_stdout",
             "log_severity",
+            "allocator",
+            "adaptive_lease_time_threshold",
             "actions",
         )
         default_columns = ("name", "description", "ip_address", "status", "ha_relationship", "ha_role")
@@ -300,6 +304,9 @@ class SubnetTable(NetBoxTable):
     server = tables.Column(linkify=True)
     valid_lifetime = tables.Column(verbose_name="Valid Lifetime")
     max_lifetime = tables.Column(verbose_name="Max Lifetime")
+    min_valid_lifetime = tables.Column(verbose_name="Min Lifetime")
+    allocator = ChoiceFieldColumn(verbose_name="Allocator")
+    adaptive_lease_time_threshold = tables.Column(verbose_name="Adaptive Lease Threshold")
     pool_count = tables.Column(verbose_name="Pools", accessor="pool_count", orderable=True)
     option_data_count = tables.Column(verbose_name="Options", accessor="option_data__count", orderable=False)
     actions = tables.TemplateColumn(
@@ -336,6 +343,9 @@ class SubnetTable(NetBoxTable):
             "server",
             "valid_lifetime",
             "max_lifetime",
+            "min_valid_lifetime",
+            "allocator",
+            "adaptive_lease_time_threshold",
             "pool_count",
             "option_data_count",
             "reservations_global",

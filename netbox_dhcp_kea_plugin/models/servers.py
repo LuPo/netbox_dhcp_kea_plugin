@@ -33,6 +33,13 @@ from .defaults import (
     get_default_server_valid_lifetime,
 )
 from .hooks import join_library_path
+from .leases import (
+    ALLOCATOR_CHOICES,
+    THRESHOLD_VALIDATORS,
+    lifetime_problems,
+    render_lease_keys,
+    threshold_problem,
+)
 from .loggers import KeaLoggersModel
 
 # A class a test expression refers to: member('name')
@@ -267,6 +274,37 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
         default=get_default_server_max_valid_lifetime,
         verbose_name="Max valid lifetime",
         help_text="Upper bound KEA will honour when a client requests a specific lease time.",
+    )
+    min_valid_lifetime = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Min valid lifetime",
+        help_text=(
+            "Lower bound for a client that asks for a shorter lease, and the lease a new client of a busy "
+            "pool gets with adaptive lease times. Leave blank for KEA's default, the valid lifetime."
+        ),
+    )
+    allocator = models.CharField(
+        max_length=20,
+        blank=True,
+        choices=ALLOCATOR_CHOICES,
+        verbose_name="Allocator",
+        help_text=(
+            "How KEA picks a free address. Leave blank for KEA's default, iterative. Adaptive lease "
+            "times need the free lease queue (flq)."
+        ),
+    )
+    adaptive_lease_time_threshold = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=THRESHOLD_VALIDATORS,
+        verbose_name="Adaptive lease time threshold",
+        help_text=(
+            "Share of a subnet's pool addresses in use, above 0 up to 1, above which new clients get the "
+            "min valid lifetime. Needs KEA 3.1.1 or later and the flq allocator. Leave blank for off."
+        ),
     )
     renew_timer = models.PositiveIntegerField(
         null=True,
@@ -758,6 +796,9 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
             raise ValidationError(logging_problems)
 
         validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
+        lease_problems = self.lease_problems()
+        if lease_problems:
+            raise ValidationError(lease_problems)
         validate_user_context(self.ddns_user_context, "ddns_user_context")
         self._validate_ddns_sender()
 
@@ -814,6 +855,41 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
 
         self._validate_ha_change_keeps_objects_served()
         self._validate_kea_version_in_ha()
+
+    def lease_problems(self):
+        """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
+
+        Covers the subnets this server serves too: a subnet takes the server's
+        min valid lifetime and allocator where its own are blank, and runs the
+        server's Kea version.
+        """
+        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_valid_lifetime)
+        problem = threshold_problem(self.adaptive_lease_time_threshold, self.allocator, self.effective_kea_version)
+        if problem:
+            errors.setdefault("adaptive_lease_time_threshold", problem[1])
+        if self.pk is None:
+            return errors
+
+        for subnet in self.get_effective_subnet_items():
+            if (
+                subnet.min_valid_lifetime is None
+                and self.min_valid_lifetime is not None
+                and self.min_valid_lifetime > subnet.valid_lifetime
+            ):
+                errors.setdefault(
+                    "min_valid_lifetime",
+                    f"Subnet {subnet} has a valid lifetime of {subnet.valid_lifetime}, below this minimum, "
+                    "which it takes as it sets none of its own. KEA would refuse the configuration.",
+                )
+            problem = threshold_problem(
+                subnet.adaptive_lease_time_threshold,
+                subnet.allocator or self.allocator,
+                self.effective_kea_version,
+            )
+            if problem:
+                cause, message = problem
+                errors.setdefault(cause, f"Subnet {subnet}: {message}")
+        return errors
 
     def _validate_ctrl_socket_auth(self):
         """Validate the control socket credentials, and require them where Kea does.
@@ -1579,6 +1655,13 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
 
         # Omitted rather than defaulted, so the rendered config does not assert a
         # value the operator never chose.
+        render_lease_keys(
+            dhcp4,
+            self.min_valid_lifetime,
+            self.allocator,
+            self.adaptive_lease_time_threshold,
+            self.effective_kea_version,
+        )
         if self.decline_probation_period is not None:
             dhcp4["decline-probation-period"] = self.decline_probation_period
         if self.renew_timer is not None:
