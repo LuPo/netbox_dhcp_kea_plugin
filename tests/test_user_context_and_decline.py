@@ -220,7 +220,8 @@ class TestNewFieldsRenderOnDetailPages:
         response = self._get(client, admin_user, "dhcpserver", server.pk)
 
         assert b"120 seconds" in response.content
-        assert b"KEA default" not in response.content
+        # Other blank fields on the page name their own KEA defaults
+        assert b"86400 seconds (KEA default)" not in response.content
 
 
 @pytest.mark.django_db
