@@ -28,12 +28,21 @@ LOG_SEVERITY_CHOICES = (
 # Kea's own range for debuglevel
 MAX_LOG_DEBUGLEVEL = 99
 
+# The settings' defaults, also used when a configuration leaves them out
+DEFAULT_LOG_DIR = "/var/log/kea"
+DEFAULT_LOG_MAXSIZE = 20 * 1024 * 1024
+DEFAULT_LOG_MAXVER = 5
+
+
+def _setting(name, default):
+    from netbox.plugins.utils import get_plugin_config
+
+    return get_plugin_config("netbox_dhcp_kea_plugin", name, default)
+
 
 def log_dir():
     """The directory Kea writes its log files in."""
-    from netbox.plugins.utils import get_plugin_config
-
-    return get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_dir")
+    return _setting("kea_log_dir", DEFAULT_LOG_DIR)
 
 
 def log_file_path(logger_name):
@@ -109,15 +118,13 @@ class KeaLoggersModel(models.Model):
 
     def kea_loggers(self):
         """The ``loggers`` list, or None when neither output is on."""
-        from netbox.plugins.utils import get_plugin_config
-
         outputs = []
         if self.log_to_file:
             outputs.append(
                 {
                     "output": self.log_file,
-                    "maxsize": get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_maxsize"),
-                    "maxver": get_plugin_config("netbox_dhcp_kea_plugin", "kea_log_maxver"),
+                    "maxsize": _setting("kea_log_maxsize", DEFAULT_LOG_MAXSIZE),
+                    "maxver": _setting("kea_log_maxver", DEFAULT_LOG_MAXVER),
                     "flush": True,
                 }
             )

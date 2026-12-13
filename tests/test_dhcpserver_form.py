@@ -23,6 +23,10 @@ def _form_data(server, **overrides):
         # Required on the form since the global lifetimes became editable
         "valid_lifetime": server.valid_lifetime,
         "max_valid_lifetime": server.max_valid_lifetime,
+        "log_to_file": server.log_to_file,
+        "log_to_stdout": server.log_to_stdout,
+        "log_severity": server.log_severity,
+        "log_debuglevel": server.log_debuglevel,
     }
     data.update(overrides)
     return data
