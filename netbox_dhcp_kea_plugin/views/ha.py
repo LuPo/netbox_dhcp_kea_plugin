@@ -29,11 +29,10 @@ class DHCPHARelationshipView(generic.ObjectView):
             ui_panels.HATimingPanel(),
             ui_panels.HAProxyPanel(),
             ui_panels.HAAuthenticationPanel(),
-            ui_panels.ConditionalPanel(ui_panels.HADDNSPanel(), ui_panels.ddns_enabled),
-            TagsPanel(),
         ],
         right_panels=[
             ui_panels.HAMultiThreadingPanel(),
+            ui_panels.ConditionalPanel(ui_panels.HADDNSPanel(), ui_panels.ddns_enabled),
             ContextTablePanel(
                 "servers_table",
                 title=hinted(
@@ -49,6 +48,7 @@ class DHCPHARelationshipView(generic.ObjectView):
                 ],
             ),
             CustomFieldsPanel(),
+            TagsPanel(),
         ],
     )
 
