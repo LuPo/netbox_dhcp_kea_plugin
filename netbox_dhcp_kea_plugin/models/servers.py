@@ -33,6 +33,7 @@ from .defaults import (
     get_default_server_valid_lifetime,
 )
 from .hooks import join_library_path
+from .loggers import KeaLoggersModel
 
 # A class a test expression refers to: member('name')
 _MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
@@ -100,8 +101,10 @@ def order_client_classes(classes):
     return ordered
 
 
-class DHCPServer(NetBoxModel):
+class DHCPServer(KeaLoggersModel, NetBoxModel):
     """ISC KEA DHCP Server instance"""
+
+    KEA_LOGGER_NAME = "kea-dhcp4"
 
     HA_ROLE_CHOICES = (
         ("primary", "Primary"),
@@ -749,6 +752,10 @@ class DHCPServer(NetBoxModel):
                 )
 
         self._validate_ctrl_socket_auth()
+
+        logging_problems = self.logging_problems()
+        if logging_problems:
+            raise ValidationError(logging_problems)
 
         validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
         validate_user_context(self.ddns_user_context, "ddns_user_context")
@@ -1583,6 +1590,10 @@ class DHCPServer(NetBoxModel):
         control_sockets = self.get_control_sockets()
         if control_sockets:
             dhcp4["control-sockets"] = control_sockets
+
+        loggers = self.kea_loggers()
+        if loggers:
+            dhcp4["loggers"] = loggers
 
         # Use effective methods that respect HA configuration
         effective_subnet_items = self.get_effective_subnet_items()

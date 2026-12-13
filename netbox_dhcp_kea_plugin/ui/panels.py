@@ -846,6 +846,21 @@ class D2NCRPanel(AttributesPanel):
     hook_groups = attrs.RelatedObjectListAttr("hook_groups", linkify=True)
 
 
+class LoggingPanel(AttributesPanel):
+    """How a DHCP server or D2 daemon logs: the rendered ``loggers`` section."""
+
+    title = _("Logging")
+    hide_when = {
+        "log_severity": lambda obj: not obj.logs_rendered,
+        "log_debuglevel": lambda obj: not obj.logs_rendered or obj.log_severity != "DEBUG",
+    }
+
+    log_file = DefaultedAttr("log_file", label=_("Log File"), default_label=_("Off"), style="font-monospace")
+    log_to_stdout = attrs.BooleanAttr("log_to_stdout", label=_("Log to Stdout"))
+    log_severity = attrs.ChoiceAttr("log_severity", label=_("Severity"))
+    log_debuglevel = attrs.NumericAttr("log_debuglevel", label=_("Debug Level"))
+
+
 class DDNSDomainPanel(AttributesPanel):
     title = _("DDNS Domain")
 

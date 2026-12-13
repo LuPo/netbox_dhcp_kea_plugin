@@ -88,7 +88,12 @@ class D2DaemonView(generic.ObjectView):
         ),
         layout.Row(
             layout.Column(ui_panels.D2DaemonPanel(), TagsPanel(), PluginContentPanel("left_page")),
-            layout.Column(ui_panels.D2NCRPanel(), CustomFieldsPanel(), PluginContentPanel("right_page")),
+            layout.Column(
+                ui_panels.D2NCRPanel(),
+                ui_panels.LoggingPanel(),
+                CustomFieldsPanel(),
+                PluginContentPanel("right_page"),
+            ),
         ),
         layout.Row(layout.Column(PluginContentPanel("full_width_page"))),
     )

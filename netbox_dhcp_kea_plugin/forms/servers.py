@@ -33,7 +33,8 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
-from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input
+from ..models.loggers import LOG_SEVERITY_CHOICES
+from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input, log_import_fields
 
 
 class DHCPServerForm(NetBoxModelForm):
@@ -148,6 +149,11 @@ class DHCPServerForm(NetBoxModelForm):
             ),
             FieldSet("stork_agent_group", "stork_proxy_enabled", name="Stork Monitoring"),
             FieldSet(
+                InlineFields("log_to_file", "log_to_stdout", label="Outputs"),
+                InlineFields("log_severity", "log_debuglevel", label="Severity"),
+                name="Logging",
+            ),
+            FieldSet(
                 "ddns_enable_updates",
                 "d2_daemon",
                 "ddns_policy",
@@ -220,6 +226,10 @@ class DHCPServerForm(NetBoxModelForm):
             "pki_fqdn",
             "ctrl_socket_proxy_enabled",
             "stork_proxy_enabled",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
+            "log_debuglevel",
             "tags",
         )
         widgets = {
@@ -492,6 +502,8 @@ class DHCPServerFilterForm(NetBoxModelFilterSetForm):
 
 
 class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    log_severity, log_debuglevel = log_import_fields()
+
     # The export writes the password only for a user who may see it
     export_secrets = {"ctrl_socket_auth_password": "netbox_dhcp_kea_plugin.view_secret_dhcpserver"}
 
@@ -585,6 +597,10 @@ class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "ctrl_socket_auth_password",
             "ctrl_socket_auth_password_backend",
             "ctrl_socket_auth_password_ref",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
+            "log_debuglevel",
             "tags",
         )
 
@@ -619,6 +635,12 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
     reservations_global = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     reservations_in_subnet = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     reservations_out_of_pool = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
+    log_to_file = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
+    log_to_stdout = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
+    log_severity = forms.ChoiceField(
+        choices=[("", "---------")] + list(LOG_SEVERITY_CHOICES), required=False, label="Log severity"
+    )
+    log_debuglevel = forms.IntegerField(required=False, min_value=0, max_value=99, label="Log debug level")
 
     model = DHCPServer
     fieldsets = (
@@ -645,6 +667,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
             "reservations_out_of_pool",
             name="Reservations",
         ),
+        FieldSet("log_to_file", "log_to_stdout", "log_severity", "log_debuglevel", name="Logging"),
     )
     nullable_fields = ("description", "kea_version", "service_template", "ha_relationship", "stork_agent_group")
 

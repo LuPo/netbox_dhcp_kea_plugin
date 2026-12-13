@@ -32,7 +32,7 @@ from ..models import (
     SubnetPool,
     TSIGKey,
 )
-from .common import _secret_password_input
+from .common import ImportModelDefaultsMixin, _secret_password_input, log_import_fields
 
 try:
     from netbox_dns.models import Zone as _DNSZone
@@ -137,6 +137,11 @@ class D2DaemonForm(NetBoxModelForm):
         ),
         FieldSet("ncr_protocol", "ncr_format", "dns_server_timeout", name="NCR Transport"),
         FieldSet("control_socket_path", name="Control Socket"),
+        FieldSet(
+            InlineFields("log_to_file", "log_to_stdout", label="Outputs"),
+            InlineFields("log_severity", "log_debuglevel", label="Severity"),
+            name="Logging",
+        ),
     )
 
     class Meta:
@@ -151,6 +156,10 @@ class D2DaemonForm(NetBoxModelForm):
             "ncr_format",
             "dns_server_timeout",
             "control_socket_path",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
+            "log_debuglevel",
             "tags",
         )
         widgets = {
@@ -180,7 +189,9 @@ class D2DaemonFilterForm(NetBoxModelFilterSetForm):
     ip_address = DynamicModelChoiceField(queryset=IPAddress.objects.all(), required=False)
 
 
-class D2DaemonImportForm(NetBoxModelImportForm):
+class D2DaemonImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    log_severity, log_debuglevel = log_import_fields()
+
     ip_address = CSVModelChoiceField(
         queryset=IPAddress.objects.all(),
         to_field_name="address",
@@ -199,6 +210,10 @@ class D2DaemonImportForm(NetBoxModelImportForm):
             "ncr_format",
             "dns_server_timeout",
             "control_socket_path",
+            "log_to_file",
+            "log_to_stdout",
+            "log_severity",
+            "log_debuglevel",
         )
 
 

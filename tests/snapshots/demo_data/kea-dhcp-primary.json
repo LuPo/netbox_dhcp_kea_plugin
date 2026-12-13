@@ -28,6 +28,23 @@
         }
       }
     ],
+    "loggers": [
+      {
+        "name": "kea-dhcp4",
+        "severity": "INFO",
+        "output-options": [
+          {
+            "output": "/var/log/kea/kea-dhcp4.log",
+            "maxsize": 20971520,
+            "maxver": 5,
+            "flush": true
+          },
+          {
+            "output": "stdout"
+          }
+        ]
+      }
+    ],
     "option-data": [
       {
         "space": "dhcp4",
@@ -683,6 +700,23 @@
     "port": 53001,
     "ncr-protocol": "UDP",
     "ncr-format": "JSON",
+    "loggers": [
+      {
+        "name": "kea-dhcp-ddns",
+        "severity": "INFO",
+        "output-options": [
+          {
+            "output": "/var/log/kea/kea-dhcp-ddns.log",
+            "maxsize": 20971520,
+            "maxver": 5,
+            "flush": true
+          },
+          {
+            "output": "stdout"
+          }
+        ]
+      }
+    ],
     "tsig-keys": [
       {
         "name": "demo-ddns-key.",
