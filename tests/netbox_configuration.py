@@ -51,6 +51,12 @@ REDIS = {
 # Test-only; NetBox requires at least 50 characters.
 SECRET_KEY = "test-only-secret-key-not-used-anywhere-real-0123456789abcdef"
 
+# Test-only, as in NetBox's own configuration_testing.py. Without it NetBox
+# warns that v2 API tokens cannot be used.
+API_TOKEN_PEPPERS = {
+    1: "TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE",
+}
+
 # Only what the suite imports: netbox_dns backs the DNS integration and DDNS.
 PLUGINS = [
     "netbox_dns",
