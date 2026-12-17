@@ -248,7 +248,7 @@ class DHCPServerOptionDataView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return parent.option_data.restrict(request.user, "view").select_related("definition", "vendor_option_space")
+        return models.OptionData.for_lists().filter(dhcp_servers=parent).restrict(request.user, "view")
 
 
 @register_model_view(models.DHCPServer, name="client_classes", path="client-classes")

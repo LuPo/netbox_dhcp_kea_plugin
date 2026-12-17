@@ -232,7 +232,7 @@ class OptionDataView(generic.ObjectView):
 @register_model_view(models.OptionData, "list", path="", detail=False)
 class OptionDataListView(ImportReadyExportMixin, generic.ObjectListView):
     import_form = forms.OptionDataImportForm
-    queryset = models.OptionData.objects.select_related("definition", "vendor_option_space")
+    queryset = models.OptionData.for_lists()
     table = tables.OptionDataTable
     filterset = filtersets.OptionDataFilterSet
     filterset_form = forms.OptionDataFilterForm

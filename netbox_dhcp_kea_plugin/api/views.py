@@ -131,7 +131,7 @@ class OptionDefinitionViewSet(NetBoxModelViewSet):
 
 
 class OptionDataViewSet(NetBoxModelViewSet):
-    queryset = OptionData.objects.select_related("definition", "vendor_option_space")
+    queryset = OptionData.for_lists()
     serializer_class = OptionDataSerializer
     filterset_class = filtersets.OptionDataFilterSet
 
@@ -237,7 +237,7 @@ class SubnetViewSet(NetBoxModelViewSet):
 
 
 class SubnetPoolViewSet(NetBoxModelViewSet):
-    queryset = SubnetPool.objects.select_related("subnet", "ip_range", "client_class").prefetch_related(
+    queryset = SubnetPool.objects.select_related("subnet__prefix", "ip_range", "client_class").prefetch_related(
         "evaluate_additional_classes", "option_data"
     )
     serializer_class = SubnetPoolSerializer
@@ -245,7 +245,7 @@ class SubnetPoolViewSet(NetBoxModelViewSet):
 
 
 class StaticReservationViewSet(NetBoxModelViewSet):
-    queryset = StaticReservation.objects.select_related("subnet", "ip_address", "mac_address")
+    queryset = StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address")
     serializer_class = StaticReservationSerializer
     filterset_class = filtersets.StaticReservationFilterSet
 

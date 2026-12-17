@@ -903,6 +903,44 @@ class Subnet(NetBoxModel):
             key=lambda entry: int(netaddr.IPAddress(entry[0]["ip-address"])),
         )
 
+    def reservation_count(self):
+        """How many reservations get_reservations() gives, counted in the database.
+
+        The same rule as _get_derived_reservations(), without loading an address,
+        an interface or a host: the primary or out-of-band address of the device or
+        VM its interface belongs to, and the static reservations, one per address.
+        """
+        import netaddr
+        from dcim.models import Interface
+        from virtualization.models import VMInterface
+
+        if self.pk is None:
+            return 0
+        addresses = list(self.static_reservations.values_list("ip_address__address", flat=True))
+        if self.auto_reservations:
+            # Addresses in the prefix are of its family, and a host's primary IP is one per family
+            family = netaddr.IPNetwork(str(self.prefix.prefix)).version
+            primary = "primary_ip4" if family == 4 else "primary_ip6"
+            address = models.OuterRef("pk")
+            interface = Interface.objects.filter(pk=models.OuterRef("assigned_object_id")).filter(
+                models.Q(**{f"device__{primary}": address}) | models.Q(device__oob_ip=address)
+            )
+            vm_interface = VMInterface.objects.filter(
+                pk=models.OuterRef("assigned_object_id"), **{f"virtual_machine__{primary}": address}
+            )
+            derived = (
+                self.prefix.get_child_ips()
+                .alias(_on_device=models.Exists(interface), _on_vm=models.Exists(vm_interface))
+                .filter(
+                    models.Q(assigned_object_type=ContentType.objects.get_for_model(Interface), _on_device=True)
+                    | models.Q(assigned_object_type=ContentType.objects.get_for_model(VMInterface), _on_vm=True)
+                )
+            )
+            addresses.extend(derived.values_list("address", flat=True))
+        # A static reservation and a host on one address are one reservation. By host
+        # address: two addresses in one network compare equal as networks.
+        return len({str(address.ip) for address in addresses})
+
     def global_reservation_entries(self):
         """The reservations this subnet gives Dhcp4.reservations, with their metadata, before any is left out.
 

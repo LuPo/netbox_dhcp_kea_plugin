@@ -611,6 +611,20 @@ class OptionData(NetBoxModel):
             "vendor_option_space", "definition", "definition__vendor_option_space"
         ).prefetch_related("ip_sources__ip_source")
 
+    @classmethod
+    def for_lists(cls):
+        """Option data with what a row of its table and of the REST API reads.
+
+        That is what rendering reads, since both show the data Kea gets, the
+        manufacturer a vendor option space is named with, and the content type the
+        API gives for each IP source.
+        """
+        return (
+            cls.for_config()
+            .select_related("vendor_option_space__manufacturer")
+            .prefetch_related("ip_sources__content_type")
+        )
+
     def kea_data(self):
         """The data Kea gets: assembled from the record fields and IP sources when the option has them."""
         # In ordinal order, the model's own. all() reads what for_config() loaded; order_by() would query again.

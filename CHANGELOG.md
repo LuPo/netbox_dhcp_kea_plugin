@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed — lists and a subnet's pages no longer query for every row or load every host
+- **The option data list,** which the pages of servers, subnets, pools and client classes embed too, looked up each row's IP sources, their addresses and its vendor space's manufacturer one by one. They are loaded for the page together: a list of 71 options went from 208 queries to 48. The REST API's option data list is loaded the same way.
+- **The pool and static reservation lists,** in the UI and the REST API, looked up each row's prefix to name its subnet. The prefix now comes with the row.
+- **Every page of a subnet,** its changelog and journal included, derived all its reservations to show their number on the *Reservations* tab: every address in the prefix with its interface and its device or VM. The number is now counted in the database. The *Reservations* tab itself loaded them three times, and loads them once.
+
 ### Changed — client classes render from the options already loaded
 A server's render loads every class's options together, but each class then asked the database again: whether it has option 43 or option 125 data, for its vendor spaces and their definitions, and for its options in order. That was about six queries per class, and one more for every vendor space's definitions. The classes now read what the render loaded, so more classes cost no more queries. A client class's page, which shows the class's entry twice, loads its options once: a class with five options went from 43 queries to 24. The rendered configuration is the same, except that two options of one class with the same code now always come in the same order.
 
