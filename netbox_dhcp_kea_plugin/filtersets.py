@@ -238,6 +238,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
     reservations_in_subnet = django_filters.BooleanFilter(label="Reservations In-Subnet")
     reservations_out_of_pool = django_filters.BooleanFilter(label="Reservations Out-of-Pool")
     reservations_only = django_filters.BooleanFilter(label="Reservations Only")
+    auto_reservations = django_filters.BooleanFilter(label="Auto Reservations")
 
     class Meta:
         model = Subnet
@@ -250,6 +251,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
             "reservations_in_subnet",
             "reservations_out_of_pool",
             "reservations_only",
+            "auto_reservations",
             "allocator",
         ]
 

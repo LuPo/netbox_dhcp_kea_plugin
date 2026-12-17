@@ -147,6 +147,7 @@ class ClientClassType(NetBoxObjectType):
         "reservations_in_subnet",
         "reservations_out_of_pool",
         "reservations_only",
+        "auto_reservations",
     ],
     filters=SubnetFilter,
     pagination=True,

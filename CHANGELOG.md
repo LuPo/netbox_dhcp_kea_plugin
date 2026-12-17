@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — a subnet's Auto Reservations could only be read and set on its edit form
+The setting decides whether the addresses of devices and VMs in the subnet's prefix are rendered as reservations, but it was missing everywhere except the edit form. `auto_reservations` is now in the REST API, where it is also a filter, in GraphQL, and in the CSV import and its *All Data* export. The subnet's page shows it under *Reservation Mode*, and the list has an *Auto Res.* column to add.
+
+Two more fields were missing from the REST API. A static reservation's `last_synced` can be read and set, so a sync source can record its runs. An option data's `record_manual_fields` is returned read-only: the fields of a record option are set on the edit form. A test now fails when a model field is in no serializer.
+
 ### Added — an option data's page shows where it is used
 The page had one tab, *Client Classes*, although option data is also assigned to DHCP servers as a global option, to subnets and to pools. To see where a value was used before changing or deleting it, each of those had to be opened. The page now has the tabs *DHCP Servers*, *Subnets* and *Pools* as well, each with a count and the list's filters, listing the objects the user may view.
 

@@ -230,7 +230,7 @@ The plugin auto-discovers reservations from NetBox IP address assignments:
 - **MAC address validation** — Only reservations carrying a `hw-address` (MAC on the interface) are included in the emitted Kea configuration. Kea requires either `hw-address` or `duid` on every reservation and will refuse to load any reservation where neither is set.
 - **UI warnings** — The reservations tab highlights entries without a MAC in yellow with an explanatory note (they will be excluded from the generated config).
 - **FHRP filtering** — FHRP group addresses are automatically excluded.
-- **Per-subnet toggle** — the subnet's **Auto Reservations** flag (default **on**) controls whether derived reservations are merged in. Turn it off to emit *only* the subnet's explicit Static Reservations.
+- **Per-subnet toggle** — the subnet's **Auto Reservations** flag (default **on**) controls whether derived reservations are merged in. Turn it off to emit *only* the subnet's explicit Static Reservations. It is `auto_reservations` in the REST API (where it is also a filter), in GraphQL and in the CSV import, and the subnet's page and list show it.
 
 ### Static reservations
 
