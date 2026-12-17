@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — an option data's page shows where it is used
+The page had one tab, *Client Classes*, although option data is also assigned to DHCP servers as a global option, to subnets and to pools. To see where a value was used before changing or deleting it, each of those had to be opened. The page now has the tabs *DHCP Servers*, *Subnets* and *Pools* as well, each with a count and the list's filters, listing the objects the user may view.
+
 ### Fixed — adding DDNS domains for several zones changed the domains some already had
 The *Add* form of DDNS domains takes several zones. A zone after the first that already had a domain in the chosen scope was not refused: the form replaced that domain's TSIG key, user context, *Always include* and tags with its own. A user with only the `add` permission could change existing domains that way, and a form without a key took the key off them. The form now refuses every zone that has a domain in the scope and names it.
 

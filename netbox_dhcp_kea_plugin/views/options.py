@@ -263,6 +263,71 @@ class OptionDataImportView(generic.BulkImportView):
     model_form = forms.OptionDataImportForm
 
 
+# Where an option data is used: one tab for each kind of object it can be assigned to,
+# in the order the configuration nests them.
+@register_model_view(models.OptionData, name="dhcp_servers", path="dhcp-servers")
+class OptionDataServersView(generic.ObjectChildrenView):
+    """The DHCP servers that send this option data as a global option."""
+
+    queryset = models.OptionData.objects.all()
+    child_model = models.DHCPServer
+    table = tables.DHCPServerTable
+    filterset = filtersets.DHCPServerFilterSet
+    filterset_form = forms.DHCPServerFilterForm
+    tab = ViewTab(
+        label=_("DHCP Servers"),
+        badge=lambda option: option.dhcp_servers.count(),
+        permission="netbox_dhcp_kea_plugin.view_optiondata",
+        weight=500,
+    )
+
+    def get_children(self, request, parent):
+        return parent.dhcp_servers.restrict(request.user, "view")
+
+
+@register_model_view(models.OptionData, name="subnets", path="subnets")
+class OptionDataSubnetsView(generic.ObjectChildrenView):
+    queryset = models.OptionData.objects.all()
+    child_model = models.Subnet
+    table = tables.SubnetTable
+    filterset = filtersets.SubnetFilterSet
+    filterset_form = forms.SubnetFilterForm
+    tab = ViewTab(
+        label=_("Subnets"),
+        badge=lambda option: option.subnet_items.count(),
+        permission="netbox_dhcp_kea_plugin.view_optiondata",
+        weight=510,
+    )
+
+    def get_children(self, request, parent):
+        return (
+            parent.subnet_items.restrict(request.user, "view")
+            .select_related("prefix", "server")
+            .annotate(pool_count=Count("subnet_pools"))
+        )
+
+
+@register_model_view(models.OptionData, name="pools", path="pools")
+class OptionDataPoolsView(generic.ObjectChildrenView):
+    queryset = models.OptionData.objects.all()
+    child_model = models.SubnetPool
+    table = tables.SubnetPoolTable
+    filterset = filtersets.SubnetPoolFilterSet
+    filterset_form = forms.SubnetPoolFilterForm
+    tab = ViewTab(
+        label=_("Pools"),
+        badge=lambda option: option.pool_configs.count(),
+        permission="netbox_dhcp_kea_plugin.view_optiondata",
+        weight=520,
+    )
+
+    def get_children(self, request, parent):
+        # A pool's name starts with its subnet, which prints its prefix
+        return parent.pool_configs.restrict(request.user, "view").select_related(
+            "subnet__prefix", "ip_range", "client_class"
+        )
+
+
 @register_model_view(models.OptionData, name="client_classes", path="client-classes")
 class OptionDataClientClassesView(generic.ObjectChildrenView):
     queryset = models.OptionData.objects.all()
@@ -274,6 +339,7 @@ class OptionDataClientClassesView(generic.ObjectChildrenView):
         label=_("Client Classes"),
         badge=lambda option: option.client_classes.count(),
         permission="netbox_dhcp_kea_plugin.view_optiondata",
+        weight=530,
     )
 
     def get_children(self, request, parent):
