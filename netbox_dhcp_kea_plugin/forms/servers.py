@@ -310,7 +310,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
             self.initial["hook_groups"] = self.instance.hook_groups.all()
 
         # Hide option_data and client_classes fields if this is a non-primary HA server
-        if self.instance.pk and self.instance.ha_relationship and not self.instance.is_ha_primary():
+        if self.instance.pk and not self.instance.configures_itself():
             # Remove these fields from the form as they should only be managed on the primary
             if "option_data" in self.fields:
                 del self.fields["option_data"]
@@ -415,7 +415,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
         super()._post_clean()
         # NetBox saves the reverse many-to-many fields too. An HA standby takes its client
         # classes from the primary, so keep them off the standby: save() moves them there.
-        if not self.instance.is_ha_primary():
+        if not self.instance.configures_itself():
             self.instance._m2m_values.pop("client_classes", None)
             # Set here, not in save(): the edit view validates the submission again for its message
             if self.cleaned_data.get("client_classes") and self.instance.get_ha_primary():
@@ -449,7 +449,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
             # If this server is not primary in HA, redirect to primary
             actual_server = instance
             redirected = False
-            if instance.ha_relationship and not instance.is_ha_primary():
+            if not instance.configures_itself():
                 primary_server = instance.ha_relationship.servers.filter(ha_role="primary").first()
                 if primary_server:
                     actual_server = primary_server

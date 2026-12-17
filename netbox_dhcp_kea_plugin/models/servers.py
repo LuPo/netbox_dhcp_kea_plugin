@@ -1391,8 +1391,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                   evaluate_additional_classes, or any pool's client_class /
                   evaluate_additional_classes.
         """
-        # Skip validation for non-primary HA servers - they inherit configs from primary
-        if not self.is_ha_primary():
+        # Skip a member that the primary's objects configure: its own are not rendered
+        if not self.configures_itself():
             return []
 
         # Get all classes with only_in_additional_list=True assigned to this server
@@ -1440,7 +1440,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         Returns:
             list[Subnet]: Subnets with an unreachable restricting class.
         """
-        if not self.is_ha_primary():
+        if not self.configures_itself():
             return []
 
         unreachable = []
@@ -1468,7 +1468,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         Returns:
             list[SubnetPool]: Pools with an unreachable restricting class.
         """
-        if not self.is_ha_primary():
+        if not self.configures_itself():
             return []
 
         unreachable = []
@@ -1498,6 +1498,17 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         if not self.ha_relationship:
             return True  # Not in HA, treat as primary
         return self.ha_role == "primary"
+
+    def configures_itself(self):
+        """Whether this server's own subnets, client classes and global options configure it.
+
+        True outside HA and for the primary. In a relationship without a primary each
+        member renders its own objects (see get_effective_subnet_items()), so it is true
+        for every member then: its form keeps those fields and its checks run.
+        """
+        if not self.ha_relationship_id or self.ha_role == "primary":
+            return True
+        return not self.ha_relationship.servers.filter(ha_role="primary").exists()
 
     def get_effective_subnet_items(self):
         """Get subnets for this server, including from HA primary if applicable.

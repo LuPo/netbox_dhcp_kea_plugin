@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — a member of an HA relationship without a primary rendered objects nobody could edit
+In a relationship with a primary, every member is configured from the primary's subnets, client classes and global options. Without one, each member is configured from its own, but it was treated as a standby all the same: its edit form left out its global options and client classes, its *Subnets*, *Global Option Data* and *Global Client Classes* tabs were hidden, and the client class checks skipped it. What it rendered could be neither seen nor changed from its page.
+
+Such a member is now treated as a server outside HA, and its page no longer carries the *HA Standby* badge. Every member's page also lists what its relationship lacks for Kea, such as *Hot standby needs exactly one primary server; found 0.*: Kea 3.0 and 3.2 refuse an HA configuration without a primary in every mode.
+
 ### Fixed — turning `enable_ddns` off left Dhcp4 sending DDNS updates
 With `enable_ddns` off, the local D2's `DhcpDdns` and its TSIG key files were no longer rendered, but `Dhcp4` kept its `dhcp-ddns` block and the `ddns-*` keys of the server's, subnets' and pools' DDNS policies. kea-dhcp4 went on sending updates to a D2 nobody configured. Now none of it renders while the flag is off. The settings stay in the database and render again when it is turned back on.
 
