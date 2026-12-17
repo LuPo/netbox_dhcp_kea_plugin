@@ -12,6 +12,7 @@ from utilities.views import ViewTab, register_model_view
 from .. import filtersets, forms, models, tables
 from ..export import ImportReadyExportMixin
 from ..models import SubnetPool
+from ..models.subnets import load_reservation_addresses
 from ..ui import panels as ui_panels
 
 
@@ -110,8 +111,8 @@ class SubnetImportView(generic.BulkImportView):
 
 
 def get_reservation_count(obj):
-    """Calculate the number of DHCP reservations for a Subnet."""
-    return len(obj.get_reservations())
+    """The number of DHCP reservations for a Subnet, counted without deriving them: every page shows it."""
+    return obj.reservation_count()
 
 
 def get_pool_count(obj):
@@ -136,10 +137,11 @@ class SubnetPoolsView(generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         subnet = instance
-        pools = subnet.get_pools()
+        # The pools and the table of ranges are built from the same IP ranges
+        ip_ranges = subnet.pool_ip_ranges()
+        pools = subnet.get_pools(ip_ranges=ip_ranges)
 
-        # Get IP ranges and their SubnetPool configs
-        ip_ranges = subnet.prefix.get_child_ranges().filter(mark_utilized=False)
+        # The ranges' SubnetPool configs
         pool_configs = {
             sp.ip_range_id: sp
             for sp in SubnetPool.objects.filter(subnet=subnet, ip_range__in=ip_ranges)
@@ -165,7 +167,7 @@ class SubnetPoolsView(generic.ObjectView):
             )
 
         # Also include computed pools (from available IPs) that don't have IP ranges
-        has_ip_ranges = ip_ranges.exists()
+        has_ip_ranges = bool(ip_ranges)
 
         return {
             "pool_data": pool_data,
@@ -204,6 +206,8 @@ class SubnetReservationsView(generic.ObjectView):
     )
 
     def get_extra_context(self, request, instance):
+        # The list and its KEA entries are derived from the same addresses and hosts
+        load_reservation_addresses([instance])
         reservations = instance.get_reservations()
         return {
             "reservations": reservations,
@@ -216,9 +220,9 @@ class SubnetReservationsView(generic.ObjectView):
 # SubnetPool Views
 @register_model_view(models.SubnetPool)
 class SubnetPoolView(generic.ObjectView):
-    queryset = SubnetPool.objects.select_related("subnet", "ip_range", "client_class", "ddns_policy").prefetch_related(
-        "evaluate_additional_classes", "option_data"
-    )
+    queryset = SubnetPool.objects.select_related(
+        "subnet__prefix", "ip_range", "client_class", "ddns_policy"
+    ).prefetch_related("evaluate_additional_classes", "option_data")
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -247,7 +251,7 @@ class SubnetPoolView(generic.ObjectView):
 @register_model_view(models.SubnetPool, "list", path="", detail=False)
 class SubnetPoolListView(ImportReadyExportMixin, generic.ObjectListView):
     import_form = forms.SubnetPoolImportForm
-    queryset = SubnetPool.objects.select_related("subnet", "ip_range", "client_class")
+    queryset = SubnetPool.objects.select_related("subnet__prefix", "ip_range", "client_class")
     table = tables.SubnetPoolTable
     filterset = filtersets.SubnetPoolFilterSet
     filterset_form = forms.SubnetPoolFilterForm
@@ -283,7 +287,7 @@ class SubnetPoolImportView(generic.BulkImportView):
 
 @register_model_view(models.StaticReservation)
 class StaticReservationView(generic.ObjectView):
-    queryset = models.StaticReservation.objects.select_related("subnet", "ip_address", "mac_address")
+    queryset = models.StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address")
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -305,7 +309,7 @@ class StaticReservationView(generic.ObjectView):
 @register_model_view(models.StaticReservation, "list", path="", detail=False)
 class StaticReservationListView(ImportReadyExportMixin, generic.ObjectListView):
     import_form = forms.StaticReservationImportForm
-    queryset = models.StaticReservation.objects.select_related("subnet", "ip_address", "mac_address")
+    queryset = models.StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address")
     table = tables.StaticReservationTable
     filterset = filtersets.StaticReservationFilterSet
     filterset_form = forms.StaticReservationFilterForm
@@ -325,7 +329,7 @@ class StaticReservationDeleteView(generic.ObjectDeleteView):
 
 @register_model_view(models.StaticReservation, "bulk_delete", path="delete", detail=False)
 class StaticReservationBulkDeleteView(generic.BulkDeleteView):
-    queryset = models.StaticReservation.objects.select_related("subnet", "ip_address", "mac_address")
+    queryset = models.StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address")
     filterset = filtersets.StaticReservationFilterSet
     table = tables.StaticReservationTable
 

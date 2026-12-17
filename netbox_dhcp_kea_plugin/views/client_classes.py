@@ -17,7 +17,7 @@ from ..ui import panels as ui_panels
 # ClientClass Views
 @register_model_view(models.ClientClass)
 class ClientClassView(generic.ObjectView):
-    queryset = models.ClientClass.objects.prefetch_related("option_data")
+    queryset = models.ClientClass.objects.all()
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -185,4 +185,5 @@ class ClientClassPrefixesView(generic.ObjectChildrenView):
             .filter(Q(client_class=parent) | Q(evaluate_additional_classes=parent))
             .distinct()
             .select_related("prefix", "server")
+            .annotate(pool_count=Count("subnet_pools", distinct=True))
         )

@@ -537,8 +537,10 @@ class OptionData(NetBoxModel):
     def ascii_data(self):
         """Return hex data converted to ASCII, or resolved IP sources if linked."""
         # Resolve from IP sources if any are linked
-        if self.pk and self.ip_sources.exists():
-            resolved = [self._resolve_ip(src.ip_source) for src in self.ip_sources.order_by("ordinal")]
+        # In ordinal order, the model's own. all() reads what for_config() loaded.
+        ip_sources = list(self.ip_sources.all()) if self.pk else []
+        if ip_sources:
+            resolved = [self._resolve_ip(src.ip_source) for src in ip_sources]
             resolved_ips = [ip for ip in resolved if ip]
             if resolved_ips:
                 return ", ".join(resolved_ips)
@@ -605,7 +607,23 @@ class OptionData(NetBoxModel):
     @classmethod
     def for_config(cls):
         """Option data with what rendering reads from each: vendor option space, definition and IP sources."""
-        return cls.objects.select_related("vendor_option_space", "definition").prefetch_related("ip_sources__ip_source")
+        return cls.objects.select_related(
+            "vendor_option_space", "definition", "definition__vendor_option_space"
+        ).prefetch_related("ip_sources__ip_source")
+
+    @classmethod
+    def for_lists(cls):
+        """Option data with what a row of its table and of the REST API reads.
+
+        That is what rendering reads, since both show the data Kea gets, the
+        manufacturer a vendor option space is named with, and the content type the
+        API gives for each IP source.
+        """
+        return (
+            cls.for_config()
+            .select_related("vendor_option_space__manufacturer")
+            .prefetch_related("ip_sources__content_type")
+        )
 
     def kea_data(self):
         """The data Kea gets: assembled from the record fields and IP sources when the option has them."""
@@ -692,9 +710,9 @@ class OptionData(NetBoxModel):
                 break
             visited.add(current)
             # Look for A/AAAA records at this name
-            a_records = DNSRecord.objects.filter(fqdn=current, type__in=("A", "AAAA"))
-            if a_records.exists():
-                return [r.value for r in a_records]
+            addresses = list(DNSRecord.objects.filter(fqdn=current, type__in=("A", "AAAA")))
+            if addresses:
+                return [record.value for record in addresses]
             # Follow one more CNAME hop
             cname = DNSRecord.objects.filter(fqdn=current, type="CNAME").first()
             if cname is None:

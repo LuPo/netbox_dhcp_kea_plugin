@@ -385,6 +385,8 @@ class ClientClassKeaPanel(panels.ObjectPanel):
     def get_context(self, context):
         ctx = super().get_context(context)
         client_class = ctx["object"]
+        # Both previews read the same options
+        client_class.load_option_data()
         return {
             **ctx,
             "kea_config_hex": client_class.to_kea_json(ascii_format=False, indent=4),

@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Fixed — the Pools column was empty on the Subnets tabs
+The *Subnets* tab of a DHCP server, a client class and a DDNS policy showed a dash in the *Pools* column for every subnet. Only the main subnet list counted the pools. The tabs count them now.
+
+### Changed — the DHCP server REST list, pools over GraphQL and D2 rendering take fewer queries
+- **The DHCP server list of the REST API,** which a deployment's inventory reads, looked up each server's HA relationship and its members, its D2 daemon and DDNS policy, and each global option's definition and IP sources one by one. They are loaded for the page together: a list of 31 servers went from 115 queries to 49.
+- **A subnet's pools and out-of-pool addresses** read the prefix's IP ranges once where they read them twice, and no longer work out the available addresses of a subnet that has no room outside its pool anyway. The GraphQL fields `pools` and `available_out_of_pool_count` share the ranges when both are asked for: for 407 subnets the answer went from 2.8 seconds to 1.7. The subnet's *Pools* tab reads them once as well.
+- **A D2 configuration** read each domain's per-server overrides twice. They are loaded for all its domains in one query.
+- **An option whose data follows a CNAME record** takes one query per name, not two.
+
+What these return is the same.
+
+### Changed — lists and a subnet's pages no longer query for every row or load every host
+- **The option data list,** which the pages of servers, subnets, pools and client classes embed too, looked up each row's IP sources, their addresses and its vendor space's manufacturer one by one. They are loaded for the page together: a list of 71 options went from 208 queries to 48. The REST API's option data list is loaded the same way.
+- **The pool and static reservation lists,** in the UI and the REST API, looked up each row's prefix to name its subnet. The prefix now comes with the row.
+- **Every page of a subnet,** its changelog and journal included, derived all its reservations to show their number on the *Reservations* tab: every address in the prefix with its interface and its device or VM. The number is now counted in the database. The *Reservations* tab itself loaded them three times, and loads them once.
+
+### Changed — client classes render from the options already loaded
+A server's render loads every class's options together, but each class then asked the database again: whether it has option 43 or option 125 data, for its vendor spaces and their definitions, and for its options in order. That was about six queries per class, and one more for every vendor space's definitions. The classes now read what the render loaded, so more classes cost no more queries. A client class's page, which shows the class's entry twice, loads its options once: a class with five options went from 43 queries to 24. The rendered configuration is the same, except that two options of one class with the same code now always come in the same order.
+
+### Changed — NetBox's prefix API no longer pays a query per prefix for `dhcp_config`
+The plugin adds a `dhcp_config` field to NetBox's own prefix API. Each prefix in a list cost one query for its subnet, and more for the relay targets of an HA relationship, whether or not the caller used DHCP at all. A page's subnets, servers and HA members are now loaded together: on a NetBox with about 400 subnets, a page of 500 prefixes went from 736 queries and 1.4 seconds to 20 queries and 0.3 seconds. The field's values and its `view_subnet` check are the same.
+
 ## 1.0.1 (2026-12-17)
 
 Fixes found in a review of 1.0.0: secrets and permissions, the import, the API and the option data pages, and configurations Kea refused or ran otherwise than set. The server page and the rendering of a configuration are faster.

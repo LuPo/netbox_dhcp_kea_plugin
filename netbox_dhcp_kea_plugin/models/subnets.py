@@ -423,7 +423,15 @@ class Subnet(NetBoxModel):
             prefix = netaddr.IPNetwork(prefix)
         return str(prefix.network + self.routers_option_offset)
 
-    def get_pools(self):
+    def pool_ip_ranges(self):
+        """The prefix's IP ranges that are this subnet's pools: its child ranges not marked utilized.
+
+        The methods that compute from them take the list as ``ip_ranges``, so a
+        caller that needs several of them reads the ranges once.
+        """
+        return list(self.prefix.get_child_ranges().filter(mark_utilized=False))
+
+    def get_pools(self, ip_ranges=None):
         """Calculate DHCP pools based on NetBox IP ranges or available IPs.
 
         Returns an empty list when ``reservations_only`` is enabled, so KEA
@@ -454,8 +462,8 @@ class Subnet(NetBoxModel):
 
         pools = []
 
-        # Use prefix's built-in method to get child ranges
-        ip_ranges = list(self.prefix.get_child_ranges().filter(mark_utilized=False))
+        if ip_ranges is None:
+            ip_ranges = self.pool_ip_ranges()
 
         if ip_ranges:
             # The SubnetPool configs for these ranges, in one query unless a server's render loaded them
@@ -558,7 +566,7 @@ class Subnet(NetBoxModel):
 
         return pools
 
-    def get_out_of_pool_available_ips(self):
+    def get_out_of_pool_available_ips(self, ip_ranges=None):
         """Addresses available for a static reservation on this subnet.
 
         Starts from the prefix's available IPs (already excluding used IPs and
@@ -580,25 +588,25 @@ class Subnet(NetBoxModel):
         """
         import netaddr
 
-        available = self.prefix.get_available_ips()
-
         # Pool placement is unconstrained → every available address is allocable.
         if self.reservations_only or not self.effective_reservations_out_of_pool:
-            return available
+            return self.prefix.get_available_ips()
 
         # out-of-pool enforced: a reservation must avoid the dynamic pools.
-        child_ranges = self.prefix.get_child_ranges().filter(mark_utilized=False)
-        if not child_ranges.exists():
-            # The pool spans the available space (get_pools() fallback).
+        if ip_ranges is None:
+            ip_ranges = self.pool_ip_ranges()
+        if not ip_ranges:
+            # The pool spans the available space (get_pools() fallback), so the
+            # available addresses need not be worked out at all.
             return netaddr.IPSet()
 
         pool_set = netaddr.IPSet()
-        for ip_range in child_ranges:
+        for ip_range in ip_ranges:
             start = str(ip_range.start_address).split("/")[0]
             end = str(ip_range.end_address).split("/")[0]
             pool_set.add(netaddr.IPRange(start, end))
 
-        return available - pool_set
+        return self.prefix.get_available_ips() - pool_set
 
     @property
     def available_out_of_pool_count(self):
@@ -694,7 +702,7 @@ class Subnet(NetBoxModel):
             reservation.save()
             return reservation, True
 
-    def get_pool_entries(self):
+    def get_pool_entries(self, ip_ranges=None):
         """Structured view of this subnet's DHCP pools as ``PoolEntry`` objects.
 
         Mirrors ``get_pools()``'s pool definition but keeps each pool's backing
@@ -711,7 +719,8 @@ class Subnet(NetBoxModel):
         if self.reservations_only:
             return []
 
-        ip_ranges = list(self.prefix.get_child_ranges().filter(mark_utilized=False))
+        if ip_ranges is None:
+            ip_ranges = self.pool_ip_ranges()
         if ip_ranges:
             configs = {
                 sp.ip_range_id: sp
@@ -735,7 +744,7 @@ class Subnet(NetBoxModel):
             return entries
 
         # No IP Ranges: surface the computed pools (never "configured").
-        return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools()]
+        return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools(ip_ranges=ip_ranges)]
 
     def _derived_reservation_ips(self):
         """The addresses in the prefix, each with what a derived reservation reads from it.
@@ -902,6 +911,44 @@ class Subnet(NetBoxModel):
             by_ip.values(),
             key=lambda entry: int(netaddr.IPAddress(entry[0]["ip-address"])),
         )
+
+    def reservation_count(self):
+        """How many reservations get_reservations() gives, counted in the database.
+
+        The same rule as _get_derived_reservations(), without loading an address,
+        an interface or a host: the primary or out-of-band address of the device or
+        VM its interface belongs to, and the static reservations, one per address.
+        """
+        import netaddr
+        from dcim.models import Interface
+        from virtualization.models import VMInterface
+
+        if self.pk is None:
+            return 0
+        addresses = list(self.static_reservations.values_list("ip_address__address", flat=True))
+        if self.auto_reservations:
+            # Addresses in the prefix are of its family, and a host's primary IP is one per family
+            family = netaddr.IPNetwork(str(self.prefix.prefix)).version
+            primary = "primary_ip4" if family == 4 else "primary_ip6"
+            address = models.OuterRef("pk")
+            interface = Interface.objects.filter(pk=models.OuterRef("assigned_object_id")).filter(
+                models.Q(**{f"device__{primary}": address}) | models.Q(device__oob_ip=address)
+            )
+            vm_interface = VMInterface.objects.filter(
+                pk=models.OuterRef("assigned_object_id"), **{f"virtual_machine__{primary}": address}
+            )
+            derived = (
+                self.prefix.get_child_ips()
+                .alias(_on_device=models.Exists(interface), _on_vm=models.Exists(vm_interface))
+                .filter(
+                    models.Q(assigned_object_type=ContentType.objects.get_for_model(Interface), _on_device=True)
+                    | models.Q(assigned_object_type=ContentType.objects.get_for_model(VMInterface), _on_vm=True)
+                )
+            )
+            addresses.extend(derived.values_list("address", flat=True))
+        # A static reservation and a host on one address are one reservation. By host
+        # address: two addresses in one network compare equal as networks.
+        return len({str(address.ip) for address in addresses})
 
     def global_reservation_entries(self):
         """The reservations this subnet gives Dhcp4.reservations, with their metadata, before any is left out.
