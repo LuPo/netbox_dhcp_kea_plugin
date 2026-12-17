@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed — a CSV import could change a standard option definition
+The edit page and the REST API refuse to change the option definitions the plugin ships. The rule was in the views and the serializer, not in the model, so an import row with the `id` of a standard definition changed its name, type or code. The model holds the rule now, as it does for standard hooks, so every way of writing keeps it. A definition also cannot be turned into a standard one.
+
+### Fixed — a DHCP server took two values for one option
+A subnet, a pool and a client class refuse two option data with the same space and code. A server's global options were not checked, so its configuration could carry one option twice. The server's edit form refuses it now.
+
 ### Fixed — the option data import had no Code column and refused a name two definitions share
 The option data list shows and exports a *Code*, but the import refused a `code` column. It found the option definition by name alone, although a definition is unique by vendor option space and code: one name can be in the standard space and in several vendor spaces. A row naming such a definition was refused, so its option data could not be imported at all.
 

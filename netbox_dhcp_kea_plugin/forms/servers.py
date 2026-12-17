@@ -41,6 +41,7 @@ from .common import (
     _secret_password_input,
     _secret_text_input,
     log_import_fields,
+    validate_unique_option_data_space_code,
 )
 
 
@@ -377,6 +378,12 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
         )
         # The name is derived from the record now, so drop the free-text field.
         self.fields.pop("pki_fqdn", None)
+
+    def clean_option_data(self):
+        """As for a subnet, a pool and a class: one value per option, by space and code."""
+        option_data = self.cleaned_data.get("option_data")
+        validate_unique_option_data_space_code(option_data)
+        return option_data
 
     def clean(self):
         # NetBoxModelForm.clean() ends in CheckLastUpdatedMixin.clean(), which
