@@ -21,6 +21,7 @@ from .common import (
     StoredSecretsMixin,
     binding_problem,
     credential_problems,
+    ddns_enabled,
     in_zone,
     normalize_fqdn,
     pki_allowed_zone_suffixes,
@@ -1892,11 +1893,13 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         # Kea resolves the override chain at packet-processing time —
         # subnet- and pool-level overrides are emitted separately in
         # Subnet.to_kea_dict() / SubnetPool.apply_to_pool_dict().
-        ddns_block = self.effective_ddns_block()
-        if ddns_block is not None:
-            dhcp4["dhcp-ddns"] = ddns_block
-        eff_policy = self.effective_ddns_policy
-        if eff_policy is not None:
-            dhcp4.update(eff_policy.to_kea_overrides())
+        # With enable_ddns off nothing of it renders, nor does the D2 it would send to.
+        if ddns_enabled():
+            ddns_block = self.effective_ddns_block()
+            if ddns_block is not None:
+                dhcp4["dhcp-ddns"] = ddns_block
+            eff_policy = self.effective_ddns_policy
+            if eff_policy is not None:
+                dhcp4.update(eff_policy.to_kea_overrides())
 
         return result

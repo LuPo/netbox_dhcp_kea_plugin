@@ -12,6 +12,7 @@ from netbox.models import NetBoxModel
 
 from .client_classes import ClientClass
 from .common import (
+    ddns_enabled,
     validate_classes_assigned_to_server,
     validate_lease_timers,
     validate_restricting_class_not_additional,
@@ -1062,7 +1063,7 @@ class Subnet(NetBoxModel):
             if reservations:
                 result["reservations"] = reservations
 
-        if self.ddns_policy_id is not None:
+        if self.ddns_policy_id is not None and ddns_enabled():
             result.update(self.ddns_policy.to_kea_overrides())
 
         return result
@@ -1204,7 +1205,7 @@ class SubnetPool(NetBoxModel):
         if option_data_list:
             pool_dict["option-data"] = option_data_list
 
-        if self.ddns_policy_id is not None:
+        if self.ddns_policy_id is not None and ddns_enabled():
             pool_dict.update(self.ddns_policy.to_kea_overrides())
 
     def to_kea_dict(self):

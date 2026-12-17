@@ -128,7 +128,7 @@ It takes `view_dhcpserver` for the server and renders everything the server uses
 - Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
-- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. They render whatever `enable_ddns` says: turning it off hides the DDNS fields but keeps what is set.
+- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. With `enable_ddns` off none of them render, at server, subnet or pool level: turning it off stops DDNS and hides its fields, and what is set renders again when it is turned back on.
 - a top-level `DhcpDdns` with this host's own `kea-dhcp-ddns` configuration, when the server uses a local D2 daemon with updates on
 
 The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a tree that folds; a local D2's `DhcpDdns` is on its *D2 Configuration* tab. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, option definition, option data, D2) fold by clicking a line too, and start fully open; they have no *Expand all* or *Collapse all*.

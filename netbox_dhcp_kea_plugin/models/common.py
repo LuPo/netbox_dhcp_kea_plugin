@@ -98,6 +98,13 @@ def validate_tsig_key_name(value):
         raise ValidationError("A DNS name has at most 255 bytes, and Kea's D2 refuses a longer one.")
 
 
+def ddns_enabled():
+    """Whether DDNS renders: with enable_ddns off a configuration carries none of it, as if nothing were set."""
+    from netbox.plugins.utils import get_plugin_config
+
+    return bool(get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"))
+
+
 def name_changed(instance, field="name"):
     """Whether a field is new or differs from what is stored, so a value saved before is not checked again."""
     if instance.pk is None:

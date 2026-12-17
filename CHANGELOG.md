@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed — turning `enable_ddns` off left Dhcp4 sending DDNS updates
+With `enable_ddns` off, the local D2's `DhcpDdns` and its TSIG key files were no longer rendered, but `Dhcp4` kept its `dhcp-ddns` block and the `ddns-*` keys of the server's, subnets' and pools' DDNS policies. kea-dhcp4 went on sending updates to a D2 nobody configured. Now none of it renders while the flag is off. The settings stay in the database and render again when it is turned back on.
+
 ### Fixed — values Kea refuses were saved, and failed only when Kea loaded the configuration
 Each of these made Kea 3.0 and 3.2 refuse the whole configuration it was in. They are now refused when they are saved, in the forms, the REST API and the CSV import:
 
