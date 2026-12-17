@@ -5,7 +5,7 @@ from django.db import models
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
-from .common import validate_user_context
+from .common import MEMBER_REFERENCE, MaxBytesValidator, is_kea_builtin_class, name_changed, validate_user_context
 from .options import OptionData, OptionDefinition, VendorOptionSpace
 
 
@@ -77,8 +77,19 @@ class ClientClass(NetBoxModel):
         protocol="IPv4",
         help_text="Next server IP for PXE boot (siaddr)",
     )
-    server_hostname = models.CharField(max_length=255, blank=True, help_text="Server hostname for PXE boot (sname)")
-    boot_file_name = models.CharField(max_length=255, blank=True, help_text="Boot file name for PXE boot (file)")
+    # A DHCP packet's sname and file fields hold 64 and 128 bytes, with a closing zero byte
+    server_hostname = models.CharField(
+        max_length=255,
+        blank=True,
+        validators=[MaxBytesValidator(63)],
+        help_text="Server hostname for PXE boot (sname), at most 63 bytes",
+    )
+    boot_file_name = models.CharField(
+        max_length=255,
+        blank=True,
+        validators=[MaxBytesValidator(127)],
+        help_text="Boot file name for PXE boot (file), at most 127 bytes",
+    )
     # No ddns_policy here: KEA's client-class grammar has no ddns-* keys and
     # refuses the whole configuration on one. Scope DDNS to a pool instead.
 
@@ -97,6 +108,10 @@ class ClientClass(NetBoxModel):
         super().clean()
         validate_user_context(self.user_context)
 
+        problem = self._member_problem()
+        if problem:
+            raise ValidationError({"test_expression": problem})
+
         if self.template_test and not self.test_expression:
             raise ValidationError(
                 {
@@ -107,6 +122,29 @@ class ClientClass(NetBoxModel):
                     )
                 }
             )
+
+    def _member_problem(self):
+        """Why Kea would refuse the test's member() references, or None.
+
+        Kea refuses a member() of a class it does not know: one of its own, or one
+        the configuration defines before this one. Whether the class is on the same
+        server is for the server to say. Checked only when the test is new or changes.
+        """
+        if not self.test_expression or not name_changed(self, "test_expression"):
+            return None
+        names = set(MEMBER_REFERENCE.findall(self.test_expression))
+        if self.name in names:
+            return f"The test uses member('{self.name}'), the class itself, which Kea refuses."
+        wanted = sorted(name for name in names if not is_kea_builtin_class(name))
+        existing = set(ClientClass.objects.filter(name__in=wanted).values_list("name", flat=True))
+        missing = [name for name in wanted if name not in existing]
+        if not missing:
+            return None
+        listed = ", ".join(f"member('{name}')" for name in missing)
+        return (
+            f"The test uses {listed}, but no client class has that name, nor does any of Kea's own classes. "
+            "Kea refuses a test that uses a class it does not know."
+        )
 
     # KEA's own option 43 definition encapsulates this space, so a class using it needs none.
     BUILTIN_OPTION43_SPACE = "vendor-encapsulated-options-space"
@@ -171,14 +209,7 @@ class ClientClass(NetBoxModel):
                 ).distinct()
 
                 for opt_def in option43_definitions:
-                    option_defs.append(
-                        {
-                            "name": opt_def.name,
-                            "code": opt_def.code,
-                            "type": opt_def.option_type,
-                            "space": vendor_space.name,
-                        }
-                    )
+                    option_defs.append({**opt_def.to_kea_dict(), "space": vendor_space.name})
 
         # Add custom option definitions for VIVSO delivery type in vendor-{enterprise_id} space
         if self.has_vivso_data():
@@ -191,15 +222,10 @@ class ClientClass(NetBoxModel):
                         vendor_option_space=vendor_space,
                     ).distinct()
 
+                    # Nothing else defines the sub-options in this space, so the whole
+                    # definition goes: Kea needs array, record-types and encapsulate here too.
                     for opt_def in vivso_definitions:
-                        option_defs.append(
-                            {
-                                "name": opt_def.name,
-                                "code": opt_def.code,
-                                "type": opt_def.option_type,
-                                "space": f"vendor-{vendor_space.enterprise_id}",
-                            }
-                        )
+                        option_defs.append({**opt_def.to_kea_dict(), "space": f"vendor-{vendor_space.enterprise_id}"})
 
         return option_defs
 

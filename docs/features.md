@@ -28,7 +28,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - Modes supported: `hot-standby`, `load-balancing`, `passive-backup`.
 - Per-server roles: `primary`, `secondary`, `standby`, `backup`.
 - HA peer connection is split into discrete fields (address, port, TLS toggle); the full URL is reconstructed automatically for Kea config output.
-- One source of configuration — every member of a relationship that has a primary is configured from the primary's subnets, client classes and global options, so the members' generated configurations agree. Without a primary, each member is configured from its own.
+- One source of configuration — every member of a relationship that has a primary is configured from the primary's subnets, client classes and global options, so the members' generated configurations agree. Without a primary, each member is configured from its own, and its edit form, tabs and checks treat it as a server outside HA. Kea refuses an HA configuration without a primary, so the member's page shows what the relationship lacks.
 - Subnets and client classes assigned to a non-primary member land on the relationship's primary — in the forms, the REST API and, for subnets, the CSV import. A member of a relationship that has no primary keeps them.
 - **PKI identity for peer pinning** — each server carries a `pki_fqdn`, the DNS name its certificate is issued for. The reverse-proxy plan publishes it per peer so each Envoy pins exactly the peers in its own relationship by SAN, which is what keeps one HA cluster from accepting another's members. Chosen from a netbox-plugin-dns record when `enable_netbox_dns` is on, typed otherwise.
 - **Relationship-level reverse proxy** — one toggle turns on the local Envoy sidecar pattern for every member (KEA binds loopback and dials local egress ports; the proxy owns TLS in both directions, so KEA never holds a certificate). It is deliberately all-or-nothing: a partly-proxied cluster cannot form an HA channel. Each server still sets its own **HA egress base port**, since loopback port availability is per host.
@@ -122,7 +122,9 @@ relative to the dynamic pools:
 
 The plugin keeps its reservations **out of the pools** where it can. A computed pool leaves out
 every address already in IPAM, and a static reservation inside an IP Range pool is refused
-while the subnet enforces out-of-pool reservations. Derived reservations aren't checked: keep
+while the subnet enforces out-of-pool reservations. Derived reservations aren't refused, since
+they come from devices and VMs: the server's
+[configuration problems](usage.md#configuration-problems) list each one inside a pool. Keep
 device and VM Primary/OOB IPs outside the IP Ranges used as pools. Keeping
 `reservations-out-of-pool=True` therefore matches how the plugin models addressing and is the
 recommended default. Only flip a subnet to `False` if you deliberately intend to reserve an

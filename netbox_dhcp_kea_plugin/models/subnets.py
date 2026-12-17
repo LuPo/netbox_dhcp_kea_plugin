@@ -12,6 +12,7 @@ from netbox.models import NetBoxModel
 
 from .client_classes import ClientClass
 from .common import (
+    ddns_enabled,
     validate_classes_assigned_to_server,
     validate_lease_timers,
     validate_restricting_class_not_additional,
@@ -26,6 +27,7 @@ from .leases import (
     threshold_problem,
 )
 from .options import OptionData
+from .problems import WARNING, ConfigProblem, describe, duplicate_mac_problem, one_per_mac
 from .servers import DHCPServer
 
 
@@ -901,18 +903,35 @@ class Subnet(NetBoxModel):
             key=lambda entry: int(netaddr.IPAddress(entry[0]["ip-address"])),
         )
 
-    def get_kea_reservations(self):
+    def global_reservation_entries(self):
+        """The reservations this subnet gives Dhcp4.reservations, with their metadata, before any is left out.
+
+        The server keeps one per MAC address across all its subnets: see one_per_mac().
+        """
+        return [r for r in self.get_reservations() if "hw-address" in r[0]]
+
+    def _kea_reservation_entries(self, problems=None):
+        """The reservations Kea gets in this subnet, with their metadata: one per MAC address.
+
+        KEA requires either hw-address or duid for a valid reservation, so an entry
+        without a MAC address is left out. So is a second one with the same MAC
+        address, which Kea refuses, and ``problems`` gets one for each.
+        """
+        kept, left_out = one_per_mac(self.global_reservation_entries())
+        if problems is not None:
+            problems.extend(duplicate_mac_problem(entry, winner, "a subnet", self) for entry, winner in left_out)
+        return kept
+
+    def get_kea_reservations(self, problems=None):
         """Get DHCP reservations in KEA format only (without metadata).
 
-        Only includes reservations that have a hw-address (MAC address).
-        KEA requires either hw-address or duid for a valid reservation;
-        entries without either will cause kea-dhcp4.service validation
-        to fail.
+        Only includes reservations that have a hw-address (MAC address), one for
+        each: see _kea_reservation_entries().
 
         Returns a list of KEA reservation dictionaries suitable for
         including in the KEA configuration.
         """
-        return [r[0] for r in self.get_reservations() if "hw-address" in r[0]]
+        return [kea for kea, _metadata in self._kea_reservation_entries(problems)]
 
     def get_kea_global_reservations(self):
         """Get DHCP reservations in KEA global format (without ip-address).
@@ -929,6 +948,34 @@ class Subnet(NetBoxModel):
             global_res = {k: v for k, v in res.items() if k != "ip-address"}
             global_reservations.append(global_res)
         return global_reservations
+
+    def _reservations_in_pools(self, reservations, pools):
+        """A problem for each reservation inside a pool, which Kea does not reserve while reservations are out of pool."""
+        import netaddr
+
+        if not reservations or not pools or not self.effective_reservations_out_of_pool:
+            return []
+        ranges = []
+        for pool in pools:
+            start, end = pool["pool"].split(" - ")
+            ranges.append((pool["pool"], netaddr.IPRange(start, end)))
+        problems = []
+        for kea in reservations:
+            address = netaddr.IPAddress(kea["ip-address"])
+            for name, ip_range in ranges:
+                if address in ip_range:
+                    problems.append(
+                        ConfigProblem(
+                            WARNING,
+                            f"{describe((kea, {}))} is inside the pool {name}, and the subnet's reservations are "
+                            "out of pool: Kea does not look a reservation up for an address in a pool, so the host "
+                            "gets another address. Move the address out of the pool, or turn reservations out of "
+                            "pool off for the subnet.",
+                            self,
+                        )
+                    )
+                    break
+        return problems
 
     def get_all_pool_option_data(self):
         """Get all OptionData instances used across this subnet's pool configurations.
@@ -989,8 +1036,12 @@ class Subnet(NetBoxModel):
             client_classes.add(cc)
         return client_classes
 
-    def to_kea_dict(self):
-        """Return a dictionary representation for KEA subnet configuration"""
+    def to_kea_dict(self, problems=None):
+        """Return a dictionary representation for KEA subnet configuration.
+
+        ``problems``, a list, gets a ConfigProblem for each thing Kea would refuse
+        or not do as set: see DHCPServer.to_kea_dict().
+        """
         prefix = self.prefix.prefix
         result = {
             "id": self.pk,
@@ -1058,11 +1109,13 @@ class Subnet(NetBoxModel):
         # When reservations_global is True (explicitly or inherited), reservations
         # are collected by DHCPServer.to_kea_dict() and placed in Dhcp4.reservations.
         if not self.effective_reservations_global:
-            reservations = self.get_kea_reservations()
+            reservations = self.get_kea_reservations(problems)
             if reservations:
                 result["reservations"] = reservations
+            if problems is not None:
+                problems.extend(self._reservations_in_pools(reservations, pools))
 
-        if self.ddns_policy_id is not None:
+        if self.ddns_policy_id is not None and ddns_enabled():
             result.update(self.ddns_policy.to_kea_overrides())
 
         return result
@@ -1204,7 +1257,7 @@ class SubnetPool(NetBoxModel):
         if option_data_list:
             pool_dict["option-data"] = option_data_list
 
-        if self.ddns_policy_id is not None:
+        if self.ddns_policy_id is not None and ddns_enabled():
             pool_dict.update(self.ddns_policy.to_kea_overrides())
 
     def to_kea_dict(self):

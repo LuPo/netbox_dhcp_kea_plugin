@@ -124,14 +124,39 @@ It takes `view_dhcpserver` for the server and renders everything the server uses
 - Global options
 - Client class definitions
 - Subnet configurations with pools
-- Host reservations: the subnet's static reservations, and with its *Auto Reservations* on, the primary and OOB IPs of device and VM interfaces in its prefix. A static reservation wins on the same IP, and an entry without a MAC address is left out.
+- Host reservations: the subnet's static reservations, and with its *Auto Reservations* on, the primary and OOB IPs of device and VM interfaces in its prefix. A static reservation wins on the same IP, and an entry without a MAC address is left out. Kea refuses one MAC address twice in a subnet, or twice in the global reservations: the first is kept, a static reservation over a device's and otherwise the lowest address, and the others are left out and listed as [configuration problems](#configuration-problems).
 - Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
-- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. They render whatever `enable_ddns` says: turning it off hides the DDNS fields but keeps what is set.
+- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. With `enable_ddns` off none of them render, at server, subnet or pool level: turning it off stops DDNS and hides its fields, and what is set renders again when it is turned back on.
 - a top-level `DhcpDdns` with this host's own `kea-dhcp-ddns` configuration, when the server uses a local D2 daemon with updates on
 
 The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a tree that folds; a local D2's `DhcpDdns` is on its *D2 Configuration* tab. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, option definition, option data, D2) fold by clicking a line too, and start fully open; they have no *Expand all* or *Collapse all*.
+
+### Configuration problems
+
+Above the configuration, the *KEA Configuration* tab has a *Configuration problems* panel when there is something to fix. Each line is marked *Kea refuses* for what makes Kea refuse the whole configuration, or *Not as set* for what Kea runs otherwise than it reads:
+
+- **Kea refuses:** a lease or logging setting Kea does not take, what the server's HA relationship lacks (such as a primary), what its D2 daemon lacks, a `member()` of a class the server does not render, and a secret file name that can't be built.
+- **Not as set:** a reservation left out because another one in the subnet, or in the global reservations, has its MAC address; a reservation inside a pool of a subnet whose reservations are out of pool, which Kea does not look up, so the host gets a pool address; a subnet on an IPv6 prefix, which the `Dhcp4` configuration leaves out; a class or a restricted subnet or pool that no client can match; a class with no test, which matches every client; and the PKI advisories.
+
+Each line links the object to change. The same list is in the REST API:
+
+```bash
+GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/config-problems/
+```
+
+```json
+[
+  {
+    "severity": "warning",
+    "message": "printer-1 (192.0.2.20) is inside the pool 192.0.2.10 - 192.0.2.99, ...",
+    "object": {"object_type": "netbox_dhcp_kea_plugin.subnet", "id": 4, "display": "192.0.2.0/24"}
+  }
+]
+```
+
+`severity` is `error` for *Kea refuses* and `warning` for *Not as set*. An empty list means nothing was found. It takes `view_dhcpserver`, as `kea-config/` does, which returns the configuration alone.
 
 ### Kea version
 
@@ -159,6 +184,8 @@ The rendered configuration holds no secret. Kea reads each one from a file:
 | An HTTP control socket's user and password | `authentication` with `user-file` and `password-file` | `<dir>/control/<server>/user` and `…/password` |
 
 `<dir>` is the [`kea_secret_dir`](configuration.md#core-settings) setting, `/etc/kea/secrets` by default. A name keeps its letters, digits, `.`, `_` and `-`; anything else becomes `-`, a TSIG key's trailing dot goes, and so do leading dots. Both HA peers name the same file.
+
+So `site a` and `site-a` give the same file name. A TSIG key, an HA relationship or a DHCP server is refused a name that gives the file name another of its kind has, or no file name at all, such as `@@@`. A name saved before this check is not checked again until it changes. If it gives no file name, `kea-config/` and `secret-files/` answer 409 with the name, and the *KEA Configuration* tab says why it shows no configuration.
 
 The deployment writes the files before it installs the configuration, because Kea reads them while it parses. It gets the list from:
 
@@ -860,6 +887,7 @@ import, so their *All Data* is NetBox's table export.
 | `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/` | DHCP server management |
 | `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/` | Generate Kea config for a DHCP server |
 | `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/secret-files/` | The [secret files](#secret-files) the server's configurations name |
+| `/api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/config-problems/` | What Kea would refuse in the server's configuration, or not do as set: [configuration problems](#configuration-problems) |
 | `/api/plugins/netbox_dhcp_kea_plugin/vendor-option-spaces/` | Vendor option spaces |
 | `/api/plugins/netbox_dhcp_kea_plugin/option-definitions/` | Option definitions |
 | `/api/plugins/netbox_dhcp_kea_plugin/option-data/` | Option data / values |

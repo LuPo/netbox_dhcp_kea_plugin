@@ -3,7 +3,9 @@
 import re
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxLengthValidator, RegexValidator
 from django.utils.crypto import salted_hmac
+from django.utils.deconstruct import deconstructible
 
 
 def validate_lease_timers(renew, rebind, valid, prefix=""):
@@ -27,6 +29,115 @@ def validate_lease_timers(renew, rebind, valid, prefix=""):
         )
     if errors:
         raise ValidationError(errors)
+
+
+# Kea's rule for option names and option space names: letters, digits, hyphens and
+# underscores, never a hyphen or underscore first or last. Kea 3.0 and 3.2 refuse any other.
+kea_name_validator = RegexValidator(
+    r"\A[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?\Z",
+    "Kea refuses this name: use letters, digits, hyphens and underscores, and start and end with a letter or digit.",
+)
+
+# What would end a line of a Stork env file early or change how it is read
+stork_env_value_validator = RegexValidator(
+    r"[\s\x00-\x1f\x7f\"'\\]",
+    inverse_match=True,
+    message="This goes into a Stork env file as one KEY=value line: "
+    "it can't have spaces, line breaks, quotes or backslashes.",
+)
+
+
+@deconstructible
+class MaxBytesValidator(MaxLengthValidator):
+    """At most so many bytes of UTF-8, which is what a DHCP packet's fixed fields count."""
+
+    message = (
+        "Kea takes at most %(limit_value)d bytes here; this has %(show_value)d. "
+        "A letter outside ASCII takes two bytes or more."
+    )
+    code = "max_bytes"
+
+    def clean(self, x):
+        return len(x.encode())
+
+
+def validate_json_object(value):
+    """Kea reads a hook library's parameters as a map, and refuses the configuration otherwise."""
+    if not isinstance(value, dict):
+        raise ValidationError(
+            f'Hook parameters must be a JSON object, such as {{"key": "value"}}, not {type(value).__name__}. '
+            "Kea refuses the configuration otherwise."
+        )
+
+
+# Kea's own classes: a test may use member() of these, and of no class the configuration lacks
+KEA_BUILTIN_CLASSES = frozenset(("ALL", "KNOWN", "UNKNOWN", "BOOTP"))
+KEA_BUILTIN_CLASS_PREFIXES = ("VENDOR_CLASS_", "HA_", "AFTER_", "EXTERNAL_")
+
+# A class a test expression refers to: member('name')
+MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
+
+
+def is_kea_builtin_class(name):
+    return name in KEA_BUILTIN_CLASSES or name.startswith(KEA_BUILTIN_CLASS_PREFIXES)
+
+
+def validate_tsig_key_name(value):
+    """What Kea's D2 refuses in a TSIG key name, which it reads as a DNS name."""
+    if ":" in value:
+        raise ValidationError("Kea's D2 refuses a colon in a TSIG key name.")
+    labels = (value[:-1] if value.endswith(".") else value).split(".")
+    if "" in labels:
+        raise ValidationError(
+            "A TSIG key name is a DNS name, which Kea's D2 refuses with an empty label: "
+            "two dots in a row, or a dot first."
+        )
+    if any(len(label.encode()) > 63 for label in labels):
+        raise ValidationError("A label of a DNS name has at most 63 bytes, and Kea's D2 refuses a longer one.")
+    if sum(len(label.encode()) + 1 for label in labels) + 1 > 255:
+        raise ValidationError("A DNS name has at most 255 bytes, and Kea's D2 refuses a longer one.")
+
+
+def ddns_enabled():
+    """Whether DDNS renders: with enable_ddns off a configuration carries none of it, as if nothing were set."""
+    from netbox.plugins.utils import get_plugin_config
+
+    return bool(get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"))
+
+
+def name_changed(instance, field="name"):
+    """Whether a field is new or differs from what is stored, so a value saved before is not checked again."""
+    if instance.pk is None:
+        return True
+    stored = type(instance).objects.filter(pk=instance.pk).values_list(field, flat=True).first()
+    return stored != getattr(instance, field)
+
+
+def secret_file_name_problem(instance, kind):
+    """Why the object's name can't name its secret file, or None.
+
+    A TSIG key, an HA relationship and a DHCP server each name a file under
+    kea_secret_dir (secret_files.py). Checked only when the name is new or changes.
+    """
+    from netbox_dhcp_kea_plugin import secret_files
+
+    if not instance.name or not name_changed(instance):
+        return None
+    try:
+        own = secret_files.file_name(instance.name)
+    except secret_files.SecretFileError as exc:
+        return str(exc)
+    for other in type(instance).objects.exclude(pk=instance.pk).values_list("name", flat=True):
+        try:
+            clash = secret_files.file_name(other) == own
+        except secret_files.SecretFileError:
+            continue
+        if clash:
+            return (
+                f"The {kind} '{other}' has a name that gives the same secret file name, {own}, "
+                "so the deployment would write both secrets to one file. Choose another name."
+            )
+    return None
 
 
 def validate_user_context(value, field_name="user_context"):

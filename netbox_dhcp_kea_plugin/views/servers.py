@@ -22,8 +22,8 @@ def _ddns_enabled(_instance=None):
     return bool(get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns"))
 
 
-def _is_primary(server):
-    return server.is_ha_primary()
+def _configures_itself(server):
+    return server.configures_itself()
 
 
 # DHCPServer Views
@@ -46,7 +46,13 @@ class DHCPServerView(generic.ObjectView):
     # Extends generic/object.html only to add the HA standby badge.
     template_name = "netbox_dhcp_kea_plugin/dhcpserver.html"
     layout = layout.Layout(
-        layout.Row(layout.Column(ui_panels.ContextAlertsPanel("pki_identity_advisories"))),
+        layout.Row(
+            layout.Column(
+                # Kea refuses the HA hook's configuration, so the member's page says why
+                ui_panels.ErrorListPanel("ha_errors", _("This server's HA relationship can't work as it is:")),
+                ui_panels.ContextAlertsPanel("pki_identity_advisories"),
+            )
+        ),
         layout.Row(
             layout.Column(
                 ui_panels.DHCPServerPanel(),
@@ -59,10 +65,10 @@ class DHCPServerView(generic.ObjectView):
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
                 ui_panels.DHCPServerReservationDefaultsPanel(),
                 # A standby takes its subnets, classes and options from the primary.
-                ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _is_primary),
+                ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _configures_itself),
                 ui_panels.ConditionalPanel(
                     ui_panels.DHCPServerDDNSPanel(),
-                    lambda server: ui_panels.ddns_enabled() and server.is_ha_primary(),
+                    lambda server: ui_panels.ddns_enabled() and server.configures_itself(),
                 ),
                 ui_panels.LoggingPanel(),
                 CustomFieldsPanel(),
@@ -91,6 +97,7 @@ class DHCPServerView(generic.ObjectView):
         unreachable_pools = instance.get_unreachable_pool_restrictions()
 
         return {
+            "ha_errors": instance.ha_relationship.configuration_errors() if instance.ha_relationship_id else [],
             "unused_only_in_additional_list_classes": unused_classes,
             "unconditional_global_classes": unconditional_global_classes,
             "unreachable_subnets": unreachable_subnets,
@@ -135,7 +142,7 @@ class DHCPServerEditView(generic.ObjectEditView):
         # If editing an existing non-primary HA server, inform the user
         if kwargs.get("pk"):
             obj = self.get_object()
-            if obj.ha_relationship and not obj.is_ha_primary():
+            if not obj.configures_itself():
                 primary_server = obj.ha_relationship.servers.filter(ha_role="primary").first()
                 if primary_server:
                     messages.info(
@@ -214,7 +221,7 @@ class DHCPServerPrefixesView(generic.ObjectChildrenView):
     tab = ViewTab(
         label=_("Subnets"),
         badge=lambda obj: obj.subnet_items.count(),
-        visible=lambda obj: obj.is_ha_primary(),
+        visible=lambda obj: obj.configures_itself(),
         permission="netbox_dhcp_kea_plugin.view_dhcpserver",
     )
 
@@ -236,7 +243,7 @@ class DHCPServerOptionDataView(generic.ObjectChildrenView):
     tab = ViewTab(
         label=_("Global Option Data"),
         badge=lambda obj: obj.option_data.count(),
-        visible=_is_primary,
+        visible=_configures_itself,
         permission="netbox_dhcp_kea_plugin.view_dhcpserver",
     )
 
@@ -258,7 +265,7 @@ class DHCPServerClientClassesView(generic.ObjectChildrenView):
     tab = ViewTab(
         label=_("Global Client Classes"),
         badge=lambda obj: obj.client_classes.count(),
-        visible=_is_primary,
+        visible=_configures_itself,
         permission="netbox_dhcp_kea_plugin.view_dhcpserver",
     )
 
@@ -275,6 +282,7 @@ class DHCPServerKeaConfigView(generic.ObjectView):
         permission="netbox_dhcp_kea_plugin.view_dhcpserver",
     )
     layout = layout.Layout(
+        layout.Row(layout.Column(ui_panels.ConfigProblemsPanel())),
         layout.Row(
             layout.Column(
                 ui_panels.KeaJSONPanel(
@@ -284,6 +292,7 @@ class DHCPServerKeaConfigView(generic.ObjectView):
                     # Open: the outer object and Dhcp4; its sections (subnet4, client-classes...) start folded
                     open_depth=2,
                     actions=[ui_panels.ExportAction("kea-config")],
+                    empty_message=ui_panels.CONFIG_NOT_RENDERED,
                 ),
                 ui_panels.secret_files_panel(),
             ),
@@ -292,8 +301,12 @@ class DHCPServerKeaConfigView(generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         # The configuration names secret files and holds no secret, so it needs no permission.
+        # Found while rendering, so the tab costs no second render
+        problems = []
+        kea_config, _error = ui_panels.rendered_or_error(lambda: instance.to_kea_dict(problems))
         return {
-            "kea_config": instance.to_kea_dict(),
+            "kea_config": kea_config,
+            "config_problems": problems,
             **ui_panels.secret_files_context(instance.secret_files),
         }
 
@@ -302,7 +315,10 @@ class DHCPServerKeaConfigView(generic.ObjectView):
             from django.http import HttpResponse
 
             server = self.get_object(**kwargs)
-            response = HttpResponse(json.dumps(server.to_kea_dict(), indent=4), content_type="application/json")
+            kea_config, error = ui_panels.rendered_or_error(server.to_kea_dict)
+            if error:
+                return HttpResponse(error, status=409, content_type="text/plain")
+            response = HttpResponse(json.dumps(kea_config, indent=4), content_type="application/json")
             response["Content-Disposition"] = f'attachment; filename="{server.name}_kea-config.json"'
             return response
         return super().get(request, **kwargs)
@@ -348,5 +364,5 @@ class DHCPServerD2ConfigView(generic.ObjectView):
             "derived": derived,
         }
         if context["runs_local_d2"]:
-            context["d2_config"] = instance.d2_kea_dict(derived=derived)
+            context["d2_config"], _error = ui_panels.rendered_or_error(lambda: instance.d2_kea_dict(derived=derived))
         return context

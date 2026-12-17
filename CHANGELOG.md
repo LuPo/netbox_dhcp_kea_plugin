@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### Added — a server's configuration problems, on its KEA Configuration tab and in the REST API
+Some configurations NetBox rendered were refused by Kea, or run otherwise than set, and nothing said so before the deploy:
+
+- **The same MAC address twice in a subnet,** such as two devices with one MAC, or a static reservation for a device's MAC at another address. Kea refuses the whole configuration. The same goes for the global reservations, where every subnet's reservations meet. Now the first is rendered, a static reservation over a device's and otherwise the lowest address, and the others are left out.
+- **A device's address inside a pool** of a subnet whose reservations are out of pool. Kea does not look up a reservation for an address in a pool, so the host gets a pool address.
+- **A subnet on an IPv6 prefix,** which the `Dhcp4` configuration leaves out.
+
+These are listed now with what the server's page already checked, such as an HA relationship without a primary or a class no client can match, and a `member()` of a class the server does not render. They are in a *Configuration problems* panel on the server's *KEA Configuration* tab and at `dhcp-servers/{id}/config-problems/`, each with its severity, a message and the object to change. `kea-config/` is unchanged.
+
+### Fixed — a member of an HA relationship without a primary rendered objects nobody could edit
+In a relationship with a primary, every member is configured from the primary's subnets, client classes and global options. Without one, each member is configured from its own, but it was treated as a standby all the same: its edit form left out its global options and client classes, its *Subnets*, *Global Option Data* and *Global Client Classes* tabs were hidden, and the client class checks skipped it. What it rendered could be neither seen nor changed from its page.
+
+Such a member is now treated as a server outside HA, and its page no longer carries the *HA Standby* badge. Every member's page also lists what its relationship lacks for Kea, such as *Hot standby needs exactly one primary server; found 0.*: Kea 3.0 and 3.2 refuse an HA configuration without a primary in every mode.
+
+### Fixed — turning `enable_ddns` off left Dhcp4 sending DDNS updates
+With `enable_ddns` off, the local D2's `DhcpDdns` and its TSIG key files were no longer rendered, but `Dhcp4` kept its `dhcp-ddns` block and the `ddns-*` keys of the server's, subnets' and pools' DDNS policies. kea-dhcp4 went on sending updates to a D2 nobody configured. Now none of it renders while the flag is off. The settings stay in the database and render again when it is turned back on.
+
+### Fixed — values Kea refuses were saved, and failed only when Kea loaded the configuration
+Each of these made Kea 3.0 and 3.2 refuse the whole configuration it was in. They are now refused when they are saved, in the forms, the REST API and the CSV import:
+
+- **Hook parameters** that are not a JSON object, such as a list or a string. Kea reads a hook's parameters as a map.
+- **A client class's boot fields** longer than a DHCP packet holds: a server host name over 63 bytes, a boot file name over 127. A letter outside ASCII counts as two bytes or more.
+- **Option definition and vendor option space names** with anything but letters, digits, hyphens and underscores, or starting or ending with a hyphen or underscore. That includes a dot or a space. The same goes for the space a definition encapsulates.
+- **Option definitions Kea cannot build:** dhcp4 code 0 or 255, a code over 255 in any DHCPv4 space, an array of strings, binary data or empty options, an array that encapsulates a space, and a record with fewer than two fields or a field type Kea has no record field of. A definition changed from a record to another type no longer keeps its record types; they used to stay in the database and be rendered, and Kea refused them.
+- **A client class test with `member()` of a class that does not exist,** or of the class itself. Kea's own classes are taken: `ALL`, `KNOWN`, `UNKNOWN`, `BOOTP`, and those starting with `VENDOR_CLASS_`, `HA_`, `AFTER_` or `EXTERNAL_`. A test saved before is checked when it changes.
+- **TSIG key names Kea's D2 cannot read as a DNS name:** with a colon, an empty label (two dots in a row, or a dot first), a label over 63 bytes, or more than 255 bytes in all.
+
+A TSIG key, an HA relationship and a DHCP server each name a secret file. Two names such as `site a` and `site-a` gave the same file name, and the secret files clashed only at deploy time; a name with no letters or digits made `kea-config/` fail with a server error. Both are refused now. `kea-config/` answers 409 for a name saved before, as `secret-files/` does, and the *KEA Configuration* tab says why it shows no configuration.
+
+Stork's env files are written line by line from a Stork server's database host, name and user, its base URL and endpoint name, and an agent group's Prometheus exporter address. A line break in one of them added a line, which could set another variable. These fields now refuse spaces, line breaks, quotes and backslashes.
+
+The checks apply to values entered from now on. A value saved before shows as an error on the form the next time the object is edited.
+
+### Fixed — vendor sub-options sent in option 125 (VIVSO) were defined incompletely, or not at all
+Kea reads the sub-options of option 125 from the space `vendor-<enterprise id>` and needs each one defined there. The plugin wrote that definition from the client class that sends the sub-option, with the name, code and type only. An array sub-option was defined as a single value, and Kea refused the whole configuration over a record sub-option: `invalid number of data fields: 0 specified for the option of type 'record'`. A sub-option that encapsulates a space lost that too.
+
+A VIVSO sub-option set on a DHCP server, a subnet or a pool got no definition unless a client class on the server happened to send the same one. Kea refused that configuration as well: `definition for the option 'vendor-<id>.<name>' having code '<code>' does not exist`.
+
+The definition is now written for every VIVSO sub-option a server's configuration uses, wherever it is set, and carries `array`, `record-types` and `encapsulate` as the definition in the vendor's own space does. A configuration that rendered correctly before renders the same.
+
 ### Fixed — a subnet's Auto Reservations could only be read and set on its edit form
 The setting decides whether the addresses of devices and VMs in the subnet's prefix are rendered as reservations, but it was missing everywhere except the edit form. `auto_reservations` is now in the REST API, where it is also a filter, in GraphQL, and in the CSV import and its *All Data* export. The subnet's page shows it under *Reservation Mode*, and the list has an *Auto Res.* column to add.
 

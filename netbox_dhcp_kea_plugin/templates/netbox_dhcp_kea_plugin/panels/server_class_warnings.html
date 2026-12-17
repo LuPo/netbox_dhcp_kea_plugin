@@ -99,7 +99,7 @@
             </div>
         </div>
         {% endif %}
-        {% if not object.is_ha_primary and object.ha_relationship %}
+        {% if not object.configures_itself %}
         <div class="card">
             <h5 class="card-header">HA Standby Information</h5>
             <div class="card-body">

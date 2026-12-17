@@ -169,7 +169,7 @@ def redirect_servers_to_ha_primary(servers):
 
     for server in servers:
         primary = None
-        if server.ha_relationship and not server.is_ha_primary():
+        if not server.configures_itself():
             primary = server.get_ha_primary()
 
         target = primary or server

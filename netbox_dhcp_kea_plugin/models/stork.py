@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
-from .common import binding_problem, normalize_fqdn
+from .common import binding_problem, normalize_fqdn, stork_env_value_validator
 
 STORK_LOG_LEVEL_CHOICES = (
     ("DEBUG", "Debug"),
@@ -58,6 +58,7 @@ class StorkServer(NetBoxModel):
         max_length=255,
         blank=True,
         default="/",
+        validators=[stork_env_value_validator],
         help_text="Base URL path if Stork UI is served from a subdirectory (e.g., /stork/)",
     )
     use_tls = models.BooleanField(
@@ -96,6 +97,7 @@ class StorkServer(NetBoxModel):
     endpoint_fqdn = models.CharField(
         max_length=253,
         blank=True,
+        validators=[stork_env_value_validator],
         verbose_name="Endpoint FQDN",
         help_text=(
             "The name agents dial. This must match a subject alternative name on the "
@@ -107,6 +109,7 @@ class StorkServer(NetBoxModel):
     db_host = models.CharField(
         max_length=255,
         default="localhost",
+        validators=[stork_env_value_validator],
         help_text="PostgreSQL database host for Stork",
     )
     db_port = models.PositiveIntegerField(
@@ -116,11 +119,13 @@ class StorkServer(NetBoxModel):
     db_name = models.CharField(
         max_length=100,
         default="stork",
+        validators=[stork_env_value_validator],
         help_text="PostgreSQL database name",
     )
     db_user = models.CharField(
         max_length=100,
         default="stork",
+        validators=[stork_env_value_validator],
         help_text="PostgreSQL database user name",
     )
     DB_SSL_MODE_CHOICES = (
@@ -389,6 +394,7 @@ class StorkAgentGroup(NetBoxModel):
         max_length=255,
         blank=True,
         default="",
+        validators=[stork_env_value_validator],
         help_text="IP address or hostname for the Prometheus exporter to listen on (e.g., 0.0.0.0). "
         "Required when operating mode includes Prometheus.",
     )

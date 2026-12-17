@@ -5,7 +5,7 @@ from django.db import models, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
-from .common import StoredSecretsMixin, credential_problems
+from .common import StoredSecretsMixin, credential_problems, secret_file_name_problem
 from .ddns import TSIGKey
 from .leases import adaptive_lease_supported
 from .servers import (
@@ -236,6 +236,10 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         super().clean()
 
         errors = self._credential_problems()
+        # The basic-auth password goes into a file named after the relationship
+        problem = secret_file_name_problem(self, "HA relationship")
+        if problem:
+            errors["name"] = problem
         password_field = "ha_basic_auth_password_ref" if self.password_by_reference else "ha_basic_auth_password"
 
         # The two cases below cannot collide with the character checks: those

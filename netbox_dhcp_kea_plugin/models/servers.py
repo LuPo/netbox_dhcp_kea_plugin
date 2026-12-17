@@ -1,7 +1,6 @@
 """DHCP servers."""
 
 import ipaddress as ipaddress_module
-import re
 
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
@@ -18,12 +17,16 @@ from netbox.plugins import get_plugin_config
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
 from .common import (
+    MEMBER_REFERENCE,
     StoredSecretsMixin,
     binding_problem,
     credential_problems,
+    ddns_enabled,
     in_zone,
+    is_kea_builtin_class,
     normalize_fqdn,
     pki_allowed_zone_suffixes,
+    secret_file_name_problem,
     validate_lease_timers,
     validate_user_context,
 )
@@ -44,9 +47,7 @@ from .leases import (
     threshold_problem,
 )
 from .loggers import KeaLoggersModel
-
-# A class a test expression refers to: member('name')
-_MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
+from .problems import ERROR, WARNING, ConfigProblem, duplicate_mac_problem, one_per_mac
 
 # ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
 # and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
@@ -99,7 +100,7 @@ def order_client_classes(classes):
         if cc.name in placed or cc.name in visiting:
             return
         visiting.add(cc.name)
-        for name in sorted(set(_MEMBER_REFERENCE.findall(cc.test_expression or ""))):
+        for name in sorted(set(MEMBER_REFERENCE.findall(cc.test_expression or ""))):
             if name in by_name:
                 place(by_name[name])
         visiting.discard(cc.name)
@@ -732,6 +733,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
     def clean(self):
         """Validate HA and control socket configuration."""
         super().clean()
+
+        # The control socket's credentials go into a directory named after the server
+        problem = secret_file_name_problem(self, "DHCP server")
+        if problem:
+            raise ValidationError({"name": problem})
 
         # If ha_relationship is set, ha_role and ha_address are required
         if self.ha_relationship:
@@ -1387,8 +1393,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                   evaluate_additional_classes, or any pool's client_class /
                   evaluate_additional_classes.
         """
-        # Skip validation for non-primary HA servers - they inherit configs from primary
-        if not self.is_ha_primary():
+        # Skip a member that the primary's objects configure: its own are not rendered
+        if not self.configures_itself():
             return []
 
         # Get all classes with only_in_additional_list=True assigned to this server
@@ -1436,7 +1442,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         Returns:
             list[Subnet]: Subnets with an unreachable restricting class.
         """
-        if not self.is_ha_primary():
+        if not self.configures_itself():
             return []
 
         unreachable = []
@@ -1464,7 +1470,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         Returns:
             list[SubnetPool]: Pools with an unreachable restricting class.
         """
-        if not self.is_ha_primary():
+        if not self.configures_itself():
             return []
 
         unreachable = []
@@ -1494,6 +1500,17 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         if not self.ha_relationship:
             return True  # Not in HA, treat as primary
         return self.ha_role == "primary"
+
+    def configures_itself(self):
+        """Whether this server's own subnets, client classes and global options configure it.
+
+        True outside HA and for the primary. In a relationship without a primary each
+        member renders its own objects (see get_effective_subnet_items()), so it is true
+        for every member then: its form keeps those fields and its checks run.
+        """
+        if not self.ha_relationship_id or self.ha_role == "primary":
+            return True
+        return not self.ha_relationship.servers.filter(ha_role="primary").exists()
 
     def get_effective_subnet_items(self):
         """Get subnets for this server, including from HA primary if applicable.
@@ -1546,6 +1563,93 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
             return primary_server.option_data.all()
 
         return self.option_data.all()
+
+    @staticmethod
+    def _unknown_member_problems(classes):
+        """An error for each member() of a class the configuration lacks: Kea refuses the test."""
+        names = {cc.name for cc in classes}
+        problems = []
+        for cc in sorted(classes, key=lambda cc: cc.name):
+            unknown = sorted(
+                {
+                    name
+                    for name in MEMBER_REFERENCE.findall(cc.test_expression or "")
+                    if name not in names and not is_kea_builtin_class(name)
+                }
+            )
+            if unknown:
+                listed = ", ".join(f"member('{name}')" for name in unknown)
+                problems.append(
+                    ConfigProblem(
+                        ERROR,
+                        f"The test uses {listed}, a class this server's configuration does not have, "
+                        "and Kea refuses the configuration. Add the class to the server, or to a subnet or "
+                        "pool of it.",
+                        cc,
+                    )
+                )
+        return problems
+
+    def config_problems(self):
+        """What Kea would refuse in this server's configuration, or not do as set, as ConfigProblems.
+
+        What rendering finds (see to_kea_dict()), then the checks the server's page
+        shows in its own panels, and those of its HA relationship and D2 daemon.
+        """
+        from netbox_dhcp_kea_plugin import secret_files
+
+        problems = []
+        try:
+            self.to_kea_dict(problems)
+        except secret_files.SecretFileError as exc:
+            problems.append(ConfigProblem(ERROR, str(exc), self))
+
+        for message in {**self.lease_problems(), **self.logging_problems()}.values():
+            problems.append(ConfigProblem(ERROR, message, self))
+        if self.ha_relationship_id:
+            relationship = self.ha_relationship
+            problems.extend(
+                ConfigProblem(ERROR, message, relationship) for message in relationship.configuration_errors()
+            )
+        daemon = self.effective_d2_daemon if ddns_enabled() else None
+        if daemon is not None:
+            problems.extend(ConfigProblem(ERROR, message, daemon) for message in daemon.configuration_errors())
+
+        for subnet in self.get_unreachable_subnet_restrictions():
+            problems.append(
+                ConfigProblem(
+                    WARNING,
+                    f"The subnet's restricting class {subnet.client_class} is only in additional lists, and nothing "
+                    "can list it for a subnet: no client matches, so the subnet is unreachable.",
+                    subnet,
+                )
+            )
+        for pool in self.get_unreachable_pool_restrictions():
+            problems.append(
+                ConfigProblem(
+                    WARNING,
+                    f"The pool's restricting class {pool.client_class} is only in additional lists, and its subnet "
+                    "does not list it: no client matches, so the pool is unreachable.",
+                    pool,
+                )
+            )
+        for cc in self.get_unused_only_in_additional_list_classes():
+            problems.append(
+                ConfigProblem(
+                    WARNING,
+                    "The class is only in additional lists, and no subnet or pool lists it: it never matches.",
+                    cc,
+                )
+            )
+        if self.configures_itself():
+            for cc in self.client_classes.filter(test_expression="", only_in_additional_list=False):
+                problems.append(
+                    ConfigProblem(
+                        WARNING, "The class has no test and is evaluated for every packet: it matches all.", cc
+                    )
+                )
+        problems.extend(ConfigProblem(WARNING, message, self) for message in self.pki_identity_advisories())
+        return problems
 
     def get_hooks_libraries(self, process="kea-dhcp4"):
         """Get all hooks-libraries entries for this server.
@@ -1670,7 +1774,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         prefetch_related_objects(global_option_data, "vendor_option_space", "definition", "ip_sources__ip_source")
         return subnets, client_classes, global_option_data
 
-    def to_kea_dict(self):
+    def to_kea_dict(self, problems=None):
         """Return a complete KEA Dhcp4 configuration dictionary for this server.
 
         It carries no secret: the HA password and the control socket's
@@ -1678,6 +1782,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
 
         In HA mode, this method uses get_effective_* methods to pull configuration
         from the primary server, ensuring all HA peers have identical subnet configs.
+
+        A reservation whose MAC address another one in the same list has is left
+        out, since Kea refuses the configuration otherwise. ``problems``, a list,
+        gets a ConfigProblem for each, and for what else Kea would refuse or not do
+        as set: see config_problems().
         """
         result = {
             "Dhcp4": {
@@ -1806,6 +1915,16 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                         seen_definitions.add(def_key)
                         option_defs.append(definition.to_kea_dict())
 
+        # Options sent in option 125 (VIVSO), wherever they are set: Kea reads them from
+        # the space vendor-<enterprise id>, and refuses one it finds no definition for there.
+        for opt in all_option_data:
+            vivso_definition = opt.vivso_definition()
+            if vivso_definition is not None:
+                def_key = (vivso_definition["code"], vivso_definition["space"])
+                if def_key not in seen_definitions:
+                    seen_definitions.add(def_key)
+                    option_defs.append(vivso_definition)
+
         # From client classes - add their suboption definitions (Option 43 and VIVSO spaces).
         # The option 43 definition itself lives in the class: see ClientClass.get_kea_option43_def().
         for cc in all_client_classes:
@@ -1827,22 +1946,39 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
 
         if all_client_classes:
             dhcp4["client-classes"] = [cc.to_kea_dict() for cc in order_client_classes(all_client_classes)]
+            if problems is not None:
+                problems.extend(self._unknown_member_problems(all_client_classes))
 
         # Add subnets (subnet4) - using effective subnets for HA
         # Also collect global reservations from subnets where effective
         # reservations_global is True (explicit or inherited from server)
         subnets = []
-        global_reservations = []
+        global_entries = []
         for subnet_item in effective_subnet_items:
             # Only include IPv4 prefixes
             if subnet_item.prefix.prefix.version == 4:
-                subnets.append(subnet_item.to_kea_dict())
+                subnets.append(subnet_item.to_kea_dict(problems))
                 if subnet_item.effective_reservations_global:
-                    global_reservations.extend(subnet_item.get_kea_global_reservations())
+                    global_entries.extend(subnet_item.global_reservation_entries())
+            elif problems is not None:
+                problems.append(
+                    ConfigProblem(
+                        WARNING,
+                        "The subnet is on an IPv6 prefix, and the configuration is Dhcp4 only, so it is left out.",
+                        subnet_item,
+                    )
+                )
 
         if subnets:
             dhcp4["subnet4"] = subnets
 
+        # Global reservations have no address, so one MAC address in two subnets is one host twice
+        kept, left_out = one_per_mac(global_entries)
+        if problems is not None:
+            problems.extend(
+                duplicate_mac_problem(entry, winner, "the global reservations", self) for entry, winner in left_out
+            )
+        global_reservations = [{k: v for k, v in kea.items() if k != "ip-address"} for kea, _metadata in kept]
         if global_reservations:
             dhcp4["reservations"] = global_reservations
 
@@ -1879,11 +2015,13 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         # Kea resolves the override chain at packet-processing time —
         # subnet- and pool-level overrides are emitted separately in
         # Subnet.to_kea_dict() / SubnetPool.apply_to_pool_dict().
-        ddns_block = self.effective_ddns_block()
-        if ddns_block is not None:
-            dhcp4["dhcp-ddns"] = ddns_block
-        eff_policy = self.effective_ddns_policy
-        if eff_policy is not None:
-            dhcp4.update(eff_policy.to_kea_overrides())
+        # With enable_ddns off nothing of it renders, nor does the D2 it would send to.
+        if ddns_enabled():
+            ddns_block = self.effective_ddns_block()
+            if ddns_block is not None:
+                dhcp4["dhcp-ddns"] = ddns_block
+            eff_policy = self.effective_ddns_policy
+            if eff_policy is not None:
+                dhcp4.update(eff_policy.to_kea_overrides())
 
         return result

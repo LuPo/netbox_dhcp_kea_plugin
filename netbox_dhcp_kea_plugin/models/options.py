@@ -9,6 +9,8 @@ from django.urls import reverse
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
+from .common import kea_name_validator
+
 # dhcp4 codes Kea defines itself that have no standard definition here: the protocol
 # options Kea sets on its own (50, 51, 53, 55, 58, 59, 61) and options such as 81
 # (client FQDN) and 82 (relay agent information). Kea 3.0 and 3.2 refuse another
@@ -35,6 +37,7 @@ class VendorOptionSpace(NetBoxModel):
     name = models.CharField(
         max_length=100,
         unique=True,
+        validators=[kea_name_validator],
         help_text="Name of the vendor option space (e.g., 'cisco-options', 'fortinet-space')",
     )
     enterprise_id = models.PositiveIntegerField(
@@ -105,7 +108,11 @@ class OptionDefinition(NetBoxModel):
         ("uint32", "Unsigned Integer 32-bit"),
     )
 
-    name = models.CharField(max_length=100, help_text="Option name (e.g., 'UCIdentifier')")
+    name = models.CharField(
+        max_length=100,
+        validators=[kea_name_validator],
+        help_text="Option name (e.g., 'UCIdentifier')",
+    )
     code = models.PositiveIntegerField(help_text="Option code within the space")
     option_type = models.CharField(
         max_length=20,
@@ -131,6 +138,7 @@ class OptionDefinition(NetBoxModel):
     encapsulate = models.CharField(
         max_length=100,
         blank=True,
+        validators=[kea_name_validator],
         help_text="Name of option space to encapsulate (for container options)",
     )
     record_types = models.CharField(
@@ -174,7 +182,13 @@ class OptionDefinition(NetBoxModel):
 
     def clean(self):
         super().clean()
+        # The form drops the field for other types, so a type changed from record would keep them
+        if self.option_type != "record":
+            self.record_types = ""
         self._validate_standard_fields()
+        problems = self.kea_problems()
+        if problems:
+            raise ValidationError(problems)
         # Not tied to the code field: an import row that updates a definition may leave the column out.
         if (
             self.vendor_option_space_id is None
@@ -203,6 +217,41 @@ class OptionDefinition(NetBoxModel):
             raise ValidationError(
                 f"Standard DHCP options cannot be modified: {stored['name']} (code {stored['code']}) keeps its {fields}."
             )
+
+    # Kea refuses an array of these
+    NO_ARRAY_TYPES = {"string", "binary", "empty"}
+    # The types a record field can have
+    RECORD_FIELD_TYPES = {value for value, _label in OPTION_TYPE_CHOICES} - {"empty", "record"}
+
+    def kea_problems(self):
+        """What Kea 3.0 and 3.2 refuse in this definition, as messages.
+
+        The messages name no field: an import row that updates a definition may leave any column out.
+        """
+        problems = []
+        dhcp4_space = self.vendor_option_space_id is None and self.option_space == "dhcp4"
+        if dhcp4_space and self.code in (0, 255):
+            problems.append(
+                f"Kea refuses dhcp4 option code {self.code}: it is reserved for {'PAD' if self.code == 0 else 'END'}."
+            )
+        elif self.option_space != "dhcp6" and self.code is not None and self.code > 255:
+            problems.append(f"Kea refuses option code {self.code}: a DHCPv4 option code has one byte, so 255 at most.")
+        if self.is_array and self.option_type in self.NO_ARRAY_TYPES:
+            problems.append(f"Kea has no array of {self.option_type} options.")
+        if self.is_array and self.encapsulate:
+            problems.append("Kea refuses an array option that encapsulates an option space.")
+        if self.option_type == "record":
+            fields = self.parsed_record_types()
+            unknown = [field for field in fields if field not in self.RECORD_FIELD_TYPES]
+            if len(fields) < 2:
+                problems.append("A record has at least two fields: list their types, separated by commas.")
+            elif unknown:
+                listed = ", ".join(f"'{field}'" for field in unknown)
+                problems.append(
+                    f"Kea refuses the record field types {listed}. "
+                    "A field takes any option type except empty and record."
+                )
+        return problems
 
     IP_TYPES = {"ipv4-address", "ipv6-address"}
 
@@ -512,6 +561,19 @@ class OptionData(NetBoxModel):
         if self.vendor_option_space:
             return self.vendor_option_space.name
         return self.option_space
+
+    def vivso_definition(self):
+        """This option's definition in the space Kea reads the enterprise's option 125 from, or None.
+
+        It is the definition of the vendor's own space under another space name,
+        so it says the same: array, record-types and encapsulate included.
+        """
+        if self.delivery_type != "vivso" or self.definition is None or self.vendor_option_space is None:
+            return None
+        enterprise_id = self.vendor_option_space.enterprise_id
+        if not enterprise_id:
+            return None
+        return {**self.definition.to_kea_dict(), "space": f"vendor-{enterprise_id}"}
 
     def to_kea_dict(self):
         """Return a dictionary representation for KEA option-data configuration"""

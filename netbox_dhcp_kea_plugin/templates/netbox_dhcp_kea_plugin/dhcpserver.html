@@ -5,7 +5,7 @@ standby badge beside the object's controls.
 {% endcomment %}
 
 {% block extra_controls %}
-{% if object.ha_relationship and not object.is_ha_primary %}
+{% if not object.configures_itself %}
 <span class="badge text-bg-info"><i class="mdi mdi-sync"></i> HA Standby - Configs on Primary</span>
 {% endif %}
 {% endblock %}

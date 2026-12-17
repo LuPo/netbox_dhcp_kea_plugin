@@ -71,10 +71,10 @@ def file_name(name):
     ``key.example.com``. Anything outside letters, digits, ``.``, ``_`` and
     ``-`` becomes ``-``, and leading dots are dropped.
     """
-    name = _UNSAFE_CHARACTERS.sub("-", name.rstrip(".")).lstrip(".")
-    if name in ("", "-"):
-        raise SecretFileError("A name with no letters or digits can't name a secret file.")
-    return name
+    safe = _UNSAFE_CHARACTERS.sub("-", name.rstrip(".")).lstrip(".")
+    if safe in ("", "-"):
+        raise SecretFileError(f"'{name}' has no letters or digits, so it can't name a secret file.")
+    return safe
 
 
 def _path(*parts):

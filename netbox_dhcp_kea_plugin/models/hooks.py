@@ -8,6 +8,8 @@ from django.utils.html import escape
 from netbox.models import NetBoxModel
 from utilities.exceptions import AbortRequest
 
+from .common import validate_json_object
+
 
 def join_library_path(directory, library_name):
     """The ``library`` Kea is given for a hook: the file name, or the file in ``directory``.
@@ -63,7 +65,8 @@ class Hook(NetBoxModel):
     parameters = models.JSONField(
         blank=True,
         null=True,
-        help_text="Hook library parameters as JSON (will be passed to KEA configuration)",
+        validators=[validate_json_object],
+        help_text="Hook library parameters as a JSON object (will be passed to KEA configuration)",
     )
 
     class Meta:

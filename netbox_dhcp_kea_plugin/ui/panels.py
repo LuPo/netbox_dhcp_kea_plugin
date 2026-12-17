@@ -808,8 +808,42 @@ def secret_files_context(list_files):
         return {"secret_files": [], "secret_files_error": str(exc), "secret_dir": secret_files.secret_dir()}
 
 
+class ConfigProblemsPanel(panels.Panel):
+    """What rendering found Kea would refuse or not do as set, from ``config_problems`` in the context."""
+
+    template_name = "netbox_dhcp_kea_plugin/panels/config_problems.html"
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("title", _("Configuration problems"))
+        super().__init__(**kwargs)
+
+    def get_context(self, context):
+        return {**super().get_context(context), "config_problems": context.get("config_problems")}
+
+    def should_render(self, context):
+        return bool(context["config_problems"])
+
+
+def rendered_or_error(render):
+    """``render()``, or None and the reason when a name gives a secret file no name.
+
+    Such a name was saved before the plugin checked it; the page says so instead of failing.
+    """
+    from netbox_dhcp_kea_plugin import secret_files
+
+    try:
+        return render(), None
+    except secret_files.SecretFileError as exc:
+        return None, str(exc)
+
+
+# Shown in place of a configuration that rendered_or_error() could not render
+CONFIG_NOT_RENDERED = _("Not rendered: a name here gives no secret file name. Rename it; see Secret Files.")
+
+
 def kea_config_panel(element_id, title=None, **kwargs):
     """A D2 configuration rendered by the view as ``d2_config``."""
+    kwargs.setdefault("empty_message", CONFIG_NOT_RENDERED)
     return KeaJSONPanel(
         lambda _obj, ctx: ctx.get("d2_config"),
         title=title or _("kea-dhcp-ddns.conf"),
