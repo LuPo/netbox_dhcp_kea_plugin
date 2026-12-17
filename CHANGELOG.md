@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-17)
+
+Fixes found in a review of 1.0.0: secrets and permissions, the import, the API and the option data pages, and configurations Kea refused or ran otherwise than set. The server page and the rendering of a configuration are faster.
+
+### Upgrading from 1.0.0
+Run `python manage.py migrate` (migration `0027`, validators and help texts only) and restart NetBox. Then:
+
+- **Take secrets out of the change log.** Entries written before still hold them: run `python manage.py remove_logged_secrets`, with `--dry-run` first to count them. See *Fixed — stored secrets are no longer written to the change log*.
+- **API tokens need more permissions.** A token that calls `static-reservations/provision/` needs `ipam.add_ipaddress`, `dcim.add_macaddress` and `view_subnet` beside `add_staticreservation`, and `view_staticreservation` to read a reservation back by `external_id`. One that reads relay targets from the prefix side, the prefix API's `dhcp_config` or `relay-config/?prefix=`, needs `view_subnet`.
+- **`kea-config/` can answer 409** for a TSIG key, HA relationship or server whose name gives no secret file name. Rename it.
+- **Some configurations change once:** a MAC address that was in a subnet's reservations twice is now there once, with the others left out; with `enable_ddns` off, `Dhcp4` has no DDNS keys; VIVSO sub-options get full definitions. Check a server's *Configuration problems* panel, on its *KEA Configuration* tab, or `config-problems/` before deploying.
+- **Values saved before** that Kea refuses are not changed. Each shows as an error the next time its object is edited.
 
 ### Added — a server's configuration problems, on its KEA Configuration tab and in the REST API
 Some configurations NetBox rendered were refused by Kea, or run otherwise than set, and nothing said so before the deploy:
