@@ -504,9 +504,15 @@ class OptionData(NetBoxModel):
 
         return result
 
+    @classmethod
+    def for_config(cls):
+        """Option data with what rendering reads from each: vendor option space, definition and IP sources."""
+        return cls.objects.select_related("vendor_option_space", "definition").prefetch_related("ip_sources__ip_source")
+
     def kea_data(self):
         """The data Kea gets: assembled from the record fields and IP sources when the option has them."""
-        ip_sources = self.ip_sources.order_by("ordinal")
+        # In ordinal order, the model's own. all() reads what for_config() loaded; order_by() would query again.
+        ip_sources = self.ip_sources.all()
 
         if self.record_manual_fields and self.definition and self.definition.option_type == "record":
             # Record-type with IP sources: assemble from manual fields + resolved IPs
