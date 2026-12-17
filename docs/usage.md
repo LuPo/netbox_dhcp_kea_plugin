@@ -173,6 +173,11 @@ GET /api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/
 
 The `kea-config/` endpoints and the configuration tabs need no secret permission, since there is nothing to hide. The *KEA Configuration* tab lists the server's secret files, with where each comes from, but never their content.
 
+**The change log.** NetBox's change log and the data an event rule sends never hold a stored secret, so reading them needs no secret permission. Each entry has a fingerprint in its place, such as `secret_plaintext_fingerprint`: a short hash keyed with NetBox's `SECRET_KEY`, which changes when the secret does and cannot be turned back into it. So the change log still shows who changed a secret and when.
+
+- **Older entries.** Entries written by a version before this still hold the secret. `python manage.py remove_logged_secrets` takes it out of them and keeps the rest of each entry; with `--dry-run` it only counts them. Replace a secret that was logged where others could read it.
+- **NetBox Branching.** A merge replays the change log, so a secret set in a branch does not reach main. Set it again after the merge, or keep it in OpenBao.
+
 ### Logging
 
 A DHCP server and a D2 daemon each render a `loggers` section, so Kea logs to a file that Stork can show, and to stdout as before:

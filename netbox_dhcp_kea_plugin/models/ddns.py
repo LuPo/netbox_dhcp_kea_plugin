@@ -9,7 +9,7 @@ from django.urls import reverse
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
-from .common import validate_user_context
+from .common import StoredSecretsMixin, validate_user_context
 from .defaults import get_default_secret_backend
 from .loggers import KeaLoggersModel
 from .servers import DHCPServer
@@ -51,13 +51,15 @@ DDNS_CONFLICT_RESOLUTION_MODE_CHOICES = (
 )
 
 
-class TSIGKey(NetBoxModel):
+class TSIGKey(StoredSecretsMixin, NetBoxModel):
     """RFC 2845 TSIG key used to authenticate DNS UPDATE messages sent by D2.
 
     Secret storage is delegated to a pluggable backend (see
     ``secret_backends.py``) so the v1 plaintext model can be replaced later
     by Vault / external secret retrieval without any schema change.
     """
+
+    secret_fields = ("secret_plaintext",)
 
     name = models.CharField(
         max_length=255,

@@ -18,6 +18,7 @@ from netbox.plugins import get_plugin_config
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
 from .common import (
+    StoredSecretsMixin,
     credential_problems,
     in_zone,
     normalize_fqdn,
@@ -109,10 +110,11 @@ def order_client_classes(classes):
     return ordered
 
 
-class DHCPServer(KeaLoggersModel, NetBoxModel):
+class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
     """ISC KEA DHCP Server instance"""
 
     KEA_LOGGER_NAME = "kea-dhcp4"
+    secret_fields = ("ctrl_socket_auth_password",)
 
     HA_ROLE_CHOICES = (
         ("primary", "Primary"),

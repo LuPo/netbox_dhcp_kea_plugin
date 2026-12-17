@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed — stored secrets are no longer written to the change log
+A TSIG key's secret, an HA relationship's basic-auth password and a DHCP server's control socket password were recorded in NetBox's change log with every change to the object, and event rules sent them to webhooks. Anyone who could view object changes could read them without a `view_secret_*` permission. Both now leave them out. Each entry has a fingerprint instead, such as `secret_plaintext_fingerprint`: a short keyed hash that shows that a secret changed without giving it away.
+
+After upgrading:
+
+- Entries written before still hold the secrets. Run `python manage.py remove_logged_secrets` to take them out; `--dry-run` counts them first. Replace any secret NetBox stored while people who should not have it could view changes, or while an event rule sent these objects to a webhook.
+- With NetBox Branching, a secret set in a branch no longer reaches main with a merge. Set it again after merging, or keep it in OpenBao.
+
 ### Added — the filter forms' lookup pickers
 The *Filters* tab of every list now has NetBox's lookup picker next to the fields that support one, so a filter can be *is not*, *contains*, *starts with*, *greater than* or *is empty* as well as *is*: a server's name, status and HA role, an option definition's name, code and type, a reservation's subnet and MAC address, and so on. NetBox adds the picker only for models whose filterset is registered, and the plugin's were not. Yes/no filters and the computed ones (a DDNS domain's scope, an option definition's option space, a hook's allowed processes) have no picker.
 
