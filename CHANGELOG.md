@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixed — values Kea refuses were saved, and failed only when Kea loaded the configuration
+Each of these made Kea 3.0 and 3.2 refuse the whole configuration it was in. They are now refused when they are saved, in the forms, the REST API and the CSV import:
+
+- **Hook parameters** that are not a JSON object, such as a list or a string. Kea reads a hook's parameters as a map.
+- **A client class's boot fields** longer than a DHCP packet holds: a server host name over 63 bytes, a boot file name over 127. A letter outside ASCII counts as two bytes or more.
+- **Option definition and vendor option space names** with anything but letters, digits, hyphens and underscores, or starting or ending with a hyphen or underscore. That includes a dot or a space. The same goes for the space a definition encapsulates.
+- **Option definitions Kea cannot build:** dhcp4 code 0 or 255, a code over 255 in any DHCPv4 space, an array of strings, binary data or empty options, an array that encapsulates a space, and a record with fewer than two fields or a field type Kea has no record field of. A definition changed from a record to another type no longer keeps its record types; they used to stay in the database and be rendered, and Kea refused them.
+- **A client class test with `member()` of a class that does not exist,** or of the class itself. Kea's own classes are taken: `ALL`, `KNOWN`, `UNKNOWN`, `BOOTP`, and those starting with `VENDOR_CLASS_`, `HA_`, `AFTER_` or `EXTERNAL_`. A test saved before is checked when it changes.
+- **TSIG key names Kea's D2 cannot read as a DNS name:** with a colon, an empty label (two dots in a row, or a dot first), a label over 63 bytes, or more than 255 bytes in all.
+
+A TSIG key, an HA relationship and a DHCP server each name a secret file. Two names such as `site a` and `site-a` gave the same file name, and the secret files clashed only at deploy time; a name with no letters or digits made `kea-config/` fail with a server error. Both are refused now. `kea-config/` answers 409 for a name saved before, as `secret-files/` does, and the *KEA Configuration* tab says why it shows no configuration.
+
+Stork's env files are written line by line from a Stork server's database host, name and user, its base URL and endpoint name, and an agent group's Prometheus exporter address. A line break in one of them added a line, which could set another variable. These fields now refuse spaces, line breaks, quotes and backslashes.
+
+The checks apply to values entered from now on. A value saved before shows as an error on the form the next time the object is edited.
+
 ### Fixed — vendor sub-options sent in option 125 (VIVSO) were defined incompletely, or not at all
 Kea reads the sub-options of option 125 from the space `vendor-<enterprise id>` and needs each one defined there. The plugin wrote that definition from the client class that sends the sub-option, with the name, code and type only. An array sub-option was defined as a single value, and Kea refused the whole configuration over a record sub-option: `invalid number of data fields: 0 specified for the option of type 'record'`. A sub-option that encapsulates a space lost that too.
 

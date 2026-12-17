@@ -185,7 +185,7 @@ class D2DaemonConfigView(generic.ObjectView):
         context = {"servers": instance.servers_using()}
         if not instance.is_local:
             domains, _errors = instance.derived_domains()
-            context["d2_config"] = instance.render(domains)
+            context["d2_config"], _error = ui_panels.rendered_or_error(lambda: instance.render(domains))
             context.update(ui_panels.secret_files_context(lambda: instance.secret_files(domains)))
         return context
 

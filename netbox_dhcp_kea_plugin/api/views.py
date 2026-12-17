@@ -155,12 +155,18 @@ class DHCPServerViewSet(NetBoxModelViewSet):
         with only the domains and keys this server needs.
 
         It carries no secret: Kea reads them from the files ``secret-files``
-        lists.
+        lists. A name saved before the plugin checked it may give no file name,
+        and the answer is then 409, as it is for secret-files.
         """
+        from netbox_dhcp_kea_plugin import secret_files
+
         server = self.get_object()
-        config = server.to_kea_dict()
-        if get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns") and server.runs_local_d2():
-            config.update(server.d2_kea_dict())
+        try:
+            config = server.to_kea_dict()
+            if get_plugin_config("netbox_dhcp_kea_plugin", "enable_ddns") and server.runs_local_d2():
+                config.update(server.d2_kea_dict())
+        except secret_files.SecretFileError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(config)
 
     @action(detail=True, methods=["get"], url_path="secret-files")
@@ -511,12 +517,18 @@ class D2DaemonViewSet(NetBoxModelViewSet):
         A local daemon has one configuration per DHCP host, served with that
         server's kea-config, so it answers 409 here.
 
-        TSIG secrets are files: see ``secret-files``.
+        TSIG secrets are files: see ``secret-files``. A key name that gives no
+        file name answers 409 too.
         """
+        from netbox_dhcp_kea_plugin import secret_files
+
         daemon = self.get_object()
         if daemon.is_local:
             return Response({"detail": daemon.local_config_message()}, status=status.HTTP_409_CONFLICT)
-        return Response(daemon.to_kea_dict())
+        try:
+            return Response(daemon.to_kea_dict())
+        except secret_files.SecretFileError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
 
     @action(detail=True, methods=["get"], url_path="secret-files")
     def secret_files(self, request, pk=None):

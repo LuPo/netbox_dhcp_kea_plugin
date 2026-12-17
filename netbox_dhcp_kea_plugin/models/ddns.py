@@ -9,7 +9,7 @@ from django.urls import reverse
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
-from .common import StoredSecretsMixin, validate_user_context
+from .common import StoredSecretsMixin, secret_file_name_problem, validate_tsig_key_name, validate_user_context
 from .defaults import get_default_secret_backend
 from .loggers import KeaLoggersModel
 from .servers import DHCPServer
@@ -64,6 +64,7 @@ class TSIGKey(StoredSecretsMixin, NetBoxModel):
     name = models.CharField(
         max_length=255,
         unique=True,
+        validators=[validate_tsig_key_name],
         help_text="TSIG key name as it appears in Kea (e.g. 'd2.example.com.')",
     )
     description = models.CharField(max_length=200, blank=True)
@@ -233,6 +234,10 @@ class TSIGKey(StoredSecretsMixin, NetBoxModel):
             }.get(self.algorithm)
             if max_bits and self.digest_bits > max_bits:
                 errors["digest_bits"] = f"digest_bits ({self.digest_bits}) exceeds algorithm output size ({max_bits})."
+
+        problem = secret_file_name_problem(self, "TSIG key")
+        if problem:
+            errors["name"] = problem
 
         if errors:
             raise ValidationError(errors)

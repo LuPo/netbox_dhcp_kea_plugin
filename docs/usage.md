@@ -160,6 +160,8 @@ The rendered configuration holds no secret. Kea reads each one from a file:
 
 `<dir>` is the [`kea_secret_dir`](configuration.md#core-settings) setting, `/etc/kea/secrets` by default. A name keeps its letters, digits, `.`, `_` and `-`; anything else becomes `-`, a TSIG key's trailing dot goes, and so do leading dots. Both HA peers name the same file.
 
+So `site a` and `site-a` give the same file name. A TSIG key, an HA relationship or a DHCP server is refused a name that gives the file name another of its kind has, or no file name at all, such as `@@@`. A name saved before this check is not checked again until it changes. If it gives no file name, `kea-config/` and `secret-files/` answer 409 with the name, and the *KEA Configuration* tab says why it shows no configuration.
+
 The deployment writes the files before it installs the configuration, because Kea reads them while it parses. It gets the list from:
 
 ```bash

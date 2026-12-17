@@ -1,7 +1,6 @@
 """DHCP servers."""
 
 import ipaddress as ipaddress_module
-import re
 
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
@@ -18,12 +17,14 @@ from netbox.plugins import get_plugin_config
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
 from .common import (
+    MEMBER_REFERENCE,
     StoredSecretsMixin,
     binding_problem,
     credential_problems,
     in_zone,
     normalize_fqdn,
     pki_allowed_zone_suffixes,
+    secret_file_name_problem,
     validate_lease_timers,
     validate_user_context,
 )
@@ -44,9 +45,6 @@ from .leases import (
     threshold_problem,
 )
 from .loggers import KeaLoggersModel
-
-# A class a test expression refers to: member('name')
-_MEMBER_REFERENCE = re.compile(r"member\(\s*'([^']*)'\s*\)")
 
 # ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
 # and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
@@ -99,7 +97,7 @@ def order_client_classes(classes):
         if cc.name in placed or cc.name in visiting:
             return
         visiting.add(cc.name)
-        for name in sorted(set(_MEMBER_REFERENCE.findall(cc.test_expression or ""))):
+        for name in sorted(set(MEMBER_REFERENCE.findall(cc.test_expression or ""))):
             if name in by_name:
                 place(by_name[name])
         visiting.discard(cc.name)
@@ -732,6 +730,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
     def clean(self):
         """Validate HA and control socket configuration."""
         super().clean()
+
+        # The control socket's credentials go into a directory named after the server
+        problem = secret_file_name_problem(self, "DHCP server")
+        if problem:
+            raise ValidationError({"name": problem})
 
         # If ha_relationship is set, ha_role and ha_address are required
         if self.ha_relationship:

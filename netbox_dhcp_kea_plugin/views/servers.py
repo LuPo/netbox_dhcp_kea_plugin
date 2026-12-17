@@ -284,6 +284,7 @@ class DHCPServerKeaConfigView(generic.ObjectView):
                     # Open: the outer object and Dhcp4; its sections (subnet4, client-classes...) start folded
                     open_depth=2,
                     actions=[ui_panels.ExportAction("kea-config")],
+                    empty_message=ui_panels.CONFIG_NOT_RENDERED,
                 ),
                 ui_panels.secret_files_panel(),
             ),
@@ -292,8 +293,9 @@ class DHCPServerKeaConfigView(generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         # The configuration names secret files and holds no secret, so it needs no permission.
+        kea_config, _error = ui_panels.rendered_or_error(instance.to_kea_dict)
         return {
-            "kea_config": instance.to_kea_dict(),
+            "kea_config": kea_config,
             **ui_panels.secret_files_context(instance.secret_files),
         }
 
@@ -302,7 +304,10 @@ class DHCPServerKeaConfigView(generic.ObjectView):
             from django.http import HttpResponse
 
             server = self.get_object(**kwargs)
-            response = HttpResponse(json.dumps(server.to_kea_dict(), indent=4), content_type="application/json")
+            kea_config, error = ui_panels.rendered_or_error(server.to_kea_dict)
+            if error:
+                return HttpResponse(error, status=409, content_type="text/plain")
+            response = HttpResponse(json.dumps(kea_config, indent=4), content_type="application/json")
             response["Content-Disposition"] = f'attachment; filename="{server.name}_kea-config.json"'
             return response
         return super().get(request, **kwargs)
@@ -348,5 +353,5 @@ class DHCPServerD2ConfigView(generic.ObjectView):
             "derived": derived,
         }
         if context["runs_local_d2"]:
-            context["d2_config"] = instance.d2_kea_dict(derived=derived)
+            context["d2_config"], _error = ui_panels.rendered_or_error(lambda: instance.d2_kea_dict(derived=derived))
         return context
