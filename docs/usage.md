@@ -70,6 +70,16 @@ GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.100.0/24&vrf=C
 GET /api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/
 ```
 
+### Permissions
+
+All three need `view_subnet` for the subnet, as well as `view_prefix` for the first two. Viewing the prefix alone is not enough:
+
+- **Method 1** returns `"dhcp_config": null` for a prefix whose subnet the user may not view.
+- **Method 2** answers **403** to a user with no `view_subnet` permission at all, so that a script does not read a missing permission as "no DHCP here" and take the relay off its routers. A subnet outside the user's permission reads as `"dhcp_config": null`, and a prefix outside it as **404**.
+- **Method 3** answers **404** for a subnet the user may not view.
+
+The *DHCP Configuration* panel on a prefix's page follows the same rule.
+
 ### Using relay targets in network configs
 
 The `relay_targets` array contains every DHCP server IP that should receive relayed requests. For HA configurations, this includes all servers in the relationship — configure them all as helpers so failover is transparent.
@@ -108,6 +118,8 @@ GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/kea-config/
 ```
 
 The endpoint returns a `Dhcp4` dictionary including the items below. Its `interfaces-config` is a placeholder, `["*"]`: set the interfaces in the deployment.
+
+It takes `view_dhcpserver` for the server and renders everything the server uses, whatever the user may view of its subnets, classes and options one by one: a configuration with parts left out is not one to deploy. So viewing a server means reading everything it renders.
 
 - Global options
 - Client class definitions
@@ -168,10 +180,19 @@ GET /api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/
 
 - **What's listed.** Exactly the files the server's configurations name: its `Dhcp4`, and the `DhcpDdns` of its local D2 daemon. A remote D2 daemon has its own list; a local one answers 409, as its `kea-config/` does.
 - **What each file holds.** A `reference` to OpenBao, for the deployment to resolve, or the `value` NetBox stores. Write the content exactly, with no trailing newline.
-- **Who may read it.** A `value` needs the permission for its kind: `view_secret_tsigkey`, `view_secret_dhcpharelationship` or `view_secret_dhcpserver`. Without one of them, the whole list answers **403**, never a partial list, since the deployment removes files it doesn't find listed. A reference, and the control socket's user, need no permission.
+- **Who may read it.** A `value` needs the permission for its kind: `view_secret_tsigkey`, `view_secret_dhcpharelationship` or `view_secret_dhcpserver`. Without one of them, the whole list answers **403**, never a partial list, since the deployment removes files it doesn't find listed. The same when the permission is limited to some objects and the list has a value of another. A reference, and the control socket's user, need no permission.
 - **The paths.** Every path is absolute, normalised and inside `directory`, so the deployment can remove anything under it that isn't listed.
 
 The `kea-config/` endpoints and the configuration tabs need no secret permission, since there is nothing to hide. The *KEA Configuration* tab lists the server's secret files, with where each comes from, but never their content.
+
+**A permission limited to some objects.** NetBox can limit a permission to some objects by its constraints, and the `view_secret_*` permissions follow that wherever a stored secret is read. The REST API returns the secret only with the objects the permission covers, and a TSIG key's page shows it only for those keys. The *All Data* export writes a secret's column only when the permission covers every object in the file: a blank cell for the others would empty their secret when the file is imported again.
+
+**The edit forms.** An edit form shows a row of dots where a secret is stored. They are not the secret, which the page never holds, so a user who may change an object cannot read its secret from the form. Leave the dots to keep the secret. Emptying the field, or typing a new value in it, works as it does on a new object.
+
+**The change log.** NetBox's change log and the data an event rule sends never hold a stored secret, so reading them needs no secret permission. Each entry has a fingerprint in its place, such as `secret_plaintext_fingerprint`: a short hash keyed with NetBox's `SECRET_KEY`, which changes when the secret does and cannot be turned back into it. So the change log still shows who changed a secret and when.
+
+- **Older entries.** Entries written by a version before this still hold the secret. `python manage.py remove_logged_secrets` takes it out of them and keeps the rest of each entry; with `--dry-run` it only counts them. Replace a secret that was logged where others could read it.
+- **NetBox Branching.** A merge replays the change log, so a secret set in a branch does not reach main. Set it again after the merge, or keep it in OpenBao.
 
 ### Logging
 
@@ -230,7 +251,7 @@ To hand the role over, open the HA relationship and use **Change primary** in th
 - every subnet, client class and global option data of the primary moves to the new primary;
 - the two servers swap roles — the former primary takes the role the new one had (standby, secondary or backup).
 
-It is done as a whole or not at all: if either server fails validation, nothing changes. The button appears once the relationship has a primary and at least one other member, and needs the `change` permission on the HA relationship and on DHCP servers.
+It is done as a whole or not at all: if either server fails validation, nothing changes. The button appears once the relationship has a primary and at least one other member, and needs the `change` permission on the HA relationship and on DHCP servers. A `change` permission limited to some servers has to cover both the current primary and the new one, on the page and through the API.
 
 The same through the API:
 
@@ -327,10 +348,12 @@ It is published per peer in the `ha_proxy` plan as `peers[].fqdn` (and as `peers
 | Action | Result |
 |---|---|
 | Delete a bound DNS record | **Refused** — the error names the servers using it. A certificate pinned to a name nothing serves would fail, and PKI onboarding refuses names that do not resolve. |
-| Delete the DHCP server | The bound record is deleted with it, unless another DHCP server or a Stork server is bound to the same one. |
+| Delete the DHCP server | The bound record is deleted with it, unless another DHCP server or a Stork server is bound to the same one. Its PTR record goes too and the zone's serial is updated, as when the record is deleted in netbox-plugin-dns. |
 | Rename the bound record | `pki_fqdn` is re-derived, so the published pin cannot drift from the certificate. |
 
 The binding is a soft reference rather than a database foreign key, so the integrity above is supplied by signals, not by the database.
+
+**Binding over the REST API.** `pki_record_id`, and a Stork server's `endpoint_record_id`, take the ID of a record the picker would offer: an active, unmanaged `A`, `AAAA` or `CNAME` record that the user may view. Any other ID is refused with a 400. The record's name is then checked like a typed one, against `pki_allowed_zone_suffixes`. A binding is checked when it is made, so a record that becomes inactive later does not block other changes to the server.
 
 !!! tip "With the DNS integration off"
 
@@ -724,12 +747,28 @@ Request fields:
 | `external_id` | no | Identifier in the originating system — **makes the call idempotent** |
 | `description` | no | Free-form description |
 
+Permissions:
+
+| Permission | For |
+|---|---|
+| `add_staticreservation` | the reservation |
+| `ipam.add_ipaddress` | the IP address created with it |
+| `dcim.add_macaddress` | the MAC address created with it |
+| `view_subnet` | the subnet to allocate in |
+| `view_staticreservation` | reading back the reservation an `external_id` already has |
+
+Where one of them is limited to some objects by its constraints, what the call would create has
+to be inside them, or nothing is created.
+
 Responses:
 
 - **`201 Created`** — a new reservation; the body is the full reservation, including the allocated
   `ip_address`.
 - **`200 OK`** — an `external_id` that already exists; the body is the **existing** reservation,
   unchanged (safe to retry).
+- **`403 Forbidden`** — one of the three `add` permissions is missing or does not cover what
+  would be created, or the reservation an `external_id` already has is not one the user may view.
+  A subnet the user may not view reads as an unknown subnet, with a **400**.
 - **`400 Bad Request`** — no out-of-pool capacity, the MAC is already reserved in that subnet, or
   the MAC is invalid: the body is `{"errors": …}`. A payload that is missing a field or names an
   unknown subnet gets the usual per-field body, such as `{"subnet": ["…"]}`.
@@ -781,8 +820,10 @@ It leaves out:
 
 - standard option definitions and standard hooks, which the plugin creates when it is
   installed;
-- a TSIG key's `secret_plaintext` and an HA relationship's `ha_basic_auth_password`, unless
-  you have the `view_secret_tsigkey` or `view_secret_dhcpharelationship` permission.
+- a TSIG key's `secret_plaintext`, an HA relationship's `ha_basic_auth_password` and a DHCP
+  server's `ctrl_socket_auth_password`, unless your `view_secret_tsigkey`,
+  `view_secret_dhcpharelationship` or `view_secret_dhcpserver` permission covers every object
+  in the file.
 
 Settings that the import doesn't take aren't in the file either, such as a server's hook
 groups and option data; set them on the object's edit form. DDNS server overrides have no
@@ -814,7 +855,7 @@ import, so their *All Data* is NetBox's table export.
 | `/api/plugins/netbox_dhcp_kea_plugin/client-classes/` | Client classifications |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnets/` | Subnet configurations |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/` | Relay config for a subnet |
-| `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/pools/` | Pool configurations of a subnet |
+| `/api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/pools/` | Pool configurations of a subnet, those `view_subnetpool` covers |
 | `/api/plugins/netbox_dhcp_kea_plugin/subnet-pools/` | Subnet-pool configurations |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/` | Explicit host reservations (CRUD) |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |

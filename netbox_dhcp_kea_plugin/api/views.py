@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from ipam.api.serializers import IPAddressSerializer
 from ipam.filtersets import IPAddressFilterSet
 from ipam.models import IPAddress, Prefix
@@ -34,6 +35,7 @@ from ..models import (
     TSIGKey,
     VendorOptionSpace,
 )
+from ..permissions import outside_permission
 from .serializers import (
     ClientClassSerializer,
     D2DaemonSerializer,
@@ -195,7 +197,8 @@ class SubnetViewSet(NetBoxModelViewSet):
         """
         subnet = self.get_object()
         pool_configs = (
-            SubnetPool.objects.filter(subnet=subnet)
+            SubnetPool.objects.restrict(request.user, "view")
+            .filter(subnet=subnet)
             .select_related("ip_range", "client_class")
             .prefetch_related("evaluate_additional_classes", "option_data")
         )
@@ -241,23 +244,46 @@ class StaticReservationViewSet(NetBoxModelViewSet):
 
         Returns the created reservation (``201``), or the existing one when
         ``external_id`` already exists (``200``).
+
+        Besides ``add_staticreservation`` it takes ``ipam.add_ipaddress`` and
+        ``dcim.add_macaddress``, for the two objects it creates with the
+        reservation, and ``view_subnet`` for the subnet.
         """
-        in_serializer = StaticReservationProvisionSerializer(data=request.data)
+        user = request.user
+        missing = [perm for perm in ("ipam.add_ipaddress", "dcim.add_macaddress") if not user.has_perm(perm)]
+        if missing:
+            raise PermissionDenied(
+                f"Provisioning creates an IP address and a MAC address as well: {', '.join(missing)} required."
+            )
+
+        in_serializer = StaticReservationProvisionSerializer(data=request.data, context={"request": request})
         in_serializer.is_valid(raise_exception=True)
         data = in_serializer.validated_data
 
         try:
-            reservation, created = data["subnet"].allocate_reservation(
-                data["mac_address"],
-                hostname=data.get("hostname", ""),
-                dns_name=data.get("dns_name", ""),
-                source=data.get("source", ""),
-                external_id=data.get("external_id") or None,
-                description=data.get("description", ""),
-            )
+            # In one transaction, so that what an add permission does not cover is not kept
+            with transaction.atomic():
+                reservation, created = data["subnet"].allocate_reservation(
+                    data["mac_address"],
+                    hostname=data.get("hostname", ""),
+                    dns_name=data.get("dns_name", ""),
+                    source=data.get("source", ""),
+                    external_id=data.get("external_id") or None,
+                    description=data.get("description", ""),
+                )
+                if created:
+                    refused = outside_permission(
+                        user, "add", (reservation, reservation.ip_address, reservation.mac_address)
+                    )
+                    if refused:
+                        kinds = ", ".join(str(obj._meta.verbose_name) for obj in refused)
+                        raise PermissionDenied(f"Your add permission does not cover this: {kinds}.")
         except DjangoValidationError as exc:
             detail = exc.message_dict if hasattr(exc, "error_dict") else exc.messages
             return Response({"errors": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not created and outside_permission(user, "view", (reservation,)):
+            raise PermissionDenied("A reservation with this external ID exists, and you may not view it.")
 
         out = StaticReservationSerializer(reservation, context={"request": request})
         return Response(
@@ -284,10 +310,11 @@ class SubnetIPChoicesView(ListAPIView):
         subnet_id = self.request.query_params.get("subnet_id")
         if not subnet_id:
             return IPAddress.objects.none()
-        subnet = Subnet.objects.select_related("prefix").filter(pk=subnet_id).first()
+        user = self.request.user
+        subnet = Subnet.objects.restrict(user, "view").select_related("prefix").filter(pk=subnet_id).first()
         if subnet is None:
             return IPAddress.objects.none()
-        base = IPAddress.objects.filter(
+        base = IPAddress.objects.restrict(user, "view").filter(
             address__net_host_contained=str(subnet.prefix.prefix),
             vrf=subnet.prefix.vrf,
         )
@@ -317,6 +344,12 @@ class PrefixRelayConfigView(APIView):
         prefix_str = request.query_params.get("prefix")
         vrf_name = request.query_params.get("vrf")
 
+        # The relay targets are a subnet's data, so viewing prefixes is not
+        # enough. Refused rather than answered with no DHCP config: a client
+        # that read an empty answer would take the relay off its routers.
+        if not request.user.has_perm("netbox_dhcp_kea_plugin.view_subnet"):
+            raise PermissionDenied("Reading a prefix's relay configuration requires view_subnet.")
+
         if not prefix_str:
             return Response(
                 {"error": "prefix query parameter is required"},
@@ -330,9 +363,9 @@ class PrefixRelayConfigView(APIView):
         else:
             filters["vrf__isnull"] = True  # Global VRF
 
-        # Find the prefix
+        # Find the prefix, among those the user may view
         try:
-            prefix = Prefix.objects.get(**filters)
+            prefix = Prefix.objects.restrict(request.user, "view").get(**filters)
         except Prefix.DoesNotExist:
             vrf_display = vrf_name or "global"
             return Response(
@@ -345,10 +378,9 @@ class PrefixRelayConfigView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Check if DHCP config exists
-        try:
-            dhcp_config = prefix.dhcp_config
-        except Subnet.DoesNotExist:
+        # Check if DHCP config exists, and is the user's to view
+        dhcp_config = Subnet.objects.restrict(request.user, "view").filter(prefix=prefix).first()
+        if dhcp_config is None:
             return Response(
                 {
                     "prefix": prefix_str,
@@ -388,9 +420,18 @@ class DHCPHARelationshipViewSet(NetBoxModelViewSet):
         relationship = self.get_object()
         in_serializer = HAChangePrimarySerializer(data=request.data)
         in_serializer.is_valid(raise_exception=True)
+        new_primary = in_serializer.validated_data["new_primary"]
+
+        # Both servers change, so both have to be the user's to change
+        current_primary = relationship.get_primary_server()
+        swapped = [server for server in (current_primary, new_primary) if server is not None]
+        if outside_permission(request.user, "change", swapped):
+            raise PermissionDenied(
+                "Changing the primary changes both servers: your change_dhcpserver permission has to cover each."
+            )
 
         try:
-            moved = relationship.change_primary(in_serializer.validated_data["new_primary"])
+            moved = relationship.change_primary(new_primary)
         except DjangoValidationError as exc:
             return Response({"errors": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 

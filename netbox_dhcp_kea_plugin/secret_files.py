@@ -229,8 +229,14 @@ def files_for_server(server, derived=None):
 
 
 def missing_permissions(user, files):
-    """The permissions ``user`` lacks to read the values among ``files``, sorted."""
-    return sorted({entry.permission for entry in files if entry.permission and not user.has_perm(entry.permission)})
+    """The permissions ``user`` lacks to read the values among ``files``, sorted.
+
+    Each is asked for the object the file comes from, so a permission limited
+    to some objects does not open the secrets of the others.
+    """
+    return sorted(
+        {entry.permission for entry in files if entry.permission and not user.has_perm(entry.permission, entry.source)}
+    )
 
 
 def response(files):

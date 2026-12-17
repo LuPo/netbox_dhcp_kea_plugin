@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Fixed — the plugin's own endpoints skipped a permission's constraints
+NetBox can limit a permission to some objects by its constraints. Its generic views and API endpoints follow that; several places where the plugin checks a permission itself asked only whether the user had the permission at all:
+
+- **Stored secrets.** A `view_secret_*` permission limited to some objects showed the secret of every object: in the REST API, in `secret-files/`, in the *All Data* export and on a TSIG key's page. Each now asks for the object. The export writes a secret's column only when the permission covers every object in the file, since a blank cell would empty a secret on the next import.
+- **`static-reservations/provision/`** asked for `add_staticreservation` alone, though it also creates an IP address and a MAC address. It took any subnet, and an `external_id` returned the reservation that has it, wherever that is. It now takes `ipam.add_ipaddress` and `dcim.add_macaddress` as well, only allocates in a subnet the user may view, creates nothing that an `add` permission's constraints leave out, and returns an existing reservation only to a user who may view it.
+- **`subnets/{id}/pools/`** lists the pool configurations the user may view. The address picker of the static reservation form offers nothing for a subnet the user may not view, and otherwise only the addresses the user may view.
+- **Change primary**, on the page and as `change-primary/`, asks that the user's `change` permission covers both servers.
+
+`kea-config/` still renders everything a server uses: a configuration with parts left out is not one to deploy. Viewing a server means reading everything it renders.
+
+After upgrading, give a token that calls `provision/` these permissions beside `add_staticreservation`: `ipam.add_ipaddress`, `dcim.add_macaddress`, `view_subnet`, and `view_staticreservation` if it sends an `external_id` again to read the reservation back. Without the first two the call answers 403.
+
+### Fixed — a prefix's DHCP data was shown without `view_subnet`
+The *DHCP Configuration* panel on a prefix's page, the `dhcp_config` field the plugin adds to NetBox's prefix API, and the `relay-config/?prefix=` lookup showed a subnet's server, relay targets, classes and options to anyone who could view the prefix. All three now ask for `view_subnet` on the subnet. The lookup also found prefixes the user's own permission hides; it no longer does.
+
+After upgrading, give `view_subnet` to the users and API tokens that read relay targets from the prefix side. Without it the prefix API returns `"dhcp_config": null` and the `relay-config/` lookup answers 403.
+
+### Fixed — the REST API accepted any DNS record ID as a bound record
+A DHCP server's `pki_record_id` and a Stork server's `endpoint_record_id` took any number over the REST API, while the forms offer only active, unmanaged `A`, `AAAA` and `CNAME` records. Since deleting the server deletes the record it is bound to, a user who could change and delete servers could delete any DNS record. The models now hold the picker's rule, so the API refuses another record with a 400, and a user can bind only a record they may view. A bound record's name is checked against `pki_allowed_zone_suffixes` as a typed name is. The bound record is also deleted the way netbox-plugin-dns deletes one: its PTR record goes with it and the zone's serial is updated, which a server's deletion skipped before.
+
+### Fixed — edit forms no longer send a stored secret to the page
+The edit forms of a TSIG key, an HA relationship and a DHCP server filled the secret's field with the stored value. The field was masked, but the value was in the page source, so a user who could change the object could read a secret without its `view_secret_*` permission. The forms now show a row of dots that are not the secret. Leave them to keep it; emptying the field or typing a new value works as before.
+
+### Fixed — stored secrets are no longer written to the change log
+A TSIG key's secret, an HA relationship's basic-auth password and a DHCP server's control socket password were recorded in NetBox's change log with every change to the object, and event rules sent them to webhooks. Anyone who could view object changes could read them without a `view_secret_*` permission. Both now leave them out. Each entry has a fingerprint instead, such as `secret_plaintext_fingerprint`: a short keyed hash that shows that a secret changed without giving it away.
+
+After upgrading:
+
+- Entries written before still hold the secrets. Run `python manage.py remove_logged_secrets` to take them out; `--dry-run` counts them first. Replace any secret NetBox stored while people who should not have it could view changes, or while an event rule sent these objects to a webhook.
+- With NetBox Branching, a secret set in a branch no longer reaches main with a merge. Set it again after merging, or keep it in OpenBao.
+
 ### Added — the filter forms' lookup pickers
 The *Filters* tab of every list now has NetBox's lookup picker next to the fields that support one, so a filter can be *is not*, *contains*, *starts with*, *greater than* or *is empty* as well as *is*: a server's name, status and HA role, an option definition's name, code and type, a reservation's subnet and MAC address, and so on. NetBox adds the picker only for models whose filterset is registered, and the plugin's were not. Yes/no filters and the computed ones (a DDNS domain's scope, an option definition's option space, a hook's allowed processes) have no picker.
 

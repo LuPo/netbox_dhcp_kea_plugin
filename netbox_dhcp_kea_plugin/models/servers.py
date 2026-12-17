@@ -18,6 +18,8 @@ from netbox.plugins import get_plugin_config
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
 from .common import (
+    StoredSecretsMixin,
+    binding_problem,
     credential_problems,
     in_zone,
     normalize_fqdn,
@@ -109,10 +111,11 @@ def order_client_classes(classes):
     return ordered
 
 
-class DHCPServer(KeaLoggersModel, NetBoxModel):
+class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
     """ISC KEA DHCP Server instance"""
 
     KEA_LOGGER_NAME = "kea-dhcp4"
+    secret_fields = ("ctrl_socket_auth_password",)
 
     HA_ROLE_CHOICES = (
         ("primary", "Primary"),
@@ -1131,8 +1134,14 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
 
     def _validate_pki_identity(self):
         """Validate the PKI identity used to pin this host by SAN."""
+        problem = binding_problem(self, "pki_record_id")
+        if problem:
+            raise ValidationError({"pki_record_id": problem})
+
         errors = {}
-        fqdn = self.normalize_pki_fqdn(self.pki_fqdn)
+        # A bound record is the identity, as in save(): check the name it gives.
+        bound = self.pki_record()
+        fqdn = self.normalize_pki_fqdn(bound.fqdn if bound is not None else self.pki_fqdn)
 
         # An address can never be an identity: TLS SNI cannot carry one at all
         # (RFC 6066), and a SAN matcher built from it will never match.

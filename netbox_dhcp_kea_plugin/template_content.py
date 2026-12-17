@@ -21,21 +21,28 @@ class PrefixDHCPInfo(PluginTemplateExtension):
         if not isinstance(obj, Prefix):
             return ""
 
-        try:
-            dhcp_config = (
-                Subnet.objects.select_related("server", "client_class")
-                .prefetch_related("option_data", "evaluate_additional_classes")
-                .get(prefix=obj)
-            )
-
-            return self.render(
-                "netbox_dhcp_kea_plugin/inc/prefix_dhcp_panel.html",
-                extra_context={
-                    "dhcp_config": dhcp_config,
-                },
-            )
-        except Subnet.DoesNotExist:
+        request = self.context.get("request")
+        if request is None:
             return ""
+
+        # Viewing the prefix is not enough: the panel shows the subnet's server,
+        # classes and options.
+        dhcp_config = (
+            Subnet.objects.restrict(request.user, "view")
+            .select_related("server", "client_class")
+            .prefetch_related("option_data", "evaluate_additional_classes")
+            .filter(prefix=obj)
+            .first()
+        )
+        if dhcp_config is None:
+            return ""
+
+        return self.render(
+            "netbox_dhcp_kea_plugin/inc/prefix_dhcp_panel.html",
+            extra_context={
+                "dhcp_config": dhcp_config,
+            },
+        )
 
 
 template_extensions = [PrefixDHCPInfo]

@@ -14,6 +14,7 @@ from utilities.views import register_model_view
 
 from .. import filtersets, forms, models, tables
 from ..export import ImportReadyExportMixin
+from ..permissions import outside_permission
 from ..ui import panels as ui_panels
 from ..ui.attrs import hinted
 
@@ -119,7 +120,16 @@ class DHCPHARelationshipChangePrimaryView(generic.ObjectEditView):
         if form.is_valid():
             former_primary = relationship.get_primary_server()
             new_primary = form.cleaned_data["new_primary"]
+            swapped = [server for server in (former_primary, new_primary) if server is not None]
             try:
+                # additional_permissions asks for the permission, not for these two servers
+                if outside_permission(request.user, "change", swapped):
+                    raise ValidationError(
+                        _(
+                            "Changing the primary changes both servers: "
+                            "your change_dhcpserver permission has to cover each."
+                        )
+                    )
                 moved = relationship.change_primary(new_primary)
             except ValidationError as error:
                 form.add_error(None, error.messages)

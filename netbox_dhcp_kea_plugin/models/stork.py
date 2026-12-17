@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
-from .common import normalize_fqdn
+from .common import binding_problem, normalize_fqdn
 
 STORK_LOG_LEVEL_CHOICES = (
     ("DEBUG", "Debug"),
@@ -289,6 +289,10 @@ class StorkServer(NetBoxModel):
     def clean(self):
         """Reject only what cannot render a usable endpoint."""
         super().clean()
+
+        problem = binding_problem(self, "endpoint_record_id")
+        if problem:
+            raise ValidationError({"endpoint_record_id": problem})
 
         if self.endpoint_type == "dns" and not self.endpoint_fqdn:
             # The record wins when bound, so consult it before giving up.

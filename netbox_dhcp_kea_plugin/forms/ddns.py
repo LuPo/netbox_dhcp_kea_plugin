@@ -32,7 +32,7 @@ from ..models import (
     SubnetPool,
     TSIGKey,
 )
-from .common import ImportModelDefaultsMixin, _secret_password_input, log_import_fields
+from .common import ImportModelDefaultsMixin, StoredSecretFormMixin, _secret_password_input, log_import_fields
 
 try:
     from netbox_dns.models import Zone as _DNSZone
@@ -46,7 +46,7 @@ except ImportError:  # netbox_dns is optional unless enable_ddns=True
     _DNSNameServer = None
 
 
-class TSIGKeyForm(NetBoxModelForm):
+class TSIGKeyForm(StoredSecretFormMixin, NetBoxModelForm):
     fieldsets = (
         FieldSet("name", "description", "tags", name="General"),
         FieldSet("algorithm", "digest_bits", name="Algorithm"),
@@ -72,7 +72,6 @@ class TSIGKeyForm(NetBoxModelForm):
         }
 
     def __init__(self, *args, **kwargs):
-        request = kwargs.pop("request", None)
         super().__init__(*args, **kwargs)
 
         # Show only the secret field relevant to the selected backend.
@@ -81,14 +80,6 @@ class TSIGKeyForm(NetBoxModelForm):
             del self.fields["secret_plaintext"]
         if secret_backend != "vault":
             del self.fields["secret_ref"]
-
-        # Hide the plaintext secret from users who lack the reveal perm when
-        # editing. New objects always show the field (you need to set it
-        # somehow, and creating the row implies write).
-        if self.instance.pk and request is not None:
-            if not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_tsigkey"):
-                if "secret_plaintext" in self.fields:
-                    del self.fields["secret_plaintext"]
 
 
 class TSIGKeyFilterForm(NetBoxModelFilterSetForm):

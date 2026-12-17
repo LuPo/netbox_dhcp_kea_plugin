@@ -33,11 +33,18 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
+from ..models.common import BINDABLE_RECORD_TYPES, bindable_records
 from ..models.loggers import LOG_SEVERITY_CHOICES
-from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input, log_import_fields
+from .common import (
+    ImportModelDefaultsMixin,
+    StoredSecretFormMixin,
+    _secret_password_input,
+    _secret_text_input,
+    log_import_fields,
+)
 
 
-class DHCPServerForm(NetBoxModelForm):
+class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
     ip_address = DynamicModelChoiceField(
         queryset=IPAddress.objects.all(),
         help_text="IP address of the DHCP server (from NetBox IPAM)",
@@ -321,7 +328,6 @@ class DHCPServerForm(NetBoxModelForm):
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_netbox_dns"):
             return
         try:
-            from netbox_dns.models import Record as DNSRecord
             from netbox_dns.models import Zone as DNSZone
         except ImportError:
             return
@@ -330,8 +336,8 @@ class DHCPServerForm(NetBoxModelForm):
         # to name a certificate after; the PKI name is a deliberate service record.
         # Inactive records are excluded too: PKI onboarding resolves the name
         # before minting a certificate and refuses one that does not resolve.
-        queryset = DNSRecord.objects.filter(type__in=("A", "AAAA", "CNAME"), managed=False, status="active")
-        query_params = {"type": ["A", "AAAA", "CNAME"], "managed": False, "status": "active"}
+        queryset = bindable_records()
+        query_params = {"type": list(BINDABLE_RECORD_TYPES), "managed": False, "status": "active"}
         help_text = (
             "The DNS record naming this host in the PKI. The PKI FQDN is derived from it, "
             "the record cannot be deleted while bound, and deleting this server deletes it."

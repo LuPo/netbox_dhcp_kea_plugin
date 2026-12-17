@@ -107,13 +107,16 @@ class DHCPKEAConfig(PluginConfig):
         from .models import Subnet
 
         def get_dhcp_config(self, obj):
-            """Return DHCP config with server info and relay targets."""
-            try:
-                config = obj.dhcp_config
-            except Subnet.DoesNotExist:
-                return None
+            """Return DHCP config with server info and relay targets, to a user who may view the subnet."""
+            subnets = Subnet.objects.select_related("server")
+            request = self.context.get("request")
+            if request is not None:
+                # Viewing the prefix is not enough. Without a request there is
+                # no user to ask, as when an event rule builds its payload.
+                subnets = subnets.restrict(request.user, "view")
+            config = subnets.filter(prefix=obj).first()
 
-            if not config or not config.server:
+            if config is None or not config.server:
                 return None
 
             return config.get_relay_config()

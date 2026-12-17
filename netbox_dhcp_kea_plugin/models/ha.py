@@ -5,7 +5,7 @@ from django.db import models, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
-from .common import credential_problems
+from .common import StoredSecretsMixin, credential_problems
 from .ddns import TSIGKey
 from .leases import adaptive_lease_supported
 from .servers import (
@@ -22,12 +22,14 @@ def basic_auth_problems(user, password):
     return credential_problems(user, password, "ha_basic_auth_user", "ha_basic_auth_password", "HA basic-auth")
 
 
-class DHCPHARelationship(NetBoxModel):
+class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
     """High Availability relationship between KEA DHCP servers.
 
     Defines the HA configuration including mode (hot-standby, load-balancing, passive-backup),
     timing parameters, and multi-threading settings.
     """
+
+    secret_fields = ("ha_basic_auth_password",)
 
     HA_MODE_CHOICES = (
         ("hot-standby", "Hot Standby"),

@@ -20,6 +20,7 @@ from ..models import (
     StorkServer,
     normalize_fqdn,
 )
+from ..models.common import BINDABLE_RECORD_TYPES, bindable_records
 from .common import ImportModelDefaultsMixin
 
 # --- StorkServer Forms ---
@@ -80,13 +81,13 @@ class StorkServerForm(NetBoxModelForm):
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_netbox_dns"):
             return
         try:
-            from netbox_dns.models import Record as DNSRecord
+            queryset = bindable_records()
         except ImportError:
             return
 
         self.fields["endpoint_record"] = DynamicModelChoiceField(
-            queryset=DNSRecord.objects.filter(type__in=("A", "AAAA", "CNAME"), managed=False, status="active"),
-            query_params={"type": ["A", "AAAA", "CNAME"], "managed": False, "status": "active"},
+            queryset=queryset,
+            query_params={"type": list(BINDABLE_RECORD_TYPES), "managed": False, "status": "active"},
             required=False,
             label="Endpoint DNS record",
             help_text=(
