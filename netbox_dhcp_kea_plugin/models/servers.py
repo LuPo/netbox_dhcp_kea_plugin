@@ -1806,6 +1806,16 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                         seen_definitions.add(def_key)
                         option_defs.append(definition.to_kea_dict())
 
+        # Options sent in option 125 (VIVSO), wherever they are set: Kea reads them from
+        # the space vendor-<enterprise id>, and refuses one it finds no definition for there.
+        for opt in all_option_data:
+            vivso_definition = opt.vivso_definition()
+            if vivso_definition is not None:
+                def_key = (vivso_definition["code"], vivso_definition["space"])
+                if def_key not in seen_definitions:
+                    seen_definitions.add(def_key)
+                    option_defs.append(vivso_definition)
+
         # From client classes - add their suboption definitions (Option 43 and VIVSO spaces).
         # The option 43 definition itself lives in the class: see ClientClass.get_kea_option43_def().
         for cc in all_client_classes:

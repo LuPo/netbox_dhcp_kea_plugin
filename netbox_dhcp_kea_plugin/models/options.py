@@ -513,6 +513,19 @@ class OptionData(NetBoxModel):
             return self.vendor_option_space.name
         return self.option_space
 
+    def vivso_definition(self):
+        """This option's definition in the space Kea reads the enterprise's option 125 from, or None.
+
+        It is the definition of the vendor's own space under another space name,
+        so it says the same: array, record-types and encapsulate included.
+        """
+        if self.delivery_type != "vivso" or self.definition is None or self.vendor_option_space is None:
+            return None
+        enterprise_id = self.vendor_option_space.enterprise_id
+        if not enterprise_id:
+            return None
+        return {**self.definition.to_kea_dict(), "space": f"vendor-{enterprise_id}"}
+
     def to_kea_dict(self):
         """Return a dictionary representation for KEA option-data configuration"""
         result = {}

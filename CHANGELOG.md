@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed — vendor sub-options sent in option 125 (VIVSO) were defined incompletely, or not at all
+Kea reads the sub-options of option 125 from the space `vendor-<enterprise id>` and needs each one defined there. The plugin wrote that definition from the client class that sends the sub-option, with the name, code and type only. An array sub-option was defined as a single value, and Kea refused the whole configuration over a record sub-option: `invalid number of data fields: 0 specified for the option of type 'record'`. A sub-option that encapsulates a space lost that too.
+
+A VIVSO sub-option set on a DHCP server, a subnet or a pool got no definition unless a client class on the server happened to send the same one. Kea refused that configuration as well: `definition for the option 'vendor-<id>.<name>' having code '<code>' does not exist`.
+
+The definition is now written for every VIVSO sub-option a server's configuration uses, wherever it is set, and carries `array`, `record-types` and `encapsulate` as the definition in the vendor's own space does. A configuration that rendered correctly before renders the same.
+
 ### Fixed — a subnet's Auto Reservations could only be read and set on its edit form
 The setting decides whether the addresses of devices and VMs in the subnet's prefix are rendered as reservations, but it was missing everywhere except the edit form. `auto_reservations` is now in the REST API, where it is also a filter, in GraphQL, and in the CSV import and its *All Data* export. The subnet's page shows it under *Reservation Mode*, and the list has an *Auto Res.* column to add.
 

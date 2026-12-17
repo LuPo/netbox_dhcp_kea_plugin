@@ -171,14 +171,7 @@ class ClientClass(NetBoxModel):
                 ).distinct()
 
                 for opt_def in option43_definitions:
-                    option_defs.append(
-                        {
-                            "name": opt_def.name,
-                            "code": opt_def.code,
-                            "type": opt_def.option_type,
-                            "space": vendor_space.name,
-                        }
-                    )
+                    option_defs.append({**opt_def.to_kea_dict(), "space": vendor_space.name})
 
         # Add custom option definitions for VIVSO delivery type in vendor-{enterprise_id} space
         if self.has_vivso_data():
@@ -191,15 +184,10 @@ class ClientClass(NetBoxModel):
                         vendor_option_space=vendor_space,
                     ).distinct()
 
+                    # Nothing else defines the sub-options in this space, so the whole
+                    # definition goes: Kea needs array, record-types and encapsulate here too.
                     for opt_def in vivso_definitions:
-                        option_defs.append(
-                            {
-                                "name": opt_def.name,
-                                "code": opt_def.code,
-                                "type": opt_def.option_type,
-                                "space": f"vendor-{vendor_space.enterprise_id}",
-                            }
-                        )
+                        option_defs.append({**opt_def.to_kea_dict(), "space": f"vendor-{vendor_space.enterprise_id}"})
 
         return option_defs
 
