@@ -169,4 +169,6 @@ A reminder for the maintainers on how to release:
     $ git push origin 0.10.4
     ```
 
-    The publish workflow runs the tests again, builds the package and uploads it to PyPI. It refuses a tag that does not match the package version.
+    The publish workflow runs the tests again, builds the package and uploads it to PyPI. Then it creates the GitHub release, named after the tag, with the version's changelog section as its notes. It refuses a tag that does not match the package version, or that has no section in `CHANGELOG.md`.
+
+    Push the one tag, never `git push --tags`: every tag pushed starts the workflow, and an old version PyPI does not have yet gets published.
