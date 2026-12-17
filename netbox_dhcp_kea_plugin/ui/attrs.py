@@ -4,6 +4,8 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from netbox.ui import attrs
 
+from netbox_dhcp_kea_plugin.permissions import secret_permission
+
 
 def hinted(label, hint):
     """A label followed by an info icon whose tooltip explains it."""
@@ -76,6 +78,22 @@ class SecretSetAttr(attrs.ObjectAttribute):
     """Whether a secret is set, never the secret itself."""
 
     template_name = "netbox_dhcp_kea_plugin/attrs/secret_set.html"
+
+
+class ViewableSecretAttr(attrs.TemplatedAttr):
+    """A stored secret, shown to a user whose ``view_secret`` permission covers this object.
+
+    The template gets ``can_view_secret``. ``perms`` alone cannot tell: it knows
+    the permission, not whether its constraints match the object on the page.
+    """
+
+    def get_context(self, obj, attr, value, context):
+        perms = context.get("perms")
+        user = getattr(perms, "user", None)
+        return {
+            **super().get_context(obj, attr, value, context),
+            "can_view_secret": bool(user and user.has_perm(secret_permission(type(obj)), obj)),
+        }
 
 
 class InheritedFromHAAttr(attrs.ObjectAttribute):

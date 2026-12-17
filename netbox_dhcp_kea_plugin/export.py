@@ -16,6 +16,8 @@ from django.core.exceptions import FieldDoesNotExist
 from django.http import HttpResponse
 from utilities.constants import CSV_DELIMITERS
 
+from .permissions import secret_viewable
+
 # Import form fields that aren't data: NetBox adds them to every model form.
 # id is written first, as the column NetBox's import updates by.
 NOT_DATA = {"id", "_init_time", "changelog_message"}
@@ -63,10 +65,12 @@ class ImportExport:
 
     - ``export_exclude``: columns not to write, such as another name for a column that is written;
     - ``export_<column>(obj)``: the value of a column the model doesn't hold, before formatting;
-    - ``export_secrets``: ``{column: permission}``, a column written only for a user with the permission.
+    - ``export_secrets``: ``{column: permission}``, a column written only for a user with the permission
+      for every object of `queryset`. A blank cell for the others would empty their secret when the
+      file is imported again.
     """
 
-    def __init__(self, import_form_class, user):
+    def __init__(self, import_form_class, user, queryset=None):
         self.form = import_form_class()
         model = import_form_class._meta.model
         exclude = set(getattr(self.form, "export_exclude", ())) | NOT_DATA
@@ -76,12 +80,20 @@ class ImportExport:
         for name, field in self.form.fields.items():
             if name in exclude:
                 continue
-            if name in secrets and not user.has_perm(secrets[name]):
+            if name in secrets and not self._may_write_secret(user, secrets[name], model, queryset):
                 continue
             if not (name.startswith("cf_") or hasattr(self.form, f"export_{name}") or self._model_has(model, name)):
                 continue
             self.columns.append(name)
             self.fields[name] = field
+
+    @staticmethod
+    def _may_write_secret(user, permission, model, queryset):
+        if not user.has_perm(permission):
+            return False
+        if queryset is None:
+            return True
+        return not queryset.exclude(pk__in=secret_viewable(user, model).values("pk")).exists()
 
     @staticmethod
     def _model_has(model, name):
@@ -119,7 +131,7 @@ class ImportExport:
 
 def import_csv_response(import_form_class, queryset, user, delimiter=None):
     """The objects in `queryset` as a CSV file their import reads."""
-    export = ImportExport(import_form_class, user)
+    export = ImportExport(import_form_class, user, queryset)
     select, prefetch = export.related_names(queryset.model)
     queryset = queryset.select_related(*select).prefetch_related(*prefetch)
 

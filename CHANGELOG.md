@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed — the plugin's own endpoints skipped a permission's constraints
+NetBox can limit a permission to some objects by its constraints. Its generic views and API endpoints follow that; several places where the plugin checks a permission itself asked only whether the user had the permission at all:
+
+- **Stored secrets.** A `view_secret_*` permission limited to some objects showed the secret of every object: in the REST API, in `secret-files/`, in the *All Data* export and on a TSIG key's page. Each now asks for the object. The export writes a secret's column only when the permission covers every object in the file, since a blank cell would empty a secret on the next import.
+- **`static-reservations/provision/`** asked for `add_staticreservation` alone, though it also creates an IP address and a MAC address. It took any subnet, and an `external_id` returned the reservation that has it, wherever that is. It now takes `ipam.add_ipaddress` and `dcim.add_macaddress` as well, only allocates in a subnet the user may view, creates nothing that an `add` permission's constraints leave out, and returns an existing reservation only to a user who may view it.
+- **`subnets/{id}/pools/`** lists the pool configurations the user may view. The address picker of the static reservation form offers nothing for a subnet the user may not view, and otherwise only the addresses the user may view.
+- **Change primary**, on the page and as `change-primary/`, asks that the user's `change` permission covers both servers.
+
+`kea-config/` still renders everything a server uses: a configuration with parts left out is not one to deploy. Viewing a server means reading everything it renders.
+
+After upgrading, give a token that calls `provision/` these permissions beside `add_staticreservation`: `ipam.add_ipaddress`, `dcim.add_macaddress`, `view_subnet`, and `view_staticreservation` if it sends an `external_id` again to read the reservation back. Without the first two the call answers 403.
+
 ### Fixed — a prefix's DHCP data was shown without `view_subnet`
 The *DHCP Configuration* panel on a prefix's page, the `dhcp_config` field the plugin adds to NetBox's prefix API, and the `relay-config/?prefix=` lookup showed a subnet's server, relay targets, classes and options to anyone who could view the prefix. All three now ask for `view_subnet` on the subnet. The lookup also found prefixes the user's own permission hides; it no longer does.
 

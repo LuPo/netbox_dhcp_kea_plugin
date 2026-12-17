@@ -17,6 +17,7 @@ from netbox_dhcp_kea_plugin.ui.attrs import (
     SecondsAttr,
     SecretSetAttr,
     ValidityAttr,
+    ViewableSecretAttr,
     hinted,
 )
 
@@ -840,7 +841,7 @@ class TSIGSecretPanel(AttributesPanel):
     title = _("Secret")
 
     secret_backend = attrs.ChoiceAttr("secret_backend", label=_("Backend"))
-    secret = attrs.TemplatedAttr("pk", template_name="netbox_dhcp_kea_plugin/attrs/tsig_secret.html")
+    secret = ViewableSecretAttr("pk", template_name="netbox_dhcp_kea_plugin/attrs/tsig_secret.html")
 
 
 class D2DaemonPanel(AttributesPanel):

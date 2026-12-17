@@ -39,6 +39,7 @@ from ..models import (
     TSIGKey,
     VendorOptionSpace,
 )
+from ..permissions import secret_viewable_pks
 
 
 def value_being_saved(serializer, data, field, default=None):
@@ -489,6 +490,19 @@ class OptionDataSerializer(NetBoxModelSerializer):
         )
 
 
+def _hide_secret(serializer, instance, data, field):
+    """Take a stored secret out of `data` unless the user may read it for this object.
+
+    A serializer's __init__ leaves the field out for a user without the
+    permission at all. This covers a permission limited to some objects.
+    """
+    if field in data:
+        request = serializer.context.get("request")
+        if request is None or instance.pk not in secret_viewable_pks(request, type(instance)):
+            data.pop(field)
+    return data
+
+
 def _viewable_record_id(serializer, field, record_id):
     """`record_id` if the user may bind that DNS record; a validation error otherwise.
 
@@ -616,6 +630,9 @@ class DHCPServerSerializer(NetBoxModelSerializer):
                 "ddns_policy",
             ):
                 self.fields.pop(f, None)
+
+    def to_representation(self, instance):
+        return _hide_secret(self, instance, super().to_representation(instance), "ctrl_socket_auth_password")
 
     def validate_pki_record_id(self, value):
         return _viewable_record_id(self, "pki_record_id", value)
@@ -943,6 +960,13 @@ class StaticReservationProvisionSerializer(serializers.Serializer):
     )
     description = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None:
+            # A subnet the user may not view is not theirs to allocate in
+            self.fields["subnet"].queryset = Subnet.objects.restrict(request.user, "view")
+
 
 class NestedDHCPHARelationshipSerializer(WritableNestedSerializer):
     class Meta:
@@ -1014,6 +1038,9 @@ class DHCPHARelationshipSerializer(NetBoxModelSerializer):
         if request is None or not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_dhcpharelationship"):
             if "ha_basic_auth_password" in self.fields:
                 self.fields["ha_basic_auth_password"].write_only = True
+
+    def to_representation(self, instance):
+        return _hide_secret(self, instance, super().to_representation(instance), "ha_basic_auth_password")
 
     def get_d2_daemon(self, obj):
         if obj.d2_daemon is None:
@@ -1159,6 +1186,9 @@ class TSIGKeySerializer(NetBoxModelSerializer):
         request = self.context.get("request") if self.context else None
         if request is None or not request.user.has_perm("netbox_dhcp_kea_plugin.view_secret_tsigkey"):
             self.fields.pop("secret_plaintext", None)
+
+    def to_representation(self, instance):
+        return _hide_secret(self, instance, super().to_representation(instance), "secret_plaintext")
 
 
 class D2DaemonSerializer(NetBoxModelSerializer):
