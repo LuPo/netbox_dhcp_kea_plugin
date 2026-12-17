@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — a DHCP server's page checks its client classes in a few queries
+Each time it opens, a server's page looks for pools and subnets no client can reach and for classes nothing uses. The pool check ran a query for every subnet. The unused-classes check ran four for every subnet when the server has a class with *Only in additional list*. Both now take the same few queries for any number of subnets: on a server with 52 subnets the page's checks went from 61 queries to 9. What the checks report is the same.
+
 ### Changed — rendering a server's configuration takes far fewer database queries
 Rendering a configuration, for the `kea-config` endpoint and the *KEA Configuration* tab, looked up each address's interface, device and MAC address one query at a time, about ten queries per reservation. Each subnet's prefix, options, classes, pools and static reservations, and each option's IP sources, were looked up the same way. They are now loaded for all of a server's subnets together. A server with 52 subnets, 112 pools and 205 reservations went from about 2.3 seconds and 2,750 queries to about 0.35 seconds and under 200. What is left is two to four queries per subnet, for its addresses and IP ranges, however many pools and reservations it has. The rendered configuration is the same.
 
