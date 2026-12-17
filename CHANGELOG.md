@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed — edit forms no longer send a stored secret to the page
+The edit forms of a TSIG key, an HA relationship and a DHCP server filled the secret's field with the stored value. The field was masked, but the value was in the page source, so a user who could change the object could read a secret without its `view_secret_*` permission. The forms now show a row of dots that are not the secret. Leave them to keep it; emptying the field or typing a new value works as before.
+
 ### Fixed — stored secrets are no longer written to the change log
 A TSIG key's secret, an HA relationship's basic-auth password and a DHCP server's control socket password were recorded in NetBox's change log with every change to the object, and event rules sent them to webhooks. Anyone who could view object changes could read them without a `view_secret_*` permission. Both now leave them out. Each entry has a fingerprint instead, such as `secret_plaintext_fingerprint`: a short keyed hash that shows that a secret changed without giving it away.
 

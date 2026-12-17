@@ -34,10 +34,16 @@ from ..models import (
     pki_allowed_zone_suffixes,
 )
 from ..models.loggers import LOG_SEVERITY_CHOICES
-from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input, log_import_fields
+from .common import (
+    ImportModelDefaultsMixin,
+    StoredSecretFormMixin,
+    _secret_password_input,
+    _secret_text_input,
+    log_import_fields,
+)
 
 
-class DHCPServerForm(NetBoxModelForm):
+class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
     ip_address = DynamicModelChoiceField(
         queryset=IPAddress.objects.all(),
         help_text="IP address of the DHCP server (from NetBox IPAM)",

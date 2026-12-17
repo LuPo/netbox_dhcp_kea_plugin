@@ -1,8 +1,8 @@
 """Secrets NetBox stores are read only with their view_secret permission.
 
 Three models hold one: a TSIG key's secret, an HA relationship's basic-auth
-password and a DHCP server's control socket password. Neither the change log
-nor an event rule's payload may carry it.
+password and a DHCP server's control socket password. Neither the change log,
+nor an event rule's payload, nor an edit page may carry it.
 """
 
 import json
@@ -238,3 +238,136 @@ class TestOlderEntries:
 
         change.refresh_from_db()
         assert change.postchange_data["secret_plaintext"] == TSIG_SECRET
+
+
+def _form_class(obj):
+    from netbox_dhcp_kea_plugin import forms
+
+    return getattr(forms, f"{type(obj).__name__}Form")
+
+
+def _as_shown(form):
+    """What a browser posts for an edit form left as it is shown."""
+    data = {}
+    for name in form.fields:
+        value = form[name].value()
+        if value is None or value is False or value == "":
+            continue
+        data[name] = value
+    return data
+
+
+def _submit(obj, **changes):
+    """The edit form of `obj`, posted as shown but for `changes`."""
+    form_class = _form_class(obj)
+    shown = _as_shown(form_class(instance=obj))
+    return form_class(data={**shown, **changes}, instance=type(obj).objects.get(pk=obj.pk))
+
+
+class TestEditForm:
+    def test_the_page_does_not_carry_the_stored_secret(self, client, stored):
+        from netbox_dhcp_kea_plugin.forms.common import STORED_SECRET_MASK
+
+        obj, secret, _field = stored
+        user = get_user_model().objects.create_user(username="editor", password="x")
+        _grant(user, type(obj), "view", "change")
+        client.force_login(user)
+
+        resp = client.get(reverse(f"plugins:netbox_dhcp_kea_plugin:{obj._meta.model_name}_edit", args=[obj.pk]))
+
+        assert resp.status_code == 200
+        content = resp.content.decode()
+        assert secret not in content
+        assert STORED_SECRET_MASK in content
+
+    def test_the_form_shows_dots_for_a_stored_secret(self, stored):
+        from netbox_dhcp_kea_plugin.forms.common import STORED_SECRET_MASK
+
+        obj, secret, field = stored
+
+        form = _form_class(obj)(instance=obj)
+
+        assert form[field].value() == STORED_SECRET_MASK
+        assert secret not in str(form[field])
+        assert "Leave them to keep it." in form.fields[field].help_text
+
+    def test_a_new_object_has_no_dots(self):
+        from netbox_dhcp_kea_plugin.forms import DHCPHARelationshipForm, TSIGKeyForm
+
+        assert not TSIGKeyForm()["secret_plaintext"].value()
+        assert not DHCPHARelationshipForm()["ha_basic_auth_password"].value()
+
+    def test_nothing_stored_has_no_dots(self, relationship):
+        relationship.ha_basic_auth_user = ""
+        relationship.ha_basic_auth_password = ""
+        relationship.save()
+
+        form = _form_class(relationship)(instance=relationship)
+
+        assert not form["ha_basic_auth_password"].value()
+
+    def test_the_dots_left_alone_keep_the_secret(self, stored):
+        obj, secret, field = stored
+
+        form = _submit(obj)
+
+        assert form.is_valid(), form.errors
+        form.save()
+        obj.refresh_from_db()
+        assert getattr(obj, field) == secret
+
+    def test_a_typed_value_replaces_the_secret(self, stored):
+        obj, _secret, field = stored
+
+        form = _submit(obj, **{field: NEW_SECRET})
+
+        assert form.is_valid(), form.errors
+        form.save()
+        obj.refresh_from_db()
+        assert getattr(obj, field) == NEW_SECRET
+
+    def test_typing_after_the_dots_is_refused(self, stored):
+        from netbox_dhcp_kea_plugin.forms.common import STORED_SECRET_MASK
+
+        obj, secret, field = stored
+
+        form = _submit(obj, **{field: f"{STORED_SECRET_MASK}typed"})
+
+        assert not form.is_valid()
+        assert "Clear the field" in form.errors[field][0]
+        obj.refresh_from_db()
+        assert getattr(obj, field) == secret
+
+    @pytest.mark.parametrize("name", ["tsig_key", "server"])
+    def test_an_emptied_field_still_generates_a_new_secret(self, request, name):
+        obj = request.getfixturevalue(name)
+        (field,) = type(obj).secret_fields
+        before = getattr(obj, field)
+
+        form = _submit(obj, **{field: ""})
+
+        assert form.is_valid(), form.errors
+        form.save()
+        obj.refresh_from_db()
+        assert getattr(obj, field) not in ("", before)
+
+    def test_an_emptied_ha_password_is_not_kept(self, relationship):
+        form = _submit(relationship, ha_basic_auth_password="")
+
+        assert not form.is_valid()
+        assert "ha_basic_auth_password" in form.errors
+
+    def test_a_redrawn_form_keeps_what_it_was_sent(self, stored):
+        """A select that redraws the form sends the fields back as its initial values."""
+        from netbox_dhcp_kea_plugin.forms.common import STORED_SECRET_MASK
+
+        obj, secret, field = stored
+        form_class = _form_class(obj)
+        shown = _as_shown(form_class(instance=obj))
+
+        untouched = form_class(instance=obj, initial=shown)
+        typed = form_class(instance=obj, initial={**shown, field: NEW_SECRET})
+
+        assert untouched[field].value() == STORED_SECRET_MASK
+        assert typed[field].value() == NEW_SECRET
+        assert secret not in str(untouched[field])

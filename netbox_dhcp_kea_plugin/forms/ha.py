@@ -22,7 +22,7 @@ from ..models import (
     DHCPHARelationship,
     DHCPServer,
 )
-from .common import ImportModelDefaultsMixin, _secret_password_input, _secret_text_input
+from .common import ImportModelDefaultsMixin, StoredSecretFormMixin, _secret_password_input, _secret_text_input
 
 
 # DHCPHARelationship Forms
@@ -44,7 +44,7 @@ class HAChangePrimaryForm(ConfirmationForm):
             self.fields["new_primary"].initial = candidates.first()
 
 
-class DHCPHARelationshipForm(NetBoxModelForm):
+class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
     d2_daemon = DynamicModelChoiceField(
         queryset=D2Daemon.objects.all(),
         required=False,

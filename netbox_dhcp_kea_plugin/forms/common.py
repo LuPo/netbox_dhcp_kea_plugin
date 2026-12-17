@@ -204,5 +204,52 @@ def _secret_text_input():
 
 def _secret_password_input():
     # "new-password" also stops the browser pairing a neighbouring text field
-    # as the username for this one.
+    # as the username for this one. The value is rendered so that what was
+    # typed survives the form being redrawn; StoredSecretFormMixin keeps the
+    # stored secret from ever being that value.
     return forms.PasswordInput(render_value=True, attrs={"autocomplete": "new-password", **_NOT_A_LOGIN})
+
+
+# What an edit form shows in place of a stored secret. No secret can be typed as
+# this: a TSIG secret is base64, and a value holding the character is refused.
+STORED_SECRET_MASK = "\u2022" * 16
+
+
+class StoredSecretFormMixin:
+    """An edit form shows a mask where the object stores a secret, never the secret.
+
+    The page source would otherwise hold the secret for any user who may change
+    the object, whatever their ``view_secret`` permission. The mask left alone
+    keeps the stored secret. An emptied field and a typed value do what they
+    did before. The fields are the model's ``secret_fields``.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Read now: a form's clean() may empty the instance's field.
+        self._stored_secrets = {}
+        if self.instance.pk:
+            self._stored_secrets = {name: getattr(self.instance, name) for name in self._meta.model.secret_fields}
+        for name, stored in self._stored_secrets.items():
+            if not stored or name not in self.fields or self.initial.get(name) != stored:
+                continue
+            self.initial[name] = STORED_SECRET_MASK
+            field = self.fields[name]
+            field.help_text = (
+                f"{field.help_text} The dots stand for the stored value, which is not shown. Leave them to keep it."
+            ).strip()
+
+    def clean(self):
+        super().clean()
+        for name in self._meta.model.secret_fields:
+            value = self.cleaned_data.get(name)
+            if not value or name not in self.fields:
+                continue
+            if value == STORED_SECRET_MASK:
+                self.cleaned_data[name] = self._stored_secrets.get(name, "")
+            elif STORED_SECRET_MASK[0] in value:
+                self.add_error(
+                    name,
+                    "Clear the field before typing a new value: this one still has dots of the stored one in it.",
+                )
+        return self.cleaned_data

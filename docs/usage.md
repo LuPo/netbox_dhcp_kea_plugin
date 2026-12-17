@@ -173,6 +173,8 @@ GET /api/plugins/netbox_dhcp_kea_plugin/d2-daemons/{id}/secret-files/
 
 The `kea-config/` endpoints and the configuration tabs need no secret permission, since there is nothing to hide. The *KEA Configuration* tab lists the server's secret files, with where each comes from, but never their content.
 
+**The edit forms.** An edit form shows a row of dots where a secret is stored. They are not the secret, which the page never holds, so a user who may change an object cannot read its secret from the form. Leave the dots to keep the secret. Emptying the field, or typing a new value in it, works as it does on a new object.
+
 **The change log.** NetBox's change log and the data an event rule sends never hold a stored secret, so reading them needs no secret permission. Each entry has a fingerprint in its place, such as `secret_plaintext_fingerprint`: a short hash keyed with NetBox's `SECRET_KEY`, which changes when the secret does and cannot be turned back into it. So the change log still shows who changed a secret and when.
 
 - **Older entries.** Entries written by a version before this still hold the secret. `python manage.py remove_logged_secrets` takes it out of them and keeps the rest of each entry; with `--dry-run` it only counts them. Replace a secret that was logged where others could read it.
