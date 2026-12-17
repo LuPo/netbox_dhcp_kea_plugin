@@ -504,6 +504,41 @@ class TestMultiZoneCreate:
 
         assert set(DDNSDomain.objects.values_list("dhcp_server", "always_include")) == {(dhcp_server.pk, True)}
 
+    @pytest.mark.parametrize("taken", ["a-first.example.com", "z-last.example.com"])
+    def test_a_zone_that_has_a_domain_is_refused(self, name_server, tsig_key, taken):
+        """Creating is not changing: the domain a zone already has keeps its key.
+
+        The form validates the first of its zones as the model instance and the
+        others on the side, so the zone that is taken is tried in both places.
+        """
+        from netbox_dhcp_kea_plugin.models import DDNSDomain
+
+        zones = {name: _make_zone(name) for name in ("a-first.example.com", "z-last.example.com")}
+        for zone in zones.values():
+            zone.nameservers.add(name_server)
+        existing = DDNSDomain.objects.create(zone=zones[taken], tsig_key=tsig_key)
+
+        form = self._form(list(zones.values()))
+        if form.is_valid():
+            form.save()
+
+        existing.refresh_from_db()
+        assert existing.tsig_key == tsig_key
+        assert taken in str(form.errors.get("zone"))
+        assert DDNSDomain.objects.count() == 1
+
+    def test_the_same_zone_for_another_scope_is_created(self, forward_zone, name_server, tsig_key, dhcp_server):
+        from netbox_dhcp_kea_plugin.models import DDNSDomain
+
+        forward_zone.nameservers.add(name_server)
+        DDNSDomain.objects.create(zone=forward_zone, tsig_key=tsig_key)
+
+        form = self._form([forward_zone], dhcp_server=dhcp_server.pk)
+        assert form.is_valid(), form.errors
+        form.save()
+
+        assert DDNSDomain.objects.filter(zone=forward_zone).count() == 2
+
     def test_always_include_needs_a_scope(self, forward_zone, name_server):
         forward_zone.nameservers.add(name_server)
 

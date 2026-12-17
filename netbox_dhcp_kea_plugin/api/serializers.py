@@ -482,12 +482,15 @@ class OptionDataSerializer(NetBoxModelSerializer):
             "always_send",
             "csv_format",
             "ip_sources",
+            "record_manual_fields",
             "description",
             "tags",
             "custom_fields",
             "created",
             "last_updated",
         )
+        # The fields of a record option are set on the edit form, which builds `data` from them
+        read_only_fields = ("record_manual_fields",)
 
 
 def _hide_secret(serializer, instance, data, field):
@@ -796,6 +799,7 @@ class SubnetSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
             "reservations_in_subnet",
             "reservations_out_of_pool",
             "reservations_only",
+            "auto_reservations",
             "ddns_policy",
             "tags",
             "custom_fields",
@@ -916,6 +920,7 @@ class StaticReservationSerializer(NetBoxModelSerializer):
             "hostname",
             "source",
             "external_id",
+            "last_synced",
             "description",
             "tags",
             "custom_fields",

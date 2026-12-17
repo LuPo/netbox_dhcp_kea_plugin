@@ -445,6 +445,13 @@ class SubnetReservationModePanel(AttributesPanel):
         "reservations_only",
         label=hinted(_("Reservations Only"), _("No dynamic pools — only reserved hosts get addresses.")),
     )
+    auto_reservations = attrs.BooleanAttr(
+        "auto_reservations",
+        label=hinted(
+            _("Auto Reservations"),
+            _("Reserve the primary and OOB addresses of devices and VMs in the prefix. Off: static reservations only."),
+        ),
+    )
 
 
 class SubnetClientClassesPanel(AttributesPanel):

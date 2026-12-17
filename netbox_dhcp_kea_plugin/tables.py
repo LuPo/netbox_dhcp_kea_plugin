@@ -334,6 +334,7 @@ class SubnetTable(NetBoxTable):
     reservations_in_subnet = tables.BooleanColumn(verbose_name="Res. In-Subnet")
     reservations_out_of_pool = tables.BooleanColumn(verbose_name="Res. Out-of-Pool")
     reservations_only = tables.BooleanColumn(verbose_name="Res. Only")
+    auto_reservations = tables.BooleanColumn(verbose_name="Auto Res.")
 
     class Meta(NetBoxTable.Meta):
         model = Subnet
@@ -352,6 +353,7 @@ class SubnetTable(NetBoxTable):
             "reservations_in_subnet",
             "reservations_out_of_pool",
             "reservations_only",
+            "auto_reservations",
             "id",
             "actions",
         )

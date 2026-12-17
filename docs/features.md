@@ -12,7 +12,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - **DHCP Servers** — ISC Kea DHCP server instances linked to NetBox `IPAddress` objects, with HA peer details and control socket configuration.
 - **Vendor Option Spaces** — Named option spaces holding a vendor's suboptions, delivered through option 43 (vendor-encapsulated options) or option 125 (VIVSO, which needs the IANA enterprise number). See [Vendor options](#vendor-options).
 - **Option Definitions** — Custom DHCP option definitions (Kea `option-def`).
-- **Option Data** — DHCP option values (Kea `option-data`); attachable to servers, client classes, subnets, and subnet pools.
+- **Option Data** — DHCP option values (Kea `option-data`); attachable to servers, client classes, subnets, and subnet pools. Its page has a tab for each of the four, with a count, listing where the value is used.
 - **Client Classes** — Client classification rules expressed as Kea test expressions. A server's configuration lists its classes by name, except that a class whose test uses `member('X')` comes after class X: Kea evaluates classes in the order they are listed, and refuses a `member()` of a class listed later.
 - **Subnets** — Link NetBox `Prefix` rows to DHCP subnet configurations with pools and options.
 - **Subnet Pools** — Pool-level configuration attached to a NetBox `IPRange` inside a subnet, optionally class-restricted with its own option data.
@@ -230,7 +230,7 @@ The plugin auto-discovers reservations from NetBox IP address assignments:
 - **MAC address validation** — Only reservations carrying a `hw-address` (MAC on the interface) are included in the emitted Kea configuration. Kea requires either `hw-address` or `duid` on every reservation and will refuse to load any reservation where neither is set.
 - **UI warnings** — The reservations tab highlights entries without a MAC in yellow with an explanatory note (they will be excluded from the generated config).
 - **FHRP filtering** — FHRP group addresses are automatically excluded.
-- **Per-subnet toggle** — the subnet's **Auto Reservations** flag (default **on**) controls whether derived reservations are merged in. Turn it off to emit *only* the subnet's explicit Static Reservations.
+- **Per-subnet toggle** — the subnet's **Auto Reservations** flag (default **on**) controls whether derived reservations are merged in. Turn it off to emit *only* the subnet's explicit Static Reservations. It is `auto_reservations` in the REST API (where it is also a filter), in GraphQL and in the CSV import, and the subnet's page and list show it.
 
 ### Static reservations
 

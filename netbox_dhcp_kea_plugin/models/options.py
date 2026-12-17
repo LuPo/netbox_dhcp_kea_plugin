@@ -158,8 +158,23 @@ class OptionDefinition(NetBoxModel):
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:optiondefinition", args=[self.pk])
 
+    # What the plugin ships with a standard definition. Only its tags and custom fields can change.
+    STANDARD_FIELDS = (
+        "name",
+        "code",
+        "option_type",
+        "option_space",
+        "vendor_option_space_id",
+        "is_array",
+        "encapsulate",
+        "record_types",
+        "description",
+        "is_standard",
+    )
+
     def clean(self):
         super().clean()
+        self._validate_standard_fields()
         # Not tied to the code field: an import row that updates a definition may leave the column out.
         if (
             self.vendor_option_space_id is None
@@ -167,6 +182,27 @@ class OptionDefinition(NetBoxModel):
             and self.code in KEA_DHCP4_CODES_WITHOUT_DEFINITION
         ):
             raise ValidationError(f"Kea defines dhcp4 option {self.code} itself and refuses another definition of it.")
+
+    def _validate_standard_fields(self):
+        """Hold every write path (form, API, CSV import) to the rule of the edit page.
+
+        The plugin ships the standard definitions: they are the options of the RFCs
+        as KEA has them. The errors name no field, since an import row that updates
+        a definition has only the fields of its columns.
+        """
+        stored = None
+        if self.pk:
+            stored = OptionDefinition.objects.filter(pk=self.pk).values(*self.STANDARD_FIELDS).first()
+        if stored is None or not stored["is_standard"]:
+            if self.is_standard:
+                raise ValidationError("Only the option definitions the plugin ships are standard.")
+            return
+        changed = [field for field in self.STANDARD_FIELDS if getattr(self, field) != stored[field]]
+        if changed:
+            fields = ", ".join(field.removesuffix("_id") for field in changed)
+            raise ValidationError(
+                f"Standard DHCP options cannot be modified: {stored['name']} (code {stored['code']}) keeps its {fields}."
+            )
 
     IP_TYPES = {"ipv4-address", "ipv6-address"}
 

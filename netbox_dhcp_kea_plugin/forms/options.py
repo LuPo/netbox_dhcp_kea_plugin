@@ -669,11 +669,22 @@ class OptionDataFilterForm(NetBoxModelFilterSetForm):
 
 
 class OptionDataImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
+    # The export writes the code next to the name it belongs to
+    field_order = ("distinctive_name", "definition", "code")
+
     definition = CSVModelChoiceField(
         queryset=OptionDefinition.objects.all(),
-        required=True,
+        required=False,
         to_field_name="name",
-        help_text="Option definition name (required)",
+        help_text=(
+            "Option definition name; required unless code is given. Where several definitions have the name, "
+            "it means the one in the row's vendor option space, or without one a standard definition"
+        ),
+    )
+    code = forms.IntegerField(
+        required=False,
+        min_value=0,
+        help_text="Option code of the definition: instead of its name, or with it to tell apart two of one name",
     )
     vendor_option_space = CSVModelChoiceField(
         queryset=VendorOptionSpace.objects.all(),
@@ -701,3 +712,79 @@ class OptionDataImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "description",
             "tags",
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.is_bound:
+            self.fields["definition"].queryset = self._row_definitions()
+
+    def export_code(self, obj):
+        return obj.code
+
+    def _row_definitions(self):
+        """The definitions this row can mean, narrowed only as far as it takes to leave one.
+
+        A definition is unique by vendor option space and code, not by name. When the
+        row's name and code fit several, its space picks among them as the edit form's
+        selector does: the definitions of the row's vendor option space, or without
+        one the standard definitions, of the row's option space.
+        """
+        definitions = OptionDefinition.objects.all()
+        code = str(self.data.get("code") or "").strip()
+        if code.isdigit():
+            definitions = definitions.filter(code=int(code))
+        if self.headers.get("definition"):
+            # Named by another attribute, such as definition.id
+            return definitions
+
+        name = self.data.get("definition")
+
+        def fitting(queryset):
+            return queryset.filter(name=name).count() if name else queryset.count()
+
+        if fitting(definitions) > 1:
+            definitions = self._in_row_vendor_space(definitions)
+        if fitting(definitions) > 1:
+            definitions = definitions.filter(option_space=self.data.get("option_space") or self.instance.option_space)
+        return definitions
+
+    def _in_row_vendor_space(self, definitions):
+        if "vendor_option_space" not in self.data:
+            # An update that leaves the column out keeps the space it has; a new object has none
+            return definitions.filter(vendor_option_space=self.instance.vendor_option_space)
+        value = self.data["vendor_option_space"]
+        if value in (None, ""):
+            return definitions.filter(vendor_option_space__isnull=True)
+        return definitions.filter(**self.get_related_filter("vendor_option_space", "vendor_option_space", value))
+
+    def clean(self):
+        super().clean()
+        if "definition" not in self.fields and "code" not in self.fields:
+            # An update that leaves the definition as it is
+            return self.cleaned_data
+
+        name = self.data.get("definition")
+        if "definition" in self.errors:
+            if name and self._row_definitions().filter(name=name).count() > 1:
+                self.errors["definition"] = self.error_class(
+                    [f'More than one option definition here is named "{name}": give its code as well.']
+                )
+            return self.cleaned_data
+        if self.cleaned_data.get("definition") is not None or "code" in self.errors:
+            return self.cleaned_data
+
+        code = self.cleaned_data.get("code")
+        if code is None:
+            self.add_error(
+                "definition" if "definition" in self.fields else "code",
+                "Give the option definition's name, its code, or both.",
+            )
+            return self.cleaned_data
+        found = list(self._row_definitions()[:2])
+        if len(found) == 1:
+            self.cleaned_data["definition"] = found[0]
+        elif found:
+            self.add_error("code", f"More than one option definition here has code {code}: give its name as well.")
+        else:
+            self.add_error("code", f"No option definition has code {code} in this row's option space.")
+        return self.cleaned_data

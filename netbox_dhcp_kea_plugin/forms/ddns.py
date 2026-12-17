@@ -269,6 +269,32 @@ class DDNSDomainForm(NetBoxModelForm):
                 ),
             )
 
+    def clean(self):
+        super().clean()
+        if self.instance.pk is None:
+            self._refuse_zones_with_a_domain()
+
+    def _refuse_zones_with_a_domain(self):
+        """Creating is not changing: a zone that has a domain in this scope is refused.
+
+        The form asks for the add permission only, and what it would replace has a
+        key, a user context and tags of its own.
+        """
+        zones = self.cleaned_data.get("zone")
+        if not zones or isinstance(zones, _DNSZone):
+            return
+        taken = DDNSDomain.objects.filter(
+            zone__in=zones,
+            dhcp_server=self.cleaned_data.get("dhcp_server"),
+            ha_relationship=self.cleaned_data.get("ha_relationship"),
+        ).select_related("zone")
+        if taken:
+            names = ", ".join(sorted(domain.zone.name for domain in taken))
+            self.add_error(
+                "zone",
+                f"Already has a DDNS domain in this scope: {names}. Change that domain on its own page.",
+            )
+
     def _post_clean(self):
         # In create mode, ``zone`` is a queryset of multiple Zones — Django's
         # ModelForm._post_clean() would try to assign it to the single-FK
@@ -291,10 +317,9 @@ class DDNSDomainForm(NetBoxModelForm):
     def _clean_remaining_zones(self, zones):
         """Run model validation for every zone after the first.
 
-        _post_clean() validates one instance, and save() creates the rest with
-        get_or_create(), which skips clean() — so without this a second zone
-        whose nameservers resolve to nothing would render an empty dns-servers
-        list that KEA refuses.
+        _post_clean() validates one instance, and save() creates the rest without
+        clean() — so without this a second zone whose nameservers resolve to
+        nothing would render an empty dns-servers list that KEA refuses.
         """
         for zone in zones:
             candidate = DDNSDomain(
@@ -325,21 +350,17 @@ class DDNSDomainForm(NetBoxModelForm):
 
         created = []
         for z in zones:
-            # The scope is part of the identity: one zone can have an entry
-            # for every server and narrower ones for some.
-            obj, was_created = DDNSDomain.objects.get_or_create(
+            # clean() refused the zones that have a domain in this scope. The scope is
+            # part of the identity: one zone can have an entry for every server and
+            # narrower ones for some.
+            obj = DDNSDomain.objects.create(
                 dhcp_server=self.cleaned_data.get("dhcp_server"),
                 ha_relationship=self.cleaned_data.get("ha_relationship"),
                 zone=z,
-                defaults={"tsig_key": tsig_key, "user_context": user_context, "always_include": always_include},
+                tsig_key=tsig_key,
+                user_context=user_context,
+                always_include=always_include,
             )
-            new_tsig_pk = tsig_key.pk if tsig_key else None
-            wanted = (new_tsig_pk, user_context, always_include)
-            if not was_created and (obj.tsig_key_id, obj.user_context, obj.always_include) != wanted:
-                obj.tsig_key = tsig_key
-                obj.user_context = user_context
-                obj.always_include = always_include
-                obj.save()
             if tags:
                 obj.tags.set(tags)
             created.append(obj)

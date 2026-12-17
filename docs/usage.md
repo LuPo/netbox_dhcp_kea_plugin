@@ -611,6 +611,10 @@ narrowest wins (server, then HA relationship, then every server). Typical uses:
 - one key shared by several servers — point their entries at the same TSIG key;
 - names clients choose themselves — an entry scoped to the server with *always include*.
 
+The *Add* form takes several zones and creates a domain for each, all with the same key and
+scope. A zone that already has a domain in that scope is refused, and the error names it:
+change that domain on its own page, or with bulk edit.
+
 A shared (remote) D2 cannot hold two entries for one zone, so its detail page reports it
 when two of its servers resolve the same zone to different entries.
 
@@ -829,6 +833,13 @@ Settings that the import doesn't take aren't in the file either, such as a serve
 groups and option data; set them on the object's edit form. DDNS server overrides have no
 import, so their *All Data* is NetBox's table export.
 
+!!! note "Option data: which definition a row means"
+    A row names its option definition by `definition` (the name), by `code`, or by both.
+    A definition is unique by vendor option space and code, not by name, so one name can be
+    in the standard space and in several vendor spaces. When the name and code fit more
+    than one definition, the row means the one in its `vendor_option_space`, or a standard
+    definition when it has none. A name and a code that do not belong together are refused.
+
 !!! note "Columns that take an ID"
     Most columns name the related object: a server by name, a prefix by its CIDR and `vrf`,
     an IP address by its address. A few take the related object's ID instead:
@@ -904,11 +915,11 @@ A list replaces the stored one: send `[]` to clear it, leave the field out to ke
 
 The rules of the forms apply, and a refused write answers `400` with the reason on the field:
 
-- **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option, or of a dhcp4 option Kea defines itself without a standard definition here, such as 53 or 82. Standard definitions (`is_standard: true`) cannot be changed or deleted.
+- **Option definition** — a code is used once in a vendor option space; outside one, it cannot be the code of a standard option, or of a dhcp4 option Kea defines itself without a standard definition here, such as 53 or 82. Standard definitions (`is_standard: true`) cannot be changed or deleted. An import row that names one by `id` is refused too, unless it changes only tags and custom fields.
 - **Hook** — a standard hook (`is_standard: true`) changes only its `parameters` and tags, and cannot be deleted. `is_standard` is read-only.
 - **Option data value** — `definition` is required on create, and `vendor_option_space` has to be the definition's. `data` is read back as it goes into the Kea configuration: for option data with IP sources or record fields that is the value assembled from those, and a write that would change it is refused.
 - **IP sources** — `object_type` is `ipam.ipaddress`, or `netbox_dns.record` (A, AAAA or CNAME) when `enable_netbox_dns` is on. The definition has to be an IP address type, or a record with an address field whose other fields are set in the UI; one that is not an array takes one source. Every source has to give addresses of the option's family (IPv4 or IPv6), a CNAME by what it resolves to.
-- **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43.
+- **Option data** — no two with the same space and code; on a client class, one vendor option space through option 43. A DHCP server's global options follow the first rule on its edit form.
 - **Restricting class** — `client_class` cannot also be among `evaluate_additional_classes`, and a class with "only in additional list" enabled has to be reachable: never on a subnet, and on a pool only when the subnet lists it.
 - **Server's classes** — a subnet's or pool's `client_class` and `evaluate_additional_classes` have to be client classes assigned to the subnet's server (for an HA pair, its primary). Assign the class first, through its `servers`.
 - **Pool IP range** — a child of the subnet's prefix, with no pool configuration yet.

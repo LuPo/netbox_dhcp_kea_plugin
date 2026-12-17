@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Fixed — a subnet's Auto Reservations could only be read and set on its edit form
+The setting decides whether the addresses of devices and VMs in the subnet's prefix are rendered as reservations, but it was missing everywhere except the edit form. `auto_reservations` is now in the REST API, where it is also a filter, in GraphQL, and in the CSV import and its *All Data* export. The subnet's page shows it under *Reservation Mode*, and the list has an *Auto Res.* column to add.
+
+Two more fields were missing from the REST API. A static reservation's `last_synced` can be read and set, so a sync source can record its runs. An option data's `record_manual_fields` is returned read-only: the fields of a record option are set on the edit form. A test now fails when a model field is in no serializer.
+
+### Added — an option data's page shows where it is used
+The page had one tab, *Client Classes*, although option data is also assigned to DHCP servers as a global option, to subnets and to pools. To see where a value was used before changing or deleting it, each of those had to be opened. The page now has the tabs *DHCP Servers*, *Subnets* and *Pools* as well, each with a count and the list's filters, listing the objects the user may view.
+
+### Fixed — adding DDNS domains for several zones changed the domains some already had
+The *Add* form of DDNS domains takes several zones. A zone after the first that already had a domain in the chosen scope was not refused: the form replaced that domain's TSIG key, user context, *Always include* and tags with its own. A user with only the `add` permission could change existing domains that way, and a form without a key took the key off them. The form now refuses every zone that has a domain in the scope and names it.
+
+### Fixed — a CSV import could change a standard option definition
+The edit page and the REST API refuse to change the option definitions the plugin ships. The rule was in the views and the serializer, not in the model, so an import row with the `id` of a standard definition changed its name, type or code. The model holds the rule now, as it does for standard hooks, so every way of writing keeps it. A definition also cannot be turned into a standard one.
+
+### Fixed — a DHCP server took two values for one option
+A subnet, a pool and a client class refuse two option data with the same space and code. A server's global options were not checked, so its configuration could carry one option twice. The server's edit form refuses it now.
+
+### Fixed — the option data import had no Code column and refused a name two definitions share
+The option data list shows and exports a *Code*, but the import refused a `code` column. It found the option definition by name alone, although a definition is unique by vendor option space and code: one name can be in the standard space and in several vendor spaces. A row naming such a definition was refused, so its option data could not be imported at all.
+
+The import now takes `code`, and the *All Data* export writes it. A row names its definition by name, by code, or by both. When they fit more than one definition, it means the one in the row's `vendor_option_space`, or a standard definition when the row has none, as the selector on the edit form does. A row whose definition name is the only one of its kind imports as before.
+
 ### Fixed — the plugin's own endpoints skipped a permission's constraints
 NetBox can limit a permission to some objects by its constraints. Its generic views and API endpoints follow that; several places where the plugin checks a permission itself asked only whether the user had the permission at all:
 
