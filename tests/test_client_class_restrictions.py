@@ -1159,3 +1159,85 @@ class TestSubnetPoolRedundantEvalClasses:
         # Subnet-level redundant check is unaffected
         subnet_redundant = list(restriction_subnet.evaluate_additional_classes.filter(only_in_additional_list=False))
         assert subnet_redundant == []
+
+
+# ===========================================================================
+# The server's checks take the same queries for any number of subnets (#93)
+# ===========================================================================
+
+
+class TestServerChecksQueries:
+    """The server page runs these checks each time it opens; they looked classes up one subnet at a time."""
+
+    CHECKS = (
+        "get_unused_only_in_additional_list_classes",
+        "get_unreachable_subnet_restrictions",
+        "get_unreachable_pool_restrictions",
+    )
+
+    @pytest.fixture
+    def add_subnet(self, restriction_server, only_additional_class, second_only_additional_class, normal_class):
+        """Adds a subnet using classes at every level: its own and its pool's, restricting and additional."""
+        from netbox_dhcp_kea_plugin.models import Subnet, SubnetPool
+
+        # With a class of this kind on the server, the unused-classes check reads every subnet
+        restriction_server.client_classes.add(only_additional_class, second_only_additional_class)
+
+        def add(third):
+            subnet = Subnet.objects.create(
+                prefix=Prefix.objects.create(prefix=f"10.60.{third}.0/24"),
+                server=restriction_server,
+                valid_lifetime=3600,
+                max_lifetime=7200,
+                routers_option_offset=1,
+                client_class=normal_class,
+            )
+            subnet.evaluate_additional_classes.add(only_additional_class)
+            pools = []
+            # The first pool's class is evaluated by the subnet; the second pool's is not, so no client reaches it
+            for start, restricting in ((10, only_additional_class), (100, second_only_additional_class)):
+                ip_range = IPRange.objects.create(
+                    start_address=IPNetwork(f"10.60.{third}.{start}/24"),
+                    end_address=IPNetwork(f"10.60.{third}.{start + 40}/24"),
+                )
+                pool = SubnetPool.objects.create(subnet=subnet, ip_range=ip_range, client_class=restricting)
+                pool.evaluate_additional_classes.add(normal_class)
+                pools.append(pool)
+            return pools[1]
+
+        return add
+
+    @staticmethod
+    def _queries(func):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            result = func()
+        return result, len(captured)
+
+    @pytest.mark.parametrize("check", CHECKS)
+    def test_a_check_takes_the_same_queries_for_more_subnets(self, check, restriction_server, add_subnet):
+        for third in range(2):
+            add_subnet(third)
+        _, few = self._queries(getattr(restriction_server, check))
+
+        for third in range(2, 8):
+            add_subnet(third)
+        _, many = self._queries(getattr(restriction_server, check))
+
+        assert many == few
+
+    def test_the_checks_still_find_their_problems_among_many_subnets(
+        self, restriction_server, add_subnet, only_additional_class, second_only_additional_class
+    ):
+        from netbox_dhcp_kea_plugin.models import ClientClass
+
+        unreachable_pools = [add_subnet(third) for third in range(4)]
+        # A class no subnet or pool uses
+        unused = ClientClass.objects.create(name="UnusedOnlyAdditional", only_in_additional_list=True)
+        restriction_server.client_classes.add(unused)
+
+        assert restriction_server.get_unused_only_in_additional_list_classes() == [unused]
+        assert restriction_server.get_unreachable_subnet_restrictions() == []
+        assert restriction_server.get_unreachable_pool_restrictions() == unreachable_pools

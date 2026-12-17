@@ -1383,14 +1383,24 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
             return []
 
         # Get all classes with only_in_additional_list=True assigned to this server
-        only_in_list_classes = self.client_classes.filter(only_in_additional_list=True)
+        only_in_list_classes = list(self.client_classes.filter(only_in_additional_list=True))
 
-        if not only_in_list_classes.exists():
+        if not only_in_list_classes:
             return []
 
-        # Get all classes referenced in subnets and pools (use effective subnets for HA)
+        # Get all classes referenced in subnets and pools (use effective subnets for HA).
+        # Loaded for all the subnets at once: each subnet used to take four queries.
+        subnets = (
+            self.get_effective_subnet_items()
+            .select_related("client_class")
+            .prefetch_related(
+                "evaluate_additional_classes",
+                "subnet_pools__client_class",
+                "subnet_pools__evaluate_additional_classes",
+            )
+        )
         used_class_ids = set()
-        for subnet_item in self.get_effective_subnet_items():
+        for subnet_item in subnets:
             # Subnet-level: restricting client_class + evaluate_additional_classes
             for cc in subnet_item.get_all_subnet_client_classes():
                 used_class_ids.add(cc.id)
@@ -1454,7 +1464,8 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
             "subnet_pools__client_class",
         ):
             # Pre-compute the set of class IDs the subnet evaluates additionally
-            subnet_eval_ids = set(subnet.evaluate_additional_classes.values_list("pk", flat=True))
+            # From the prefetched classes: values_list() would query again for every subnet
+            subnet_eval_ids = {cc.pk for cc in subnet.evaluate_additional_classes.all()}
 
             for pool in subnet.subnet_pools.all():
                 if (
