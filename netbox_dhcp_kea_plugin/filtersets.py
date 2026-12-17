@@ -220,7 +220,7 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
     def filter_subnet(self, queryset, name, value):
         if not value:
             return queryset
-        return queryset.filter(servers=value.server.get_ha_primary() or value.server)
+        return queryset.filter(servers=value.server.config_source())
 
     def search(self, queryset, name, value):
         if not value.strip():

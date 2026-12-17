@@ -70,6 +70,11 @@ class VendorOptionSpace(NetBoxModel):
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:vendoroptionspace", args=[self.pk])
 
+    @property
+    def vivso_space(self):
+        """The option space Kea reads this enterprise's option 125 sub-options from: ``vendor-<enterprise id>``."""
+        return f"vendor-{self.enterprise_id}"
+
 
 class OptionDefinition(NetBoxModel):
     """DHCP Option Definition (KEA option-def)
@@ -558,8 +563,14 @@ class OptionData(NetBoxModel):
             return self.data
 
     @property
-    def space_name(self):
-        """Return the effective space name for KEA config"""
+    def kea_space(self):
+        """The option space Kea gets this option in.
+
+        Sent in option 125 (VIVSO), it is the enterprise's space. Otherwise it is
+        the vendor option space when the option has one, and its own space when not.
+        """
+        if self.delivery_type == "vivso" and self.vendor_option_space:
+            return self.vendor_option_space.vivso_space
         if self.vendor_option_space:
             return self.vendor_option_space.name
         return self.option_space
@@ -572,22 +583,13 @@ class OptionData(NetBoxModel):
         """
         if self.delivery_type != "vivso" or self.definition is None or self.vendor_option_space is None:
             return None
-        enterprise_id = self.vendor_option_space.enterprise_id
-        if not enterprise_id:
+        if not self.vendor_option_space.enterprise_id:
             return None
-        return {**self.definition.to_kea_dict(), "space": f"vendor-{enterprise_id}"}
+        return {**self.definition.to_kea_dict(), "space": self.vendor_option_space.vivso_space}
 
     def to_kea_dict(self):
         """Return a dictionary representation for KEA option-data configuration"""
-        result = {}
-
-        # Add space first based on delivery type
-        if self.delivery_type == "vivso" and self.vendor_option_space:
-            result["space"] = f"vendor-{self.vendor_option_space.enterprise_id}"
-        elif self.vendor_option_space:
-            result["space"] = self.vendor_option_space.name
-        else:
-            result["space"] = self.option_space
+        result = {"space": self.kea_space}
 
         # Add name and code
         result["name"] = self.name

@@ -156,7 +156,7 @@ class ServersMixin:
             raise CommandError(f"'{name}' is both a DHCP server and an HA relationship. Rename one of them.")
 
         if relationship:
-            primary = relationship.servers.filter(ha_role="primary").first()
+            primary = relationship.get_primary_server()
             if primary is None:
                 members = ", ".join(relationship.servers.order_by("name").values_list("name", flat=True))
                 raise CommandError(

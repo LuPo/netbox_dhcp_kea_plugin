@@ -330,7 +330,7 @@ class SubnetsMixin:
         if dry_run:
             return
         for subnet in dhcp_subnets:
-            server = subnet.server.get_ha_primary() or subnet.server
+            server = subnet.server.config_source()
             used = set(subnet.evaluate_additional_classes.all())
             if subnet.client_class:
                 used.add(subnet.client_class)

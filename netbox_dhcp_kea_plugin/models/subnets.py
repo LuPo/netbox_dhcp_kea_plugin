@@ -95,6 +95,16 @@ def load_reservation_addresses(subnets):
         subnet._reservation_addresses = ips
 
 
+def range_bounds(ip_range):
+    """The first and the last address of a NetBox IP range, without their mask."""
+    return str(ip_range.start_address).split("/")[0], str(ip_range.end_address).split("/")[0]
+
+
+def range_text(ip_range):
+    """An IP range as Kea writes a pool: ``first - last``."""
+    return " - ".join(range_bounds(ip_range))
+
+
 @dataclasses.dataclass
 class PoolEntry:
     """One DHCP pool on a subnet.
@@ -431,6 +441,49 @@ class Subnet(NetBoxModel):
         """
         return list(self.prefix.get_child_ranges().filter(mark_utilized=False))
 
+    def pool_address_set(self, ip_ranges=None):
+        """The addresses inside this subnet's IP range pools, as a ``netaddr.IPSet``.
+
+        What a reservation stays out of while reservations are out of pool. Empty
+        without IP ranges: the pools are then worked out around the addresses in use.
+        """
+        import netaddr
+
+        if ip_ranges is None:
+            ip_ranges = self.pool_ip_ranges()
+        pool_set = netaddr.IPSet()
+        for ip_range in ip_ranges:
+            pool_set.add(netaddr.IPRange(*range_bounds(ip_range)))
+        return pool_set
+
+    def range_pool_entries(self, ip_ranges=None):
+        """A ``PoolEntry`` for each IP range pool, with the SubnetPool that configures it when it has one."""
+        if ip_ranges is None:
+            ip_ranges = self.pool_ip_ranges()
+        if not ip_ranges:
+            return []
+        configs = {
+            sp.ip_range_id: sp
+            for sp in SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
+            .select_related("client_class")
+            .prefetch_related("evaluate_additional_classes", "option_data")
+        }
+        entries = []
+        for ip_range in ip_ranges:
+            subnet_pool = configs.get(ip_range.pk)
+            if subnet_pool is not None:
+                # The range is loaded already: naming the pool would look it up again
+                subnet_pool.ip_range = ip_range
+            entries.append(
+                PoolEntry(
+                    pool_range=range_text(ip_range),
+                    configured=subnet_pool is not None,
+                    ip_range=ip_range,
+                    subnet_pool=subnet_pool,
+                )
+            )
+        return entries
+
     def get_pools(self, ip_ranges=None):
         """Calculate DHCP pools based on NetBox IP ranges or available IPs.
 
@@ -478,10 +531,7 @@ class Subnet(NetBoxModel):
 
             # Use IPRanges as pools
             for ip_range in ip_ranges:
-                # Extract IP without mask for pool range
-                start_ip = str(ip_range.start_address).split("/")[0]
-                end_ip = str(ip_range.end_address).split("/")[0]
-                pool_dict = {"pool": f"{start_ip} - {end_ip}"}
+                pool_dict = {"pool": range_text(ip_range)}
 
                 # Merge SubnetPool configuration if it exists
                 subnet_pool = pool_configs.get(ip_range.pk)
@@ -600,13 +650,7 @@ class Subnet(NetBoxModel):
             # available addresses need not be worked out at all.
             return netaddr.IPSet()
 
-        pool_set = netaddr.IPSet()
-        for ip_range in ip_ranges:
-            start = str(ip_range.start_address).split("/")[0]
-            end = str(ip_range.end_address).split("/")[0]
-            pool_set.add(netaddr.IPRange(start, end))
-
-        return self.prefix.get_available_ips() - pool_set
+        return self.prefix.get_available_ips() - self.pool_address_set(ip_ranges)
 
     @property
     def available_out_of_pool_count(self):
@@ -722,26 +766,7 @@ class Subnet(NetBoxModel):
         if ip_ranges is None:
             ip_ranges = self.pool_ip_ranges()
         if ip_ranges:
-            configs = {
-                sp.ip_range_id: sp
-                for sp in SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
-                .select_related("client_class")
-                .prefetch_related("evaluate_additional_classes", "option_data")
-            }
-            entries = []
-            for ip_range in ip_ranges:
-                start = str(ip_range.start_address).split("/")[0]
-                end = str(ip_range.end_address).split("/")[0]
-                subnet_pool = configs.get(ip_range.pk)
-                entries.append(
-                    PoolEntry(
-                        pool_range=f"{start} - {end}",
-                        configured=subnet_pool is not None,
-                        ip_range=ip_range,
-                        subnet_pool=subnet_pool,
-                    )
-                )
-            return entries
+            return self.range_pool_entries(ip_ranges)
 
         # No IP Ranges: surface the computed pools (never "configured").
         return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools(ip_ranges=ip_ranges)]
@@ -1209,16 +1234,12 @@ class SubnetPool(NetBoxModel):
         verbose_name_plural = "Subnet Pools"
 
     def __str__(self):
-        start_ip = str(self.ip_range.start_address).split("/")[0]
-        end_ip = str(self.ip_range.end_address).split("/")[0]
-        return f"{self.subnet} / {start_ip}-{end_ip}"
+        return f"{self.subnet} / {'-'.join(range_bounds(self.ip_range))}"
 
     @property
     def pool_range(self):
         """Return the pool range as 'start - end' without prefix masks."""
-        start_ip = str(self.ip_range.start_address).split("/")[0]
-        end_ip = str(self.ip_range.end_address).split("/")[0]
-        return f"{start_ip} - {end_ip}"
+        return range_text(self.ip_range)
 
     def get_absolute_url(self):
         return reverse("plugins:netbox_dhcp_kea_plugin:subnetpool", args=[self.pk])
@@ -1293,9 +1314,7 @@ class SubnetPool(NetBoxModel):
 
     def to_kea_dict(self):
         """Return a dictionary representation for this pool in KEA format."""
-        start_ip = str(self.ip_range.start_address).split("/")[0]
-        end_ip = str(self.ip_range.end_address).split("/")[0]
-        pool_dict = {"pool": f"{start_ip} - {end_ip}"}
+        pool_dict = {"pool": self.pool_range}
         self.apply_to_pool_dict(pool_dict)
         return pool_dict
 
@@ -1394,20 +1413,13 @@ class StaticReservation(NetBoxModel):
                 # check, so the pool could hand the address to another client.
                 # Computed pools adapt to exclude assigned IPs, so only fixed
                 # IP-Range pools can actually clash — check those.
-                child_ranges = self.subnet.prefix.get_child_ranges().filter(mark_utilized=False)
-                if child_ranges.exists():
-                    pool_set = netaddr.IPSet()
-                    for ip_range in child_ranges:
-                        start = str(ip_range.start_address).split("/")[0]
-                        end = str(ip_range.end_address).split("/")[0]
-                        pool_set.add(netaddr.IPRange(start, end))
-                    if netaddr.IPAddress(self.reservation_ip) in pool_set:
-                        errors["ip_address"] = (
-                            "This address is inside a dynamic pool, but the subnet "
-                            "enforces out-of-pool reservations (reservations-out-of-pool "
-                            "= True). Choose an out-of-pool address, or allow in-pool "
-                            "reservations on the subnet."
-                        )
+                if netaddr.IPAddress(self.reservation_ip) in self.subnet.pool_address_set():
+                    errors["ip_address"] = (
+                        "This address is inside a dynamic pool, but the subnet "
+                        "enforces out-of-pool reservations (reservations-out-of-pool "
+                        "= True). Choose an out-of-pool address, or allow in-pool "
+                        "reservations on the subnet."
+                    )
 
         # A hw-address must be unique within a subnet — Kea rejects duplicates.
         # The DB constraint guards the MACAddress FK; this guards the MAC string

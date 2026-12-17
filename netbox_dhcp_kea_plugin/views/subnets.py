@@ -141,24 +141,15 @@ class SubnetPoolsView(generic.ObjectView):
         ip_ranges = subnet.pool_ip_ranges()
         pools = subnet.get_pools(ip_ranges=ip_ranges)
 
-        # The ranges' SubnetPool configs
-        pool_configs = {
-            sp.ip_range_id: sp
-            for sp in SubnetPool.objects.filter(subnet=subnet, ip_range__in=ip_ranges)
-            .select_related("client_class", "ip_range")
-            .prefetch_related("evaluate_additional_classes", "option_data")
-        }
-
-        # Build enriched pool data for the template
+        # The IP ranges with the SubnetPool that configures each, as the template lists them
+        entries = subnet.range_pool_entries(ip_ranges)
         pool_data = []
-        for ip_range in ip_ranges:
-            start_ip = str(ip_range.start_address).split("/")[0]
-            end_ip = str(ip_range.end_address).split("/")[0]
-            subnet_pool = pool_configs.get(ip_range.pk)
+        for entry in entries:
+            subnet_pool = entry.subnet_pool
             pool_data.append(
                 {
-                    "ip_range": ip_range,
-                    "pool_range": f"{start_ip} - {end_ip}",
+                    "ip_range": entry.ip_range,
+                    "pool_range": entry.pool_range,
                     "subnet_pool": subnet_pool,
                     "client_class": subnet_pool.client_class if subnet_pool else None,
                     "additional_classes": list(subnet_pool.evaluate_additional_classes.all()) if subnet_pool else [],
@@ -173,7 +164,7 @@ class SubnetPoolsView(generic.ObjectView):
             "pool_data": pool_data,
             "pools": pools,
             "has_ip_ranges": has_ip_ranges,
-            "pool_config_count": len(pool_configs),
+            "pool_config_count": sum(1 for entry in entries if entry.configured),
         }
 
 

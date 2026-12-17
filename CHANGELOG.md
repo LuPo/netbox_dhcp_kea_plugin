@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Development — one place each for pool ranges, the vendor sub-option space and an HA member's source
+Three rules were written out wherever they were needed, so a change to one had to be made in all of them. Each has one method now:
+
+- **The IP ranges that are a subnet's pools.** `Subnet.pool_address_set()` gives the addresses a reservation stays out of, and `Subnet.range_pool_entries()` the rows of the *Pools* tab. A static reservation's check and the tab queried and built them themselves. A range's "first - last" text, put together in eight places, is `range_text()`.
+- **The option space of a sub-option sent in option 125.** `VendorOptionSpace.vivso_space` is the `vendor-<enterprise id>` name, and `OptionData.kea_space` the space an option is rendered in. The option data and the client class built them in four places.
+- **The server whose subnets, client classes and options an HA member renders.** `DHCPServer.config_source()` is the relationship's primary, or the server itself outside HA and in a relationship without a primary. The models, the server form and its view, the client class filter and the demo data each looked the primary up themselves.
+
+`DHCPServer.to_kea_dict()` was about 250 lines, with one block written out six times and another four. It is 63 lines now and calls six methods of one part each: the server's own keys, the options and the classes in use, the option definitions, the subnets with the global reservations, and the hooks libraries. The rendered configurations are the same, down to the order of their keys.
+
 ### Development — the tests of client classes and reservation modes use real objects
 `tests/test_models.py` and `tests/test_reservation_modes.py` built their objects from mocks and patched the methods under test, so a change that moved a query broke them, and a mistake in those methods could pass. They now render real servers, subnets, option data and devices, and assert on the configuration. A client class is rendered both ways it is read: from the database, and from what a server's render loaded.
 

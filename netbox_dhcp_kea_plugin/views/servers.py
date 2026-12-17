@@ -144,14 +144,12 @@ class DHCPServerEditView(generic.ObjectEditView):
         if kwargs.get("pk"):
             obj = self.get_object()
             if not obj.configures_itself():
-                primary_server = obj.ha_relationship.servers.filter(ha_role="primary").first()
-                if primary_server:
-                    messages.info(
-                        request,
-                        f"Note: '{obj.name}' is a {obj.get_ha_role_display()} server in HA. "
-                        f"Option data and client classes are managed on the primary server '{primary_server.name}' "
-                        f"and automatically shared with all HA peers.",
-                    )
+                messages.info(
+                    request,
+                    f"Note: '{obj.name}' is a {obj.get_ha_role_display()} server in HA. "
+                    f"Option data and client classes are managed on the primary server '{obj.config_source().name}' "
+                    f"and automatically shared with all HA peers.",
+                )
 
         return response
 
@@ -172,7 +170,7 @@ class DHCPServerEditView(generic.ObjectEditView):
         if hasattr(form, "_redirected_to_primary") and form._redirected_to_primary:
             original_name = getattr(form, "_original_server_name", "the selected server")
             if form.instance and form.instance.ha_relationship:
-                primary_server = form.instance.ha_relationship.servers.filter(ha_role="primary").first()
+                primary_server = form.instance.ha_relationship.get_primary_server()
                 if primary_server:
                     messages.info(
                         request,
