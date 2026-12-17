@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — rendering a server's configuration takes far fewer database queries
+Rendering a configuration, for the `kea-config` endpoint and the *KEA Configuration* tab, looked up each address's interface, device and MAC address one query at a time, about ten queries per reservation. Each subnet's prefix, options, classes, pools and static reservations, and each option's IP sources, were looked up the same way. They are now loaded for all of a server's subnets together. A server with 52 subnets, 112 pools and 205 reservations went from about 2.3 seconds and 2,750 queries to about 0.35 seconds and under 200. What is left is two to four queries per subnet, for its addresses and IP ranges, however many pools and reservations it has. The rendered configuration is the same.
+
 ### Removed — the Configuration Summary panel on a DHCP server's page
 To show five counts, the page rendered the server's whole Kea configuration, every pool and reservation included. On a server with 52 subnets and 205 reservations that took over two seconds and 2,700 database queries each time the page opened. The panel is gone and the page no longer renders the configuration. The *Subnets*, *Global Option Data* and *Global Client Classes* tabs show the same counts; the option definitions and hook libraries are in the *KEA Configuration* tab.
 

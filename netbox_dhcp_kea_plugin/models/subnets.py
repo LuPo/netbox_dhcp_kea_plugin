@@ -3,6 +3,7 @@
 import dataclasses
 
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.prefetch import GenericPrefetch
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.urls import reverse
@@ -26,6 +27,70 @@ from .leases import (
 )
 from .options import OptionData
 from .servers import DHCPServer
+
+
+def prefetch_for_config(subnets):
+    """Load what rendering these subnets reads, in a few queries for all of them.
+
+    Without it each subnet looks up its prefix, options, classes, pools and
+    static reservations one query at a time. ``subnets`` is a list, and its
+    subnets keep what was loaded.
+    """
+    option_data = OptionData.for_config()
+    classes = ClientClass.objects.prefetch_related(models.Prefetch("option_data", queryset=option_data))
+    pools = SubnetPool.objects.select_related("ddns_policy").prefetch_related(
+        models.Prefetch("option_data", queryset=option_data),
+        models.Prefetch("client_class", queryset=classes),
+        models.Prefetch("evaluate_additional_classes", queryset=classes),
+    )
+    reservations = StaticReservation.objects.select_related("ip_address", "mac_address")
+    models.prefetch_related_objects(
+        subnets,
+        models.Prefetch("prefix", queryset=Prefix.objects.select_related("vrf")),
+        "ddns_policy",
+        models.Prefetch("option_data", queryset=option_data),
+        models.Prefetch("client_class", queryset=classes),
+        models.Prefetch("evaluate_additional_classes", queryset=classes),
+        models.Prefetch("subnet_pools", queryset=pools),
+        models.Prefetch("static_reservations", queryset=reservations),
+    )
+
+
+def _reservation_hosts():
+    """The prefetch that gives addresses what a derived reservation reads from each.
+
+    An address's interface comes with its MAC address and its device or VM, and
+    that host with its primary and out-of-band IPs, which is_primary_ip and
+    is_oob_ip compare. Without it each address fetched them one query at a
+    time, about ten queries per reservation.
+    """
+    from dcim.models import Interface
+    from virtualization.models import VMInterface
+
+    # Matched by primary key, so the interfaces' default ordering would only cost
+    return GenericPrefetch(
+        "assigned_object",
+        [
+            Interface.objects.order_by().select_related(
+                "primary_mac_address", "device__primary_ip4", "device__primary_ip6", "device__oob_ip"
+            ),
+            VMInterface.objects.order_by().select_related(
+                "primary_mac_address", "virtual_machine__primary_ip4", "virtual_machine__primary_ip6"
+            ),
+        ],
+    )
+
+
+def load_reservation_addresses(subnets):
+    """Load the addresses these subnets derive reservations from, for a server's render.
+
+    The addresses take a query per prefix. Their interfaces and hosts are then
+    loaded for all the subnets together, not once per subnet.
+    """
+    loaded = [(subnet, list(subnet.prefix.get_child_ips())) for subnet in subnets if subnet.auto_reservations]
+    models.prefetch_related_objects([ip for _, ips in loaded for ip in ips], _reservation_hosts())
+    for subnet, ips in loaded:
+        subnet._reservation_addresses = ips
 
 
 @dataclasses.dataclass
@@ -388,16 +453,18 @@ class Subnet(NetBoxModel):
         pools = []
 
         # Use prefix's built-in method to get child ranges
-        ip_ranges = self.prefix.get_child_ranges().filter(mark_utilized=False)
+        ip_ranges = list(self.prefix.get_child_ranges().filter(mark_utilized=False))
 
-        if ip_ranges.exists():
-            # Pre-fetch SubnetPool configs for these ranges in one query
-            pool_configs = {
-                sp.ip_range_id: sp  # type: ignore[attr-defined]
-                for sp in SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
-                .select_related("client_class")
-                .prefetch_related("evaluate_additional_classes", "option_data")
-            }
+        if ip_ranges:
+            # The SubnetPool configs for these ranges, in one query unless a server's render loaded them
+            subnet_pools = self._prefetched("subnet_pools")
+            if subnet_pools is None:
+                subnet_pools = (
+                    SubnetPool.objects.filter(subnet=self, ip_range__in=ip_ranges)
+                    .select_related("client_class")
+                    .prefetch_related("evaluate_additional_classes", "option_data")
+                )
+            pool_configs = {sp.ip_range_id: sp for sp in subnet_pools}  # type: ignore[attr-defined]
 
             # Use IPRanges as pools
             for ip_range in ip_ranges:
@@ -668,6 +735,16 @@ class Subnet(NetBoxModel):
         # No IP Ranges: surface the computed pools (never "configured").
         return [PoolEntry(pool_range=pool["pool"], configured=False) for pool in self.get_pools()]
 
+    def _derived_reservation_ips(self):
+        """The addresses in the prefix, each with what a derived reservation reads from it.
+
+        A server's render has loaded them already: see load_reservation_addresses().
+        """
+        addresses = getattr(self, "_reservation_addresses", None)
+        if addresses is not None:
+            return addresses
+        return self.prefix.get_child_ips().prefetch_related(_reservation_hosts())
+
     def _get_derived_reservations(self):
         """Reservations derived from device/VM IPs in this subnet's prefix.
 
@@ -680,18 +757,15 @@ class Subnet(NetBoxModel):
         """
         reservations = []
 
-        # Get child IPs from the prefix
-        child_ips = self.prefix.get_child_ips()
-
-        # Get the FHRP group content type to filter it out
+        # Get the FHRP group content type to filter it out. Django caches the lookup.
         try:
-            fhrp_ct = ContentType.objects.get(app_label="ipam", model="fhrpgroup")
+            fhrp_ct = ContentType.objects.get_by_natural_key("ipam", "fhrpgroup")
         except ContentType.DoesNotExist:
             fhrp_ct = None
 
-        for ip in child_ips:
+        for ip in self._derived_reservation_ips():
             # Skip IPs without assigned objects
-            if not ip.assigned_object_type:
+            if not ip.assigned_object_type_id:
                 continue
 
             # Skip FHRP groups
@@ -699,7 +773,9 @@ class Subnet(NetBoxModel):
                 continue
 
             # Only include primary IPs or OOB IPs
-            if not (ip.is_primary_ip or ip.is_oob_ip):
+            is_primary = ip.is_primary_ip
+            is_oob = ip.is_oob_ip
+            if not (is_primary or is_oob):
                 continue
 
             # Get the assigned interface and parent object (device/VM)
@@ -713,7 +789,7 @@ class Subnet(NetBoxModel):
 
             # Build the hostname similar to the Jinja template logic
             interface_name = assigned_object.name
-            if ip.is_oob_ip and not ip.is_primary_ip:
+            if is_oob and not is_primary:
                 # Clean interface name for OOB IPs
                 dev_interface = interface_name.replace("/", "-").replace(" ", "").replace(".", "-")
                 host_id = f"{parent_object.name}_{dev_interface}"
@@ -761,8 +837,8 @@ class Subnet(NetBoxModel):
                 "parent_object": parent_object,
                 "interface": assigned_object,
                 "mac": str(mac_address).lower() if mac_address else "",
-                "is_primary": ip.is_primary_ip,
-                "is_oob": ip.is_oob_ip,
+                "is_primary": is_primary,
+                "is_oob": is_oob,
                 "has_hw_address": bool(mac_address),
                 "static_reservation": None,
             }
@@ -781,8 +857,10 @@ class Subnet(NetBoxModel):
         reservations = []
         if self.pk is None:
             return reservations  # unsaved subnet can have no reservations
-        qs = self.static_reservations.select_related("ip_address", "mac_address")
-        for res in qs:
+        static_reservations = self._prefetched("static_reservations")
+        if static_reservations is None:
+            static_reservations = self.static_reservations.select_related("ip_address", "mac_address")
+        for res in static_reservations:
             kea_reservation = res.to_kea_dict()
             metadata = {
                 "ip": res.ip_address,
@@ -859,10 +937,21 @@ class Subnet(NetBoxModel):
             set: Set of OptionData instances from all SubnetPool configs.
         """
         option_data = set()
-        for sp in self.subnet_pools.prefetch_related("option_data"):
+        subnet_pools = self._prefetched("subnet_pools")
+        if subnet_pools is None:
+            subnet_pools = self.subnet_pools.prefetch_related("option_data")
+        for sp in subnet_pools:
             for opt in sp.option_data.all():
                 option_data.add(opt)
         return option_data
+
+    def _prefetched(self, relation):
+        """What a server's render already loaded for a relation, or None: see prefetch_for_config().
+
+        Asking the related manager for select_related() or prefetch_related()
+        would query again and lose it.
+        """
+        return getattr(self, "_prefetched_objects_cache", {}).get(relation)
 
     def get_all_pool_client_classes(self):
         """Get all ClientClass instances used across this subnet's pool configurations.
@@ -872,7 +961,12 @@ class Subnet(NetBoxModel):
                  (both client_class and evaluate_additional_classes).
         """
         client_classes = set()
-        for sp in self.subnet_pools.select_related("client_class").prefetch_related("evaluate_additional_classes"):
+        subnet_pools = self._prefetched("subnet_pools")
+        if subnet_pools is None:
+            subnet_pools = self.subnet_pools.select_related("client_class").prefetch_related(
+                "evaluate_additional_classes"
+            )
+        for sp in subnet_pools:
             if sp.client_class:
                 client_classes.add(sp.client_class)
             for cc in sp.evaluate_additional_classes.all():

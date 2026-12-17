@@ -285,7 +285,7 @@ class TestSubnetGetKeaGlobalReservations:
 
         config = Subnet()
         mock_prefix = MagicMock()
-        mock_prefix.get_child_ips.return_value = [
+        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [
             _make_mock_ip("10.0.0.10", mac_address="aa:bb:cc:dd:ee:ff", hostname="host1"),
             _make_mock_ip("10.0.0.20", mac_address="11:22:33:44:55:66", hostname="host2"),
         ]
@@ -293,7 +293,7 @@ class TestSubnetGetKeaGlobalReservations:
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
             with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
+                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
 
         assert len(result) == 2
@@ -309,14 +309,14 @@ class TestSubnetGetKeaGlobalReservations:
 
         config = Subnet()
         mock_prefix = MagicMock()
-        mock_prefix.get_child_ips.return_value = [
+        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [
             _make_mock_ip("10.0.0.10", mac_address="aa:bb:cc:dd:ee:ff", hostname="host1"),
         ]
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
             with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
+                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
 
         assert result[0]["hw-address"] == "aa:bb:cc:dd:ee:ff"
@@ -329,7 +329,7 @@ class TestSubnetGetKeaGlobalReservations:
 
         config = Subnet()
         mock_prefix = MagicMock()
-        mock_prefix.get_child_ips.return_value = [
+        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [
             _make_mock_ip("10.0.0.10", mac_address="aa:bb:cc:dd:ee:ff", hostname="host1"),
             _make_mock_ip("10.0.0.20", mac_address=None, hostname="no-mac-host"),
         ]
@@ -337,7 +337,7 @@ class TestSubnetGetKeaGlobalReservations:
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
             with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
+                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
 
         assert len(result) == 1
@@ -350,12 +350,12 @@ class TestSubnetGetKeaGlobalReservations:
 
         config = Subnet()
         mock_prefix = MagicMock()
-        mock_prefix.get_child_ips.return_value = []
+        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = []
 
         with patch.object(Subnet, "prefix", new_callable=PropertyMock, return_value=mock_prefix):
             with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
                 mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get.side_effect = ContentType.DoesNotExist("Not found")
+                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
                 result = config.get_kea_global_reservations()
 
         assert result == []

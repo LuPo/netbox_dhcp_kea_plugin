@@ -8,6 +8,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, transaction
+from django.db.models import Prefetch, prefetch_related_objects
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress, Service, ServiceTemplate
@@ -1628,6 +1629,27 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
             )
         return sockets
 
+    def _config_sources(self):
+        """The subnets, client classes and global options the configuration is built from, as lists.
+
+        In HA they are the primary's. What rendering reads from each is loaded
+        for all of them in a few queries; left to the loops in to_kea_dict, every
+        subnet, class and option looked it up one query at a time.
+        """
+        from .options import OptionData
+        from .subnets import load_reservation_addresses, prefetch_for_config  # subnets imports this module
+
+        subnets = list(self.get_effective_subnet_items())
+        prefetch_for_config(subnets)
+        # Only IPv4 prefixes are rendered, so only they need their reservations
+        load_reservation_addresses([subnet for subnet in subnets if subnet.prefix.prefix.version == 4])
+        client_classes = list(self.get_effective_client_classes())
+        prefetch_related_objects(client_classes, Prefetch("option_data", queryset=OptionData.for_config()))
+        global_option_data = list(self.get_effective_option_data())
+        # As OptionData.for_config() loads them
+        prefetch_related_objects(global_option_data, "vendor_option_space", "definition", "ip_sources__ip_source")
+        return subnets, client_classes, global_option_data
+
     def to_kea_dict(self):
         """Return a complete KEA Dhcp4 configuration dictionary for this server.
 
@@ -1678,10 +1700,8 @@ class DHCPServer(KeaLoggersModel, NetBoxModel):
         if loggers:
             dhcp4["loggers"] = loggers
 
-        # Use effective methods that respect HA configuration
-        effective_subnet_items = self.get_effective_subnet_items()
-        effective_client_classes = self.get_effective_client_classes()
-        effective_option_data = self.get_effective_option_data()
+        # The effective items, which respect HA configuration
+        effective_subnet_items, effective_client_classes, effective_option_data = self._config_sources()
 
         # Collect all option data and their definitions from all sources
         all_option_data = set()
