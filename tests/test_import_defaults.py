@@ -16,6 +16,7 @@ TRUE_DEFAULTS = {
     "D2DaemonImportForm": ["log_to_file", "log_to_stdout"],
     "DHCPServerImportForm": ["ha_auto_failover", "log_to_file", "log_to_stdout"],
     "StorkAgentGroupImportForm": ["prometheus_per_subnet_stats"],
+    "SubnetImportForm": ["auto_reservations"],
 }
 
 
