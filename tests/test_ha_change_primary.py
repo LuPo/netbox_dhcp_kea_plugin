@@ -431,14 +431,6 @@ def test_page_needs_change_permission_on_servers(client, pair):
 # --- The REST API ---
 
 
-@pytest.fixture
-def api_client():
-    user = get_user_model().objects.create_superuser(username="ha-api", email="ha-api@example.com", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
-
-
 def test_api_changes_the_primary(api_client, loaded_pair):
     relationship, primary, standby, subnet = loaded_pair
 

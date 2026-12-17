@@ -12,7 +12,7 @@ from django.urls import reverse
 from netbox_dhcp_kea_plugin.models import Subnet
 from tests.test_graphql import _gql, gql_client  # noqa: F401
 from tests.test_import_export import export, import_csv, rows
-from tests.test_subnet_api_writes import SUBNET_DETAIL_URL, SUBNET_LIST_URL, api_client  # noqa: F401
+from tests.test_subnet_api_writes import SUBNET_DETAIL_URL, SUBNET_LIST_URL
 
 pytestmark = pytest.mark.django_db
 

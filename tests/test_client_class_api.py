@@ -1,22 +1,12 @@
 """Client class REST API — option data can be attached and is held to the form's rules."""
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 
 LIST_URL = "plugins-api:netbox_dhcp_kea_plugin-api:clientclass-list"
 DETAIL_URL = "plugins-api:netbox_dhcp_kea_plugin-api:clientclass-detail"
-
-
-@pytest.fixture
-def api_client(db):
-    user = get_user_model().objects.create_superuser(username="admin", email="admin@example.com", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
 
 
 @pytest.fixture

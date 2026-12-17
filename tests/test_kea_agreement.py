@@ -477,10 +477,8 @@ def test_kea_refuses_hot_standby_without_a_primary(dhcp_server_factory, secret_d
     assert_kea_refuses(render(first), tmp_path, "primary server required in the hot standby configuration")
 
 
-def test_kea_accepts_hot_standby_with_a_primary_and_a_standby(dhcp_server_factory, secret_dir, tmp_path):
-    relationship = DHCPHARelationship.objects.create(name="site-ha", mode="hot-standby")
-    primary = ha_member(dhcp_server_factory, relationship, "primary", 21)
-    standby = ha_member(dhcp_server_factory, relationship, "standby", 22)
+def test_kea_accepts_hot_standby_with_a_primary_and_a_standby(ha_pair, secret_dir, tmp_path):
+    relationship, primary, standby = ha_pair
 
     assert relationship.configuration_errors() == []
     assert_kea_accepts(render(primary), tmp_path)

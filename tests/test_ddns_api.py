@@ -50,13 +50,6 @@ def secret_viewer_user(db):
 
 
 @pytest.fixture
-def api_client(admin_user):
-    client = APIClient()
-    client.force_authenticate(user=admin_user)
-    return client
-
-
-@pytest.fixture
 def tsig_key(db):
     from netbox_dhcp_kea_plugin.models import TSIGKey
 

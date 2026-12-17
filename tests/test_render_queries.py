@@ -8,56 +8,6 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def hosts():
-    """A factory of devices and VMs whose primary or out-of-band IP yields a derived reservation."""
-    from dcim.models import Device, DeviceRole, DeviceType, Interface, MACAddress, Manufacturer, Site
-    from ipam.models import IPAddress
-    from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
-
-    site = Site.objects.create(name="rq-site", slug="rq-site")
-    manufacturer = Manufacturer.objects.create(name="rq-maker", slug="rq-maker")
-    device_type = DeviceType.objects.create(manufacturer=manufacturer, model="rq-model", slug="rq-model")
-    role = DeviceRole.objects.create(name="rq-role", slug="rq-role")
-    cluster_type = ClusterType.objects.create(name="rq-ct", slug="rq-ct")
-    cluster = Cluster.objects.create(name="rq-cluster", type=cluster_type)
-    counter = [0]
-
-    def with_mac(interface):
-        counter[0] += 1
-        mac = MACAddress.objects.create(mac_address=f"02:00:00:00:10:{counter[0]:02x}", assigned_object=interface)
-        interface.primary_mac_address = mac
-        interface.save()
-        return str(mac.mac_address).lower()
-
-    def device(name, address, oob=False):
-        device = Device.objects.create(name=name, site=site, device_type=device_type, role=role)
-        interface = Interface.objects.create(device=device, name="eth0/1", type="1000base-t")
-        mac = with_mac(interface)
-        ip = IPAddress.objects.create(address=address, assigned_object=interface)
-        if oob:
-            device.oob_ip = ip
-        else:
-            device.primary_ip4 = ip
-        device.save()
-        return mac
-
-    def vm(name, address):
-        machine = VirtualMachine.objects.create(name=name, cluster=cluster)
-        interface = VMInterface.objects.create(virtual_machine=machine, name="eth0")
-        mac = with_mac(interface)
-        machine.primary_ip4 = IPAddress.objects.create(address=address, assigned_object=interface)
-        machine.save()
-        return mac
-
-    class Hosts:
-        pass
-
-    Hosts.device = staticmethod(device)
-    Hosts.vm = staticmethod(vm)
-    return Hosts
-
-
-@pytest.fixture
 def subnet(subnet_factory, prefix_factory):
     return subnet_factory(prefix=prefix_factory("10.92.0.0/24"))
 

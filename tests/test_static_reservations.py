@@ -249,17 +249,6 @@ def admin_client(db):
     return c
 
 
-@pytest.fixture
-def api_client(db):
-    from django.contrib.auth import get_user_model
-    from rest_framework.test import APIClient
-
-    u = get_user_model().objects.create_superuser("sr-api", "sr-api@example.com", "x")
-    c = APIClient()
-    c.force_authenticate(u)
-    return c
-
-
 def test_list_view_renders(admin_client, sr_subnet):
     from django.urls import reverse
 

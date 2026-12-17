@@ -1,9 +1,7 @@
 """Subnet and subnet pool REST API — client classes and option data can be written, pools created."""
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 
@@ -11,14 +9,6 @@ SUBNET_LIST_URL = "plugins-api:netbox_dhcp_kea_plugin-api:subnet-list"
 SUBNET_DETAIL_URL = "plugins-api:netbox_dhcp_kea_plugin-api:subnet-detail"
 POOL_LIST_URL = "plugins-api:netbox_dhcp_kea_plugin-api:subnetpool-list"
 POOL_DETAIL_URL = "plugins-api:netbox_dhcp_kea_plugin-api:subnetpool-detail"
-
-
-@pytest.fixture
-def api_client(db):
-    user = get_user_model().objects.create_superuser(username="admin", email="admin@example.com", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
 
 
 @pytest.fixture
@@ -465,17 +455,6 @@ def test_pool_update_keeps_its_own_ip_range(api_client, pool):
 
 
 @pytest.fixture
-def ha_pair(dhcp_server_factory):
-    """The primary and the standby of one HA relationship."""
-    from netbox_dhcp_kea_plugin.models import DHCPHARelationship
-
-    relationship = DHCPHARelationship.objects.create(name="subnet-ha", mode="hot-standby")
-    primary = dhcp_server_factory(name="ha-primary", ha_relationship=relationship, ha_role="primary")
-    standby = dhcp_server_factory(name="ha-standby", ha_relationship=relationship, ha_role="standby")
-    return primary, standby
-
-
-@pytest.fixture
 def lonely_standby(dhcp_server_factory):
     """A standby whose HA relationship has no primary."""
     from netbox_dhcp_kea_plugin.models import DHCPHARelationship
@@ -487,7 +466,7 @@ def lonely_standby(dhcp_server_factory):
 def test_subnet_create_on_standby_lands_on_primary(api_client, ha_pair, prefix_factory):
     from netbox_dhcp_kea_plugin.models import Subnet
 
-    primary, standby = ha_pair
+    _relationship, primary, standby = ha_pair
 
     resp = api_client.post(
         reverse(SUBNET_LIST_URL), {"prefix": prefix_factory().pk, "server": standby.pk}, format="json"
@@ -495,14 +474,14 @@ def test_subnet_create_on_standby_lands_on_primary(api_client, ha_pair, prefix_f
 
     assert resp.status_code == 201, resp.content
     # The response names the server actually assigned
-    assert resp.json()["server"]["name"] == "ha-primary"
+    assert resp.json()["server"]["name"] == primary.name
     created = Subnet.objects.get(pk=resp.json()["id"])
     assert created.server == primary
     assert created in standby.get_effective_subnet_items()
 
 
 def test_subnet_update_to_standby_lands_on_primary(api_client, subnet, ha_pair):
-    primary, standby = ha_pair
+    _relationship, primary, standby = ha_pair
 
     resp = api_client.patch(reverse(SUBNET_DETAIL_URL, args=[subnet.pk]), {"server": standby.pk}, format="json")
 
@@ -512,7 +491,7 @@ def test_subnet_update_to_standby_lands_on_primary(api_client, subnet, ha_pair):
 
 
 def test_subnet_on_primary_or_standalone_server_is_left_alone(api_client, subnet, ha_pair, dhcp_server_factory):
-    primary, _standby = ha_pair
+    _relationship, primary, _standby = ha_pair
     standalone = dhcp_server_factory(name="standalone")
     url = reverse(SUBNET_DETAIL_URL, args=[subnet.pk])
 
@@ -540,7 +519,7 @@ def test_subnet_on_standby_without_primary_is_kept(api_client, subnet, lonely_st
 def test_subnet_csv_import_on_standby_lands_on_primary(ha_pair, prefix_factory):
     from netbox_dhcp_kea_plugin.forms import SubnetImportForm
 
-    primary, standby = ha_pair
+    _relationship, primary, standby = ha_pair
     prefix = prefix_factory()
 
     form = SubnetImportForm(
@@ -562,7 +541,7 @@ def test_subnet_form_on_standby_lands_on_primary(ha_pair, prefix_factory):
     """The edit form's own redirect, which the API and the CSV import now follow."""
     from netbox_dhcp_kea_plugin.forms import SubnetForm
 
-    primary, standby = ha_pair
+    _relationship, primary, standby = ha_pair
 
     form = SubnetForm(
         data={
@@ -650,7 +629,7 @@ def test_pool_refuses_classes_not_on_its_subnets_server(api_client, pool, client
 
 
 def test_subnet_on_an_ha_pair_uses_the_primarys_classes(api_client, ha_pair, prefix_factory, client_class):
-    primary, standby = ha_pair
+    _relationship, primary, standby = ha_pair
     client_class.servers.add(primary)
 
     resp = api_client.post(

@@ -151,16 +151,6 @@ def admin_user(db):
 
 
 @pytest.fixture
-def api_client(db, admin_user):
-    """Return a DRF API client authenticated as admin."""
-    from rest_framework.test import APIClient
-
-    client = APIClient()
-    client.force_authenticate(user=admin_user)
-    return client
-
-
-@pytest.fixture
 def web_client():
     """Return a Django test client."""
     from django.test import Client

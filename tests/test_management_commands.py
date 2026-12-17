@@ -740,24 +740,13 @@ def is_demo(obj):
 
 
 @pytest.fixture
-def ha_pair(db, dhcp_server_factory):
+def ha_pair(ha_pair_factory):
     """An existing hot-standby pair, not demo data."""
-    relationship = DHCPHARelationship.objects.create(name="test-pair", mode="hot-standby")
-    primary = dhcp_server_factory(
-        name="pair-primary",
-        ip_suffix=41,
-        ha_relationship=relationship,
-        ha_role="primary",
-        ha_address="192.168.1.41",
+    return ha_pair_factory(
+        "test-pair",
+        primary={"name": "pair-primary", "ip_suffix": 41},
+        partner={"name": "pair-standby", "ip_suffix": 42},
     )
-    standby = dhcp_server_factory(
-        name="pair-standby",
-        ip_suffix=42,
-        ha_relationship=relationship,
-        ha_role="standby",
-        ha_address="192.168.1.42",
-    )
-    return relationship, primary, standby
 
 
 # The first two demo subnets the command creates

@@ -980,22 +980,6 @@ class Subnet(NetBoxModel):
         """
         return [kea for kea, _metadata in self._kea_reservation_entries(problems)]
 
-    def get_kea_global_reservations(self):
-        """Get DHCP reservations in KEA global format (without ip-address).
-
-        Global reservations are placed at the Dhcp4 level and omit the
-        ip-address field — the host receives an IP dynamically from
-        whichever subnet it falls into, but is still identified by
-        hw-address/hostname for option assignment and logging.
-
-        Returns a list of KEA reservation dictionaries without ip-address.
-        """
-        global_reservations = []
-        for res in self.get_kea_reservations():
-            global_res = {k: v for k, v in res.items() if k != "ip-address"}
-            global_reservations.append(global_res)
-        return global_reservations
-
     def _reservations_in_pools(self, reservations, pools):
         """A problem for each reservation inside a pool, which Kea does not reserve while reservations are out of pool."""
         import netaddr

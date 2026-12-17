@@ -10,8 +10,6 @@ from django.urls import reverse
 from netaddr import IPNetwork
 from rest_framework.test import APIClient
 
-from tests.test_render_queries import hosts  # noqa: F401 — a fixture
-
 pytestmark = pytest.mark.django_db
 
 UI = "plugins:netbox_dhcp_kea_plugin"

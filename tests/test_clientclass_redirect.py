@@ -8,22 +8,8 @@ import pytest
 from django.test import RequestFactory
 
 from netbox_dhcp_kea_plugin.forms import ClientClassForm
-from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture
-def ha_pair(dhcp_server_factory):
-    """A function making a hot-standby pair: (primary, standby)."""
-
-    def make(name):
-        relationship = DHCPHARelationship.objects.create(name=name, mode="hot-standby")
-        primary = dhcp_server_factory(name=f"{name}-primary", ha_relationship=relationship, ha_role="primary")
-        standby = dhcp_server_factory(name=f"{name}-standby", ha_relationship=relationship, ha_role="standby")
-        return primary, standby
-
-    return make
 
 
 def class_form(servers, request=None):
@@ -32,8 +18,8 @@ def class_form(servers, request=None):
     return form
 
 
-def test_a_standby_goes_to_its_primary(ha_pair):
-    primary, standby = ha_pair("pair")
+def test_a_standby_goes_to_its_primary(ha_pair_factory):
+    _relationship, primary, standby = ha_pair_factory("pair")
     request = RequestFactory().post("/")
 
     form = class_form([standby], request=request)
@@ -49,8 +35,8 @@ def test_a_standby_goes_to_its_primary(ha_pair):
     assert list(form.save().servers.all()) == [primary]
 
 
-def test_a_primary_stays(ha_pair):
-    primary, _standby = ha_pair("pair")
+def test_a_primary_stays(ha_pair_factory):
+    _relationship, primary, _standby = ha_pair_factory("pair")
     request = RequestFactory().post("/")
 
     form = class_form([primary], request=request)
@@ -69,10 +55,10 @@ def test_a_server_outside_ha_stays(dhcp_server_factory):
     assert form._redirected_to_primary is False
 
 
-def test_a_mixed_selection_moves_only_the_standbys(dhcp_server_factory, ha_pair):
+def test_a_mixed_selection_moves_only_the_standbys(dhcp_server_factory, ha_pair_factory):
     standalone = dhcp_server_factory(name="standalone")
-    north_primary, north_standby = ha_pair("north")
-    south_primary, _south_standby = ha_pair("south")
+    _north, north_primary, north_standby = ha_pair_factory("north")
+    _south, south_primary, _south_standby = ha_pair_factory("south")
 
     form = class_form([standalone, north_standby, south_primary])
 
@@ -81,8 +67,8 @@ def test_a_mixed_selection_moves_only_the_standbys(dhcp_server_factory, ha_pair)
     assert form._primary_server_names == ["north-primary"]
 
 
-def test_both_members_give_the_primary_once(ha_pair):
-    primary, standby = ha_pair("pair")
+def test_both_members_give_the_primary_once(ha_pair_factory):
+    _relationship, primary, standby = ha_pair_factory("pair")
 
     form = class_form([primary, standby])
 

@@ -3,19 +3,9 @@ prefix-lookup API view (regression guard for the token-auth AssertionError).
 """
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture
-def api_client(db):
-    user = get_user_model().objects.create_superuser(username="relay-admin", email="relay@example.com", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
 
 
 def test_get_relay_config_standalone(subnet_factory, dhcp_server_factory):

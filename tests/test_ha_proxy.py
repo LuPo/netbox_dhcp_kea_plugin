@@ -13,28 +13,13 @@ from django.core.exceptions import ValidationError
 
 
 @pytest.fixture
-def ha_pair(dhcp_server_factory):
+def ha_pair(ha_pair_factory):
     """A hot-standby relationship with two members, proxy disabled."""
-    from netbox_dhcp_kea_plugin.models import DHCPHARelationship
-
-    relationship = DHCPHARelationship.objects.create(name="ha-proxy-cluster", mode="hot-standby")
-    primary = dhcp_server_factory(
-        name="kea-a",
-        ha_relationship=relationship,
-        ha_role="primary",
-        ha_address="10.0.0.1",
-        ha_port=8080,
-        pki_fqdn="kea-a.pki.example.net",
+    return ha_pair_factory(
+        "ha-proxy-cluster",
+        primary={"name": "kea-a", "ha_address": "10.0.0.1", "pki_fqdn": "kea-a.pki.example.net"},
+        partner={"name": "kea-b", "ha_address": "10.0.0.2", "pki_fqdn": "kea-b.pki.example.net"},
     )
-    standby = dhcp_server_factory(
-        name="kea-b",
-        ha_relationship=relationship,
-        ha_role="standby",
-        ha_address="10.0.0.2",
-        ha_port=8080,
-        pki_fqdn="kea-b.pki.example.net",
-    )
-    return relationship, primary, standby
 
 
 @pytest.mark.django_db

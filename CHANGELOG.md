@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Development — the tests of client classes and reservation modes use real objects
+`tests/test_models.py` and `tests/test_reservation_modes.py` built their objects from mocks and patched the methods under test, so a change that moved a query broke them, and a mistake in those methods could pass. They now render real servers, subnets, option data and devices, and assert on the configuration. A client class is rendered both ways it is read: from the database, and from what a server's render loaded.
+
+`Subnet.get_kea_global_reservations()` is gone: only those tests called it. The server strips the address from global reservations itself.
+
+The API client, an HA pair and the devices and VMs that give a subnet its reservations are fixtures in `tests/conftest.py` (`api_client`, `ha_pair`, `ha_pair_factory`, `hosts`), where nine and four test files each had their own.
+
 ### Development — Kea's own check runs locally, and covers what the plugin refuses
 - `make kea-image` builds a container image with Kea 3.0 or 3.2 (`KEA=kea-3-2`), installed by the script CI uses. `make test-kea` runs the tests marked `kea` against it. Before, Kea's check ran only in CI, so a configuration Kea refuses was found after the push.
 - `tests/test_kea_agreement.py` gives Kea the values the plugin refuses when they are saved, and the configurations it renders around a duplicate MAC address, an address inside a pool, an IPv6 subnet and an HA relationship without a primary. Kea refuses the first and accepts the second, on 3.0 and 3.2. CI's Kea 3.2 job runs every test marked `kea`, not only the demo data's check.

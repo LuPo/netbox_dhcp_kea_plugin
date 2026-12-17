@@ -1,22 +1,12 @@
 """Standard hooks keep their library on every write path, not only in the edit form."""
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 
 DETAIL_URL = "plugins-api:netbox_dhcp_kea_plugin-api:hook-detail"
 LIST_URL = "plugins-api:netbox_dhcp_kea_plugin-api:hook-list"
-
-
-@pytest.fixture
-def api_client(db):
-    user = get_user_model().objects.create_superuser(username="api-admin", email="admin@example.com", password="x")
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
 
 
 @pytest.fixture
