@@ -829,6 +829,13 @@ Settings that the import doesn't take aren't in the file either, such as a serve
 groups and option data; set them on the object's edit form. DDNS server overrides have no
 import, so their *All Data* is NetBox's table export.
 
+!!! note "Option data: which definition a row means"
+    A row names its option definition by `definition` (the name), by `code`, or by both.
+    A definition is unique by vendor option space and code, not by name, so one name can be
+    in the standard space and in several vendor spaces. When the name and code fit more
+    than one definition, the row means the one in its `vendor_option_space`, or a standard
+    definition when it has none. A name and a code that do not belong together are refused.
+
 !!! note "Columns that take an ID"
     Most columns name the related object: a server by name, a prefix by its CIDR and `vrf`,
     an IP address by its address. A few take the related object's ID instead:

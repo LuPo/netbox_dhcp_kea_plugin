@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — the option data import had no Code column and refused a name two definitions share
+The option data list shows and exports a *Code*, but the import refused a `code` column. It found the option definition by name alone, although a definition is unique by vendor option space and code: one name can be in the standard space and in several vendor spaces. A row naming such a definition was refused, so its option data could not be imported at all.
+
+The import now takes `code`, and the *All Data* export writes it. A row names its definition by name, by code, or by both. When they fit more than one definition, it means the one in the row's `vendor_option_space`, or a standard definition when the row has none, as the selector on the edit form does. A row whose definition name is the only one of its kind imports as before.
+
 ### Fixed — the plugin's own endpoints skipped a permission's constraints
 NetBox can limit a permission to some objects by its constraints. Its generic views and API endpoints follow that; several places where the plugin checks a permission itself asked only whether the user had the permission at all:
 
