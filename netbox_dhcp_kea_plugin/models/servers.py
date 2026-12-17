@@ -1771,7 +1771,12 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         prefetch_related_objects(client_classes, Prefetch("option_data", queryset=OptionData.for_config()))
         global_option_data = list(self.get_effective_option_data())
         # As OptionData.for_config() loads them
-        prefetch_related_objects(global_option_data, "vendor_option_space", "definition", "ip_sources__ip_source")
+        prefetch_related_objects(
+            global_option_data,
+            "vendor_option_space",
+            "definition__vendor_option_space",
+            "ip_sources__ip_source",
+        )
         return subnets, client_classes, global_option_data
 
     def to_kea_dict(self, problems=None):
@@ -1896,7 +1901,9 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         option_defs = []
         seen_definitions = set()  # Track by (code, space) to avoid duplicates
 
-        # From vendor spaces
+        # From vendor spaces, their definitions loaded for all of them: a query each otherwise
+        vendor_spaces = list(vendor_spaces)
+        prefetch_related_objects(vendor_spaces, "option_definitions")
         for vs in vendor_spaces:
             for definition in vs.option_definitions.all():
                 def_key = (definition.code, definition.space_name)

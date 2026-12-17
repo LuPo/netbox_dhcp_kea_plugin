@@ -149,16 +149,52 @@ class ClientClass(NetBoxModel):
     # KEA's own option 43 definition encapsulates this space, so a class using it needs none.
     BUILTIN_OPTION43_SPACE = "vendor-encapsulated-options-space"
 
+    def load_option_data(self):
+        """Load the class's option data with what rendering reads from each, for the renders that follow.
+
+        A server's render does the same for all its classes: see DHCPServer._config_sources().
+        Options loaded another way are loaded again: without their definitions and IP
+        sources, rendering would look each one up.
+        """
+        getattr(self, "_prefetched_objects_cache", {}).pop("option_data", None)
+        models.prefetch_related_objects([self], models.Prefetch("option_data", queryset=OptionData.for_config()))
+
+    def _loaded_option_data(self):
+        """The class's option data when a render loaded it, else None.
+
+        The methods below read it where they can: filtering or ordering through
+        the manager asks the database again, for every class of a server.
+        """
+        return getattr(self, "_prefetched_objects_cache", {}).get("option_data")
+
+    def _loaded_vendor_spaces(self, loaded, delivery_type):
+        """The vendor option spaces of the loaded options of one delivery type, in the model's order."""
+        spaces = {
+            opt.vendor_option_space
+            for opt in loaded
+            if opt.delivery_type == delivery_type and opt.vendor_option_space_id is not None
+        }
+        return sorted(spaces, key=lambda space: (space.enterprise_id is None, space.enterprise_id or 0, space.name))
+
     def has_option43_data(self):
         """Check if this class has any option data with option43 delivery type"""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            return any(opt.delivery_type == "option43" for opt in loaded)
         return self.option_data.filter(delivery_type="option43").exists()
 
     def has_vivso_data(self):
         """Check if this class has any option data with vivso delivery type"""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            return any(opt.delivery_type == "vivso" for opt in loaded)
         return self.option_data.filter(delivery_type="vivso").exists()
 
     def get_option43_vendor_spaces(self):
         """Get unique vendor option spaces used by option43 delivery type options"""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            return self._loaded_vendor_spaces(loaded, "option43")
         return VendorOptionSpace.objects.filter(
             option_data_instances__client_classes=self,
             option_data_instances__delivery_type="option43",
@@ -166,9 +202,30 @@ class ClientClass(NetBoxModel):
 
     def get_vivso_vendor_spaces(self):
         """Get unique vendor option spaces used by vivso delivery type options"""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            return self._loaded_vendor_spaces(loaded, "vivso")
         return VendorOptionSpace.objects.filter(
             option_data_instances__client_classes=self,
             option_data_instances__delivery_type="vivso",
+        ).distinct()
+
+    def _sub_option_definitions(self, vendor_space, delivery_type):
+        """The definitions in a vendor space that the class's options of one delivery type use."""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            definitions = {
+                opt.definition
+                for opt in loaded
+                if opt.delivery_type == delivery_type
+                and opt.definition_id is not None
+                and opt.definition.vendor_option_space_id == vendor_space.pk
+            }
+            return sorted(definitions, key=lambda definition: (definition.code, definition.name))
+        return OptionDefinition.objects.filter(
+            option_data_instances__client_classes=self,
+            option_data_instances__delivery_type=delivery_type,
+            vendor_option_space=vendor_space,
         ).distinct()
 
     def get_option_definitions(self):
@@ -176,8 +233,11 @@ class ClientClass(NetBoxModel):
         return OptionDefinition.objects.filter(option_data_instances__client_classes=self).distinct().order_by("code")
 
     def get_option_data_sorted(self):
-        """Get option data sorted by code"""
-        return self.option_data.select_related("definition", "vendor_option_space").order_by("definition__code")
+        """Get option data sorted by code, and by ID where two have the same"""
+        loaded = self._loaded_option_data()
+        if loaded is not None:
+            return sorted(loaded, key=lambda opt: (opt.code is None, opt.code or 0, opt.pk))
+        return self.option_data.select_related("definition", "vendor_option_space").order_by("definition__code", "pk")
 
     def get_kea_option_defs(self, ascii_format=False):
         """
@@ -202,29 +262,16 @@ class ClientClass(NetBoxModel):
         if self.has_option43_data():
             for vendor_space in self.get_option43_vendor_spaces():
                 # Add custom option definitions in vendor space
-                option43_definitions = OptionDefinition.objects.filter(
-                    option_data_instances__client_classes=self,
-                    option_data_instances__delivery_type="option43",
-                    vendor_option_space=vendor_space,
-                ).distinct()
-
-                for opt_def in option43_definitions:
+                for opt_def in self._sub_option_definitions(vendor_space, "option43"):
                     option_defs.append({**opt_def.to_kea_dict(), "space": vendor_space.name})
 
         # Add custom option definitions for VIVSO delivery type in vendor-{enterprise_id} space
         if self.has_vivso_data():
             for vendor_space in self.get_vivso_vendor_spaces():
                 if vendor_space.enterprise_id:
-                    # Get all option definitions used by VIVSO options in this vendor space
-                    vivso_definitions = OptionDefinition.objects.filter(
-                        option_data_instances__client_classes=self,
-                        option_data_instances__delivery_type="vivso",
-                        vendor_option_space=vendor_space,
-                    ).distinct()
-
                     # Nothing else defines the sub-options in this space, so the whole
                     # definition goes: Kea needs array, record-types and encapsulate here too.
-                    for opt_def in vivso_definitions:
+                    for opt_def in self._sub_option_definitions(vendor_space, "vivso"):
                         option_defs.append({**opt_def.to_kea_dict(), "space": f"vendor-{vendor_space.enterprise_id}"})
 
         return option_defs

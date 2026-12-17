@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — client classes render from the options already loaded
+A server's render loads every class's options together, but each class then asked the database again: whether it has option 43 or option 125 data, for its vendor spaces and their definitions, and for its options in order. That was about six queries per class, and one more for every vendor space's definitions. The classes now read what the render loaded, so more classes cost no more queries. A client class's page, which shows the class's entry twice, loads its options once: a class with five options went from 43 queries to 24. The rendered configuration is the same, except that two options of one class with the same code now always come in the same order.
+
 ### Changed — NetBox's prefix API no longer pays a query per prefix for `dhcp_config`
 The plugin adds a `dhcp_config` field to NetBox's own prefix API. Each prefix in a list cost one query for its subnet, and more for the relay targets of an HA relationship, whether or not the caller used DHCP at all. A page's subnets, servers and HA members are now loaded together: on a NetBox with about 400 subnets, a page of 500 prefixes went from 736 queries and 1.4 seconds to 20 queries and 0.3 seconds. The field's values and its `view_subnet` check are the same.
 

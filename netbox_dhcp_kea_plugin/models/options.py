@@ -537,8 +537,10 @@ class OptionData(NetBoxModel):
     def ascii_data(self):
         """Return hex data converted to ASCII, or resolved IP sources if linked."""
         # Resolve from IP sources if any are linked
-        if self.pk and self.ip_sources.exists():
-            resolved = [self._resolve_ip(src.ip_source) for src in self.ip_sources.order_by("ordinal")]
+        # In ordinal order, the model's own. all() reads what for_config() loaded.
+        ip_sources = list(self.ip_sources.all()) if self.pk else []
+        if ip_sources:
+            resolved = [self._resolve_ip(src.ip_source) for src in ip_sources]
             resolved_ips = [ip for ip in resolved if ip]
             if resolved_ips:
                 return ", ".join(resolved_ips)
@@ -605,7 +607,9 @@ class OptionData(NetBoxModel):
     @classmethod
     def for_config(cls):
         """Option data with what rendering reads from each: vendor option space, definition and IP sources."""
-        return cls.objects.select_related("vendor_option_space", "definition").prefetch_related("ip_sources__ip_source")
+        return cls.objects.select_related(
+            "vendor_option_space", "definition", "definition__vendor_option_space"
+        ).prefetch_related("ip_sources__ip_source")
 
     def kea_data(self):
         """The data Kea gets: assembled from the record fields and IP sources when the option has them."""
