@@ -334,10 +334,12 @@ It is published per peer in the `ha_proxy` plan as `peers[].fqdn` (and as `peers
 | Action | Result |
 |---|---|
 | Delete a bound DNS record | **Refused** — the error names the servers using it. A certificate pinned to a name nothing serves would fail, and PKI onboarding refuses names that do not resolve. |
-| Delete the DHCP server | The bound record is deleted with it, unless another DHCP server or a Stork server is bound to the same one. |
+| Delete the DHCP server | The bound record is deleted with it, unless another DHCP server or a Stork server is bound to the same one. Its PTR record goes too and the zone's serial is updated, as when the record is deleted in netbox-plugin-dns. |
 | Rename the bound record | `pki_fqdn` is re-derived, so the published pin cannot drift from the certificate. |
 
 The binding is a soft reference rather than a database foreign key, so the integrity above is supplied by signals, not by the database.
+
+**Binding over the REST API.** `pki_record_id`, and a Stork server's `endpoint_record_id`, take the ID of a record the picker would offer: an active, unmanaged `A`, `AAAA` or `CNAME` record that the user may view. Any other ID is refused with a 400. The record's name is then checked like a typed one, against `pki_allowed_zone_suffixes`. A binding is checked when it is made, so a record that becomes inactive later does not block other changes to the server.
 
 !!! tip "With the DNS integration off"
 

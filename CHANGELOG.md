@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed — the REST API accepted any DNS record ID as a bound record
+A DHCP server's `pki_record_id` and a Stork server's `endpoint_record_id` took any number over the REST API, while the forms offer only active, unmanaged `A`, `AAAA` and `CNAME` records. Since deleting the server deletes the record it is bound to, a user who could change and delete servers could delete any DNS record. The models now hold the picker's rule, so the API refuses another record with a 400, and a user can bind only a record they may view. A bound record's name is checked against `pki_allowed_zone_suffixes` as a typed name is. The bound record is also deleted the way netbox-plugin-dns deletes one: its PTR record goes with it and the zone's serial is updated, which a server's deletion skipped before.
+
 ### Fixed — edit forms no longer send a stored secret to the page
 The edit forms of a TSIG key, an HA relationship and a DHCP server filled the secret's field with the stored value. The field was masked, but the value was in the page source, so a user who could change the object could read a secret without its `view_secret_*` permission. The forms now show a row of dots that are not the secret. Leave them to keep it; emptying the field or typing a new value works as before.
 

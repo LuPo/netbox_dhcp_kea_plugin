@@ -121,4 +121,8 @@ def delete_bound_record(sender, instance, **kwargs):
         if model.objects.filter(**{id_field: record_id}).exists():
             return
 
-    DNSRecord.objects.filter(pk=record_id).delete()
+    # The record's own delete(), not the queryset's: it also removes the PTR
+    # record and updates the zone's serial.
+    record = DNSRecord.objects.filter(pk=record_id).first()
+    if record is not None:
+        record.delete()

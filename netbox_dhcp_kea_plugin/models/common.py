@@ -148,6 +148,49 @@ def in_zone(fqdn, zone):
     return fqdn == zone or fqdn.endswith(f".{zone}")
 
 
+# The DNS records an object may be bound to: a record made for the service,
+# which resolves. Managed records are regenerated from IPAM.
+BINDABLE_RECORD_TYPES = ("A", "AAAA", "CNAME")
+
+
+def bindable_records():
+    """The DNS records a DHCP server or a Stork server may be bound to."""
+    from netbox_dns.models import Record as DNSRecord
+
+    return DNSRecord.objects.filter(type__in=BINDABLE_RECORD_TYPES, managed=False, status="active")
+
+
+def binding_problem(instance, field):
+    """Why the DNS record `field` now names cannot be bound to `instance`, or None.
+
+    Deleting the object deletes the record it is bound to, so an ID is not
+    taken on trust. Only a binding being made is checked: a record that goes
+    inactive later must not block every other change to the object.
+    """
+    record_id = getattr(instance, field)
+    if not record_id:
+        return None
+    if instance.pk:
+        stored = type(instance)._base_manager.filter(pk=instance.pk).values_list(field, flat=True).first()
+        if stored == record_id:
+            return None
+    try:
+        from netbox_dns.models import Record as DNSRecord
+    except ImportError:
+        return "A DNS record can be bound only with netbox-plugin-dns installed."
+
+    record = DNSRecord.objects.filter(pk=record_id).first()
+    if record is None:
+        return f"There is no DNS record with ID {record_id}."
+    if record.type not in BINDABLE_RECORD_TYPES:
+        return f"DNS record '{record}' cannot name a host: only A, AAAA and CNAME records can be bound."
+    if record.managed:
+        return f"DNS record '{record}' is managed by NetBox DNS. Bind a record made for this service."
+    if record.status != "active":
+        return f"DNS record '{record}' is not active, so its name does not resolve."
+    return None
+
+
 class StoredSecretsMixin:
     """Keeps the secrets a model stores out of the change log.
 
