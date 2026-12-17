@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed — adding DDNS domains for several zones changed the domains some already had
+The *Add* form of DDNS domains takes several zones. A zone after the first that already had a domain in the chosen scope was not refused: the form replaced that domain's TSIG key, user context, *Always include* and tags with its own. A user with only the `add` permission could change existing domains that way, and a form without a key took the key off them. The form now refuses every zone that has a domain in the scope and names it.
+
 ### Fixed — a CSV import could change a standard option definition
 The edit page and the REST API refuse to change the option definitions the plugin ships. The rule was in the views and the serializer, not in the model, so an import row with the `id` of a standard definition changed its name, type or code. The model holds the rule now, as it does for standard hooks, so every way of writing keeps it. A definition also cannot be turned into a standard one.
 

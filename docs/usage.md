@@ -611,6 +611,10 @@ narrowest wins (server, then HA relationship, then every server). Typical uses:
 - one key shared by several servers — point their entries at the same TSIG key;
 - names clients choose themselves — an entry scoped to the server with *always include*.
 
+The *Add* form takes several zones and creates a domain for each, all with the same key and
+scope. A zone that already has a domain in that scope is refused, and the error names it:
+change that domain on its own page, or with bulk edit.
+
 A shared (remote) D2 cannot hold two entries for one zone, so its detail page reports it
 when two of its servers resolve the same zone to different entries.
 
