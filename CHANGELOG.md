@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — the filter forms' lookup pickers
+The *Filters* tab of every list now has NetBox's lookup picker next to the fields that support one, so a filter can be *is not*, *contains*, *starts with*, *greater than* or *is empty* as well as *is*: a server's name, status and HA role, an option definition's name, code and type, a reservation's subnet and MAC address, and so on. NetBox adds the picker only for models whose filterset is registered, and the plugin's were not. Yes/no filters and the computed ones (a DDNS domain's scope, an option definition's option space, a hook's allowed processes) have no picker.
+
 ### Changed — a DHCP server's page checks its client classes in a few queries
 Each time it opens, a server's page looks for pools and subnets no client can reach and for classes nothing uses. The pool check ran a query for every subnet. The unused-classes check ran four for every subnet when the server has a class with *Only in additional list*. Both now take the same few queries for any number of subnets: on a server with 52 subnets the page's checks went from 61 queries to 9. What the checks report is the same.
 

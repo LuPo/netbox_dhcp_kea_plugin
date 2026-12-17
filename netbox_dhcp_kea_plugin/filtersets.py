@@ -4,6 +4,7 @@ from dcim.models import Manufacturer
 from django.db.models import Q
 from netbox.filtersets import NetBoxModelFilterSet
 from netbox.plugins.utils import get_plugin_config
+from utilities.filtersets import register_filterset
 
 from .models import (
     ClientClass,
@@ -27,6 +28,7 @@ from .models import (
 )
 
 
+@register_filterset
 class DHCPServerFilterSet(NetBoxModelFilterSet):
     status = django_filters.MultipleChoiceFilter(choices=DeviceStatusChoices, label="Status")
     ha_relationship = django_filters.ModelChoiceFilter(
@@ -83,6 +85,7 @@ class DHCPServerFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class VendorOptionSpaceFilterSet(NetBoxModelFilterSet):
     manufacturer = django_filters.ModelChoiceFilter(queryset=Manufacturer.objects.all(), label="Manufacturer")
 
@@ -98,6 +101,7 @@ class VendorOptionSpaceFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class OptionDefinitionFilterSet(NetBoxModelFilterSet):
     is_standard = django_filters.BooleanFilter(
         label="Standard Option", help_text="Filter by standard (RFC-defined) or custom options"
@@ -149,6 +153,7 @@ class OptionDefinitionFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class OptionDataFilterSet(NetBoxModelFilterSet):
     definition = django_filters.ModelChoiceFilter(queryset=OptionDefinition.objects.all(), label="Option Definition")
     vendor_option_space = django_filters.ModelChoiceFilter(
@@ -190,6 +195,7 @@ class OptionDataFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class ClientClassFilterSet(NetBoxModelFilterSet):
     only_in_additional_list = django_filters.BooleanFilter(
         field_name="only_in_additional_list", label="Only in Additional List"
@@ -224,6 +230,7 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class SubnetFilterSet(NetBoxModelFilterSet):
     server = django_filters.ModelChoiceFilter(queryset=DHCPServer.objects.all(), label="DHCP Server")
     client_class = django_filters.ModelChoiceFilter(queryset=ClientClass.objects.all(), label="Client Class")
@@ -252,6 +259,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(prefix__prefix__icontains=value))
 
 
+@register_filterset
 class SubnetPoolFilterSet(NetBoxModelFilterSet):
     subnet = django_filters.ModelChoiceFilter(queryset=Subnet.objects.all(), label="Subnet")
     client_class = django_filters.ModelChoiceFilter(queryset=ClientClass.objects.all(), label="Client Class")
@@ -266,6 +274,7 @@ class SubnetPoolFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(description__icontains=value) | Q(subnet__prefix__prefix__icontains=value))
 
 
+@register_filterset
 class StaticReservationFilterSet(NetBoxModelFilterSet):
     subnet = django_filters.ModelChoiceFilter(queryset=Subnet.objects.all(), label="Subnet")
     source = django_filters.CharFilter(label="Source")
@@ -286,6 +295,7 @@ class StaticReservationFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class DHCPHARelationshipFilterSet(NetBoxModelFilterSet):
     mode = django_filters.ChoiceFilter(choices=DHCPHARelationship.HA_MODE_CHOICES, label="HA Mode")
     enable_multi_threading = django_filters.BooleanFilter(label="Enable Multi-Threading")
@@ -300,6 +310,7 @@ class DHCPHARelationshipFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class HookFilterSet(NetBoxModelFilterSet):
     is_standard = django_filters.BooleanFilter(label="Standard Hook")
     allowed_processes = django_filters.CharFilter(
@@ -325,6 +336,7 @@ class HookFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class HookGroupFilterSet(NetBoxModelFilterSet):
     hooks = django_filters.ModelMultipleChoiceFilter(
         queryset=Hook.objects.all(),
@@ -345,6 +357,7 @@ class HookGroupFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class StorkServerFilterSet(NetBoxModelFilterSet):
     use_tls = django_filters.BooleanFilter(label="TLS Enabled")
     enable_metrics = django_filters.BooleanFilter(label="Metrics Enabled")
@@ -361,6 +374,7 @@ class StorkServerFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class StorkAgentGroupFilterSet(NetBoxModelFilterSet):
     stork_server = django_filters.ModelChoiceFilter(
         queryset=StorkServer.objects.all(),
@@ -389,6 +403,7 @@ class StorkAgentGroupFilterSet(NetBoxModelFilterSet):
 # --- DDNS FilterSets ---
 
 
+@register_filterset
 class TSIGKeyFilterSet(NetBoxModelFilterSet):
     class Meta:
         model = TSIGKey
@@ -400,6 +415,7 @@ class TSIGKeyFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class D2DaemonFilterSet(NetBoxModelFilterSet):
     class Meta:
         model = D2Daemon
@@ -421,6 +437,7 @@ class D2DaemonFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class DDNSDomainFilterSet(NetBoxModelFilterSet):
     dhcp_server = django_filters.ModelChoiceFilter(queryset=DHCPServer.objects.all(), label="DHCP Server")
     ha_relationship = django_filters.ModelChoiceFilter(
@@ -452,6 +469,7 @@ class DDNSDomainFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class DDNSServerOverrideFilterSet(NetBoxModelFilterSet):
     class Meta:
         model = DDNSServerOverride
@@ -463,6 +481,7 @@ class DDNSServerOverrideFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(nameserver__name__icontains=value) | Q(description__icontains=value))
 
 
+@register_filterset
 class DDNSPolicyFilterSet(NetBoxModelFilterSet):
     server = django_filters.ModelChoiceFilter(
         field_name="servers",

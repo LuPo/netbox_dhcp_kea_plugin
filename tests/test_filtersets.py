@@ -1,11 +1,17 @@
 """The list pages' search box (``q``) and the filters with their own lookup."""
 
+import inspect
+
 import pytest
 from dcim.models import MACAddress, Manufacturer
+from django_filters import FilterSet
 from ipam.models import IPAddress, IPRange
 from netaddr import IPNetwork
+from netbox.forms import NetBoxModelFilterSetForm
+from netbox.registry import registry
+from utilities.forms.widgets.modifiers import FilterModifierWidget
 
-from netbox_dhcp_kea_plugin import filtersets
+from netbox_dhcp_kea_plugin import filtersets, forms
 from netbox_dhcp_kea_plugin.models import (
     ClientClass,
     DHCPHARelationship,
@@ -324,3 +330,45 @@ def test_ddns_domain_scope_and_search_by_server(dhcp_server_factory):
     assert found(filtersets.DDNSDomainFilterSet, {"scope": DDNSDomain.SCOPE_GLOBAL}, queryset) == {everywhere.pk}
     assert_search(filtersets.DDNSDomainFilterSet, queryset, "dhcp-north", on_server)
     assert_search(filtersets.DDNSDomainFilterSet, queryset, "north-pair", on_pair)
+
+
+# --- Lookup pickers on the filter forms ---
+
+
+def plugin_classes(module, base, suffix):
+    """The plugin's own classes in `module` whose name ends in `suffix`."""
+    return [
+        cls
+        for name, cls in sorted(vars(module).items())
+        if name.endswith(suffix)
+        and inspect.isclass(cls)
+        and issubclass(cls, base)
+        and cls.__module__.startswith("netbox_dhcp_kea_plugin.")
+    ]
+
+
+@pytest.mark.parametrize(
+    "filterset_class",
+    plugin_classes(filtersets, FilterSet, "FilterSet"),
+    ids=lambda cls: cls.__name__,
+)
+def test_every_filterset_is_registered_with_netbox(filterset_class):
+    model = filterset_class._meta.model
+    assert registry["filtersets"][f"{model._meta.app_label}.{model._meta.model_name}"] is filterset_class
+
+
+@pytest.mark.parametrize(
+    "form_class",
+    plugin_classes(forms, NetBoxModelFilterSetForm, "FilterForm"),
+    ids=lambda cls: cls.__name__,
+)
+def test_every_filter_form_offers_lookups(form_class):
+    form = form_class()
+    assert any(isinstance(field.widget, FilterModifierWidget) for field in form.fields.values())
+
+
+def test_the_server_name_filter_offers_contains_and_is_not():
+    widget = forms.DHCPServerFilterForm().fields["name"].widget
+    assert isinstance(widget, FilterModifierWidget)
+    lookups = {code for code, _label in widget.lookups}
+    assert {"exact", "n", "ic", "isw"} <= lookups
