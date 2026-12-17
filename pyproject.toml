@@ -76,6 +76,9 @@ DJANGO_SETTINGS_MODULE = "netbox.settings"
 # which takes minutes. --create-db (make test-fresh) rebuilds it after a schema
 # change. Coverage is measured by make test-cov and in CI, not on every run.
 addopts = "--reuse-db"
+markers = [
+    "kea: checks a configuration with Kea itself; skipped unless Kea is installed (make test-kea)",
+]
 
 [tool.coverage.run]
 source = ["netbox_dhcp_kea_plugin"]

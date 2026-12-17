@@ -13,7 +13,7 @@ from ipam.models import IPRange
 from netaddr import IPNetwork
 
 from netbox_dhcp_kea_plugin.models import OptionData, OptionDefinition, VendorOptionSpace
-from tests.test_kea_config_check import KEA_DHCP4, run_kea
+from tests.kea import dhcp4_refusal
 
 # The enterprise number reserved for examples (RFC 5612)
 ENTERPRISE_ID = 32473
@@ -213,19 +213,19 @@ def test_an_option_43_sub_option_gets_no_vivso_definition(dhcp_server, subnet, p
     assert definitions(dhcp_server, VIVSO_SPACE) == {}
 
 
-@pytest.mark.skipif(KEA_DHCP4 is None, reason="Kea is not installed")
+@pytest.mark.kea
 def test_kea_accepts_a_class_with_array_and_record_vivso_sub_options(dhcp_server, vivso_class, tmp_path):
-    failure = run_kea(KEA_DHCP4, "-T", dhcp_server.to_kea_dict(), tmp_path, "vivso-dhcp4.json")
+    failure = dhcp4_refusal(dhcp_server.to_kea_dict(), tmp_path, "vivso-dhcp4.json")
 
     assert failure is None, failure
 
 
-@pytest.mark.skipif(KEA_DHCP4 is None, reason="Kea is not installed")
+@pytest.mark.kea
 def test_kea_accepts_vivso_sub_options_on_a_server_a_subnet_and_a_pool(dhcp_server, subnet, pool, profile, tmp_path):
     dhcp_server.option_data.add(profile)
     subnet.option_data.add(profile)
     pool.option_data.add(profile)
 
-    failure = run_kea(KEA_DHCP4, "-T", dhcp_server.to_kea_dict(), tmp_path, "vivso-scopes-dhcp4.json")
+    failure = dhcp4_refusal(dhcp_server.to_kea_dict(), tmp_path, "vivso-scopes-dhcp4.json")
 
     assert failure is None, failure

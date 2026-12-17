@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# kea-dhcp-ddns in a container: what `make test-kea` sets KEA_DHCP_DDNS to. See run-kea.
+exec "$(dirname "$0")/run-kea" kea-dhcp-ddns "$@"

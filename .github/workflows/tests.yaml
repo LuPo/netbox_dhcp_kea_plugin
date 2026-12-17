@@ -43,7 +43,7 @@ jobs:
       matrix:
         include:
           # netbox-plugin-dns tracks NetBox minor versions: 1.7 for 4.7.
-          # The whole suite. Its Kea check runs on Kea 3.0, the LTS, with every check on.
+          # The whole suite. Its tests marked "kea" run Kea 3.0, the LTS, with every check on.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
@@ -54,18 +54,19 @@ jobs:
             workers: 4
             pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
             check-migrations: true
-          # Only the Kea check, on Kea 3.2, the newer stable release. Only
-          # released stable versions are tested, not Kea's development series.
-          # With its security checks on: secrets are files, and the HTTP
-          # control socket has authentication.
+          # Only the tests marked "kea", which check configurations with Kea
+          # itself, on Kea 3.2, the newer stable release. Only released stable
+          # versions are tested, not Kea's development series. With its
+          # security checks on: secrets are files, and the HTTP control socket
+          # has authentication.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
             python: "3.14"
             kea: kea-3-2
             kea-flags: ""
-            tests: tests/test_kea_config_check.py
+            tests: tests
             workers: 0
-            pytest-args: ""
+            pytest-args: "-m kea"
 
     services:
       postgres:
@@ -200,7 +201,7 @@ jobs:
         env:
           # NetBox's source tree for `netbox.settings`, this repo for the configuration
           PYTHONPATH: ${{ github.workspace }}/netbox-src/netbox:${{ github.workspace }}
-          # tests/test_kea_config_check.py passes these to kea-dhcp4 and kea-dhcp-ddns
+          # The tests marked "kea" pass these to kea-dhcp4 and kea-dhcp-ddns
           KEA_CHECK_FLAGS: ${{ matrix.kea-flags }}
         # -n 0 runs in one process, on test_netbox itself
         run: >-

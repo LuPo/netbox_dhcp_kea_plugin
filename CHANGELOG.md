@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Development — Kea's own check runs locally, and covers what the plugin refuses
+- `make kea-image` builds a container image with Kea 3.0 or 3.2 (`KEA=kea-3-2`), installed by the script CI uses. `make test-kea` runs the tests marked `kea` against it. Before, Kea's check ran only in CI, so a configuration Kea refuses was found after the push.
+- `tests/test_kea_agreement.py` gives Kea the values the plugin refuses when they are saved, and the configurations it renders around a duplicate MAC address, an address inside a pool, an IPv6 subnet and an HA relationship without a primary. Kea refuses the first and accepts the second, on 3.0 and 3.2. CI's Kea 3.2 job runs every test marked `kea`, not only the demo data's check.
+- The tests found two places where the plugin is stricter than Kea, both kept: Kea lets a boot file name of 128 bytes through although it names 127 as the most, and skips an empty element in an option definition's record types.
+
 ### Fixed — the Pools column was empty on the Subnets tabs
 The *Subnets* tab of a DHCP server, a client class and a DDNS policy showed a dash in the *Pools* column for every subnet. Only the main subnet list counted the pools. The tabs count them now.
 

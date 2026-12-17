@@ -54,7 +54,12 @@ def field_errors(model, field, value):
     return []
 
 
+# The values below are named, because tests/test_kea_agreement.py gives the same ones to Kea.
+
 # --- Hook parameters --------------------------------------------------------------------------
+
+HOOK_PARAMETERS_REFUSED = [["a", "b"], "a string", 42]
+HOOK_PARAMETERS_TAKEN = [None, {}, {"key": "value"}]
 
 
 def hook(parameters):
@@ -63,12 +68,12 @@ def hook(parameters):
     )
 
 
-@pytest.mark.parametrize("parameters", [["a", "b"], "a string", 42])
+@pytest.mark.parametrize("parameters", HOOK_PARAMETERS_REFUSED)
 def test_hook_parameters_that_are_not_a_map_are_refused(parameters):
     assert errors_of(hook(parameters), "parameters")
 
 
-@pytest.mark.parametrize("parameters", [None, {}, {"key": "value"}])
+@pytest.mark.parametrize("parameters", HOOK_PARAMETERS_TAKEN)
 def test_hook_parameters_that_are_a_map_or_empty_are_taken(parameters):
     assert errors_of(hook(parameters), "parameters") == []
 
@@ -141,10 +146,10 @@ def test_member_of_a_class_that_does_not_exist_is_refused():
     assert "Missing" in errors[0]
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["ALL", "KNOWN", "UNKNOWN", "BOOTP", "VENDOR_CLASS_docsis3.0", "HA_server1", "AFTER_x", "EXTERNAL_x"],
-)
+BUILT_IN_CLASSES = ["ALL", "KNOWN", "UNKNOWN", "BOOTP", "VENDOR_CLASS_docsis3.0", "HA_server1", "AFTER_x", "EXTERNAL_x"]
+
+
+@pytest.mark.parametrize("name", BUILT_IN_CLASSES)
 def test_member_of_a_built_in_class_is_taken(name):
     assert errors_of(ClientClass(name="desk-phones", test_expression=f"member('{name}')"), "test_expression") == []
 
@@ -181,22 +186,28 @@ def definition(**fields):
     return OptionDefinition(**values)
 
 
-@pytest.mark.parametrize("name", ["foo-bar_1", "a", "Foo", "1foo", "a__b"])
+OPTION_NAMES_TAKEN = ["foo-bar_1", "a", "Foo", "1foo", "a__b"]
+OPTION_NAMES_REFUSED = ["foo bar", "foo.bar", "-foo", "foo-", "_foo", "foo_", "foo/bar", "foo:bar", "fóo"]
+SPACE_NAMES_REFUSED = ["foo bar", "foo.bar", "-foo", "foo_"]
+VENDOR_SPACE_NAMES_REFUSED = ["example phones", "example.phones", "example-phones-"]
+
+
+@pytest.mark.parametrize("name", OPTION_NAMES_TAKEN)
 def test_option_names_kea_takes_are_taken(name):
     assert errors_of(definition(name=name), "name") == []
 
 
-@pytest.mark.parametrize("name", ["foo bar", "foo.bar", "-foo", "foo-", "_foo", "foo_", "foo/bar", "foo:bar", "fóo"])
+@pytest.mark.parametrize("name", OPTION_NAMES_REFUSED)
 def test_option_names_kea_refuses_are_refused(name):
     assert errors_of(definition(name=name), "name")
 
 
-@pytest.mark.parametrize("space", ["foo bar", "foo.bar", "-foo", "foo_"])
+@pytest.mark.parametrize("space", SPACE_NAMES_REFUSED)
 def test_an_encapsulated_space_name_kea_refuses_is_refused(space):
     assert errors_of(definition(option_type="empty", encapsulate=space), "encapsulate")
 
 
-@pytest.mark.parametrize("name", ["example phones", "example.phones", "example-phones-"])
+@pytest.mark.parametrize("name", VENDOR_SPACE_NAMES_REFUSED)
 def test_vendor_option_space_names_kea_refuses_are_refused(name):
     assert errors_of(VendorOptionSpace(name=name), "name")
 
@@ -208,7 +219,13 @@ def test_a_vendor_option_space_name_kea_takes_is_taken():
 # --- Option definitions Kea cannot build -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("option_type", ["string", "binary", "empty"])
+TYPES_WITHOUT_AN_ARRAY = ["string", "binary", "empty"]
+RECORD_TYPES_REFUSED = ["uint8", "uint8, strng", "uint8, empty", "uint8, record"]
+DHCP4_CODES_REFUSED = [0, 255]
+DHCP4_CODES_TAKEN = [224, 254]
+
+
+@pytest.mark.parametrize("option_type", TYPES_WITHOUT_AN_ARRAY)
 def test_an_array_of_a_type_kea_has_no_array_of_is_refused(option_type):
     assert errors_of(definition(option_type=option_type, is_array=True))
 
@@ -221,9 +238,14 @@ def test_an_array_that_encapsulates_a_space_is_refused():
     assert errors_of(definition(option_type="uint8", is_array=True, encapsulate="other"))
 
 
-@pytest.mark.parametrize("record_types", ["uint8", "uint8, strng", "uint8, empty", "uint8, record", "uint8, , string"])
+@pytest.mark.parametrize("record_types", RECORD_TYPES_REFUSED)
 def test_record_types_kea_cannot_build_are_refused(record_types):
     assert errors_of(definition(option_type="record", record_types=record_types))
+
+
+def test_an_empty_record_type_is_refused():
+    # Kea skips an empty element. Here it is refused, as the slip it most likely is.
+    assert errors_of(definition(option_type="record", record_types="uint8, , string"))
 
 
 def test_record_types_kea_can_build_are_taken():
@@ -241,12 +263,12 @@ def test_record_types_go_with_a_definition_that_is_no_longer_a_record():
     assert "record-types" not in saved.to_kea_dict()
 
 
-@pytest.mark.parametrize("code", [0, 255])
+@pytest.mark.parametrize("code", DHCP4_CODES_REFUSED)
 def test_the_dhcp4_codes_kea_reserves_are_refused(code):
     assert errors_of(definition(code=code))
 
 
-@pytest.mark.parametrize("code", [224, 254])
+@pytest.mark.parametrize("code", DHCP4_CODES_TAKEN)
 def test_dhcp4_codes_kea_takes_are_taken(code):
     assert errors_of(definition(code=code)) == []
 
@@ -306,14 +328,16 @@ def tsig_key(name):
     return TSIGKey(name=name, algorithm="HMAC-SHA256")
 
 
-@pytest.mark.parametrize(
-    "name", ["d2.example.com.", "d2.example.com", "d2key", "d2_key.example.com", "a" * 63 + ".example.com"]
-)
+TSIG_KEY_NAMES_TAKEN = ["d2.example.com.", "d2.example.com", "d2key", "d2_key.example.com", "a" * 63 + ".example.com"]
+TSIG_KEY_NAMES_REFUSED = ["d2:key", "d2..example.com", ".d2.example.com", "a" * 64 + ".example.com", "..."]
+
+
+@pytest.mark.parametrize("name", TSIG_KEY_NAMES_TAKEN)
 def test_tsig_key_names_d2_takes_are_taken(name):
     assert errors_of(tsig_key(name), "name") == []
 
 
-@pytest.mark.parametrize("name", ["d2:key", "d2..example.com", ".d2.example.com", "a" * 64 + ".example.com", "..."])
+@pytest.mark.parametrize("name", TSIG_KEY_NAMES_REFUSED)
 def test_tsig_key_names_d2_refuses_are_refused(name):
     assert errors_of(tsig_key(name), "name")
 

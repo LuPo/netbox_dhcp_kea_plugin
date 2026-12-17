@@ -36,6 +36,18 @@ def pytest_configure(config):
     django.setup()
 
 
+def pytest_collection_modifyitems(config, items):
+    """Skip the tests that run Kea itself when Kea is not installed."""
+    from tests.kea import KEA_INSTALLED
+
+    if KEA_INSTALLED:
+        return
+    skip = pytest.mark.skip(reason="Kea is not installed: make kea-image, then make test-kea")
+    for item in items:
+        if item.get_closest_marker("kea"):
+            item.add_marker(skip)
+
+
 # Enable database access for all tests
 @pytest.fixture(autouse=True)
 def enable_db_access_for_all_tests(db):

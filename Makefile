@@ -31,6 +31,13 @@ NETBOX_PATH  ?=
 CI_CONFIG    := tests.netbox_configuration
 CI_DB_NAME   ?= netbox_ci
 
+# kea-image and test-kea: Kea in a container, for the tests that check a
+# configuration with Kea itself. KEA is one of ISC's repositories.
+KEA              ?= kea-3-0
+CONTAINER_ENGINE ?= podman
+KEA_IMAGE        ?= localhost/kea-check:$(KEA)
+KEA_BIN          := $(PROJECT_DIR)/tests/kea/bin
+
 # Docs
 ZENSICAL     ?= zensical
 DOCS_ADDR    ?= localhost:8000
@@ -91,6 +98,9 @@ help: ## Show this help
 	@printf $(H_NOTE) "test-ci loads tests/netbox_configuration.py instead of your configuration.py, so"
 	@printf $(H_NOTE) "only netbox_dns and this plugin are installed: what a fresh deployment sees."
 	@printf $(H_CMD)  "make snapshots"     "Rewrite the demo data's configuration snapshots"
+	@printf $(H_CMD)  "make kea-image"     "Build the container image with Kea that test-kea uses"
+	@printf $(H_CMD)  "make test-kea"      "Run the tests that check configurations with Kea itself"
+	@printf $(H_EG)   "make kea-image test-kea KEA=kea-3-2"     "on Kea 3.2 instead of 3.0"
 	@printf $(H_SECT) "DOCS"
 	@printf $(H_CMD)  "make docs"          "Live preview of the documentation site"
 	@printf $(H_CMD)  "make docs-build"    "Build the site into site/"
@@ -120,6 +130,8 @@ help: ## Show this help
 	@printf $(H_VAR)  "test-ci"     "CI_DB_NAME=$(CI_DB_NAME)"  "tests run in test_<name>"
 	@printf $(H_VAR)  ""            "NETBOX_DB_USER=<user>"     "also _PASSWORD, _HOST and _PORT;"
 	@printf $(H_VAR)  ""            "NETBOX_REDIS_HOST=<host>"  "also _PORT and _PASSWORD"
+	@printf $(H_VAR)  "kea"         "KEA=$(KEA)"                "ISC repository: kea-3-0 or kea-3-2"
+	@printf $(H_VAR)  ""            "CONTAINER_ENGINE=$(CONTAINER_ENGINE)" "podman or docker"
 	@printf $(H_VAR)  "docs"        "DOCS_ADDR=$(DOCS_ADDR)"    "live preview address"
 	@printf "\n"
 
@@ -171,6 +183,30 @@ snapshots: ## Rewrite the demo data's configuration snapshots in tests/snapshots
 	NETBOX_PATH=$(NETBOX_PATH) PYTHONPATH=$(NETBOX_PATH):$(PYTHONPATH) \
 	python -m pytest tests/test_demo_config_snapshot.py $(PYTEST_FLAGS)
 	@printf '$(GREEN)✔ Snapshots rewritten.$(RESET) Review them with git diff tests/snapshots/\n'
+
+# The build context is .github/scripts alone: the image needs only the script
+# CI installs Kea with.
+.PHONY: kea-image
+kea-image: ## Build the container image with Kea that test-kea uses (KEA=kea-3-0)
+	$(CONTAINER_ENGINE) build \
+		--file tests/kea/Containerfile \
+		--build-arg KEA_REPO=$(KEA) \
+		--tag $(KEA_IMAGE) \
+		.github/scripts
+	@printf '$(GREEN)✔ Built $(KEA_IMAGE).$(RESET)\n'
+
+# The tests marked "kea", with Kea run from the image by the wrappers in tests/kea/bin
+.PHONY: test-kea
+test-kea: ## Run the tests that check configurations with Kea itself
+	@$(CONTAINER_ENGINE) image inspect $(KEA_IMAGE) > /dev/null 2>&1 \
+		|| { printf '$(YELLOW)No image $(KEA_IMAGE). Build it first: make kea-image KEA=$(KEA)$(RESET)\n'; exit 1; }
+	KEA_DHCP4=$(KEA_BIN)/kea-dhcp4 \
+	KEA_DHCP_DDNS=$(KEA_BIN)/kea-dhcp-ddns \
+	KEA_IMAGE=$(KEA_IMAGE) \
+	KEA_CONTAINER_ENGINE=$(CONTAINER_ENGINE) \
+	NETBOX_PATH=$(NETBOX_PATH) PYTHONPATH=$(NETBOX_PATH):$(PYTHONPATH) \
+	python -m pytest $(PYTEST_TARGET) -m kea
+	@printf '$(GREEN)✔ Kea accepts and refuses what the tests expect ($(KEA)).$(RESET)\n'
 
 # ---------------------------------------------------------------------------
 # Docs

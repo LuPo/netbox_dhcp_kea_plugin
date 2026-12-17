@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# kea-dhcp4 in a container: what `make test-kea` sets KEA_DHCP4 to. See run-kea.
+exec "$(dirname "$0")/run-kea" kea-dhcp4 "$@"

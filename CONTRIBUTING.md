@@ -114,7 +114,20 @@ $ export NETBOX_REDIS_PASSWORD=...
 $ make test-ci
 ```
 
-`tests/test_kea_config_check.py` checks the demo data's rendered configurations with Kea itself, and is skipped unless `kea-dhcp4` and `kea-dhcp-ddns` are on `PATH`. `KEA_DHCP4` and `KEA_DHCP_DDNS` point it at other binaries, such as wrappers that run Kea in a container, and `KEA_CHECK_FLAGS` adds flags (CI passes `-X` to Kea 3.2 and later). `.github/scripts/install-kea.sh` installs Kea from ISC's packages on Ubuntu or Debian, as CI does.
+Some tests check a configuration with Kea itself, using `kea-dhcp4 -T` and `kea-dhcp-ddns -t`. They are marked `kea` and are skipped unless Kea is installed. `make kea-image` builds a container image with Kea, and `make test-kea` runs the marked tests against it:
+
+```
+$ make kea-image                     # once: Kea 3.0 in localhost/kea-check:kea-3-0
+$ make test-kea                      # the tests marked kea
+$ make kea-image test-kea KEA=kea-3-2
+```
+
+The image is built with podman, or with docker when `CONTAINER_ENGINE=docker` is set, from `tests/kea/Containerfile`. It installs Kea with `.github/scripts/install-kea.sh`, the script CI uses on its runner. To have other test runs use Kea too, point `KEA_DHCP4` and `KEA_DHCP_DDNS` at the wrappers in `tests/kea/bin/`, or have `kea-dhcp4` and `kea-dhcp-ddns` on `PATH`. `KEA_CHECK_FLAGS` adds flags.
+
+- `tests/test_kea_config_check.py` checks every configuration the demo data renders.
+- `tests/test_kea_agreement.py` gives Kea the values the plugin refuses, to show Kea refuses them too, and what the plugin renders in their place, to show Kea accepts it. A rule added to the plugin because "Kea refuses this" belongs there, with the words Kea has for it.
+
+CI runs the marked tests on Kea 3.0 with the rest of the suite, and on Kea 3.2 on their own.
 
 `tests/test_demo_config_snapshot.py` renders the demo data, generated with a fixed seed, and compares it with the files in `tests/snapshots/demo_data/`: one per DHCP server and remote D2 daemon, as their `kea-config` endpoints serve them, with secrets redacted. A change to the rendered configuration fails it with a diff. When the change is intended, rewrite the files and commit them with it, so the pull request shows what the configuration looks like now:
 

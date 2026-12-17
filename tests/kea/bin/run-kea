@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run one of Kea's daemons from the image `make kea-image` builds.
+#
+# Usage: run-kea <daemon> <its arguments>
+#
+# The tests write a configuration and its secret files into one temporary
+# directory. Kea runs in a container, so the directory of the configuration
+# file (the last argument) is mounted there at the same path, read-only.
+#
+#   KEA_IMAGE              the image, default localhost/kea-check:kea-3-0
+#   KEA_CONTAINER_ENGINE   podman (the default) or docker
+
+set -euo pipefail
+
+daemon="$1"
+shift
+
+engine="${KEA_CONTAINER_ENGINE:-podman}"
+image="${KEA_IMAGE:-localhost/kea-check:kea-3-0}"
+
+mount=()
+if [ "$#" -gt 0 ]; then
+    last="${*: -1}"
+    if [ -f "$last" ]; then
+        directory="$(dirname "$(realpath "$last")")"
+        mount=(--volume "${directory}:${directory}:ro")
+    fi
+fi
+
+# label=disable: on a host with SELinux the container may read the directory as it is
+exec "$engine" run \
+    --rm \
+    --security-opt label=disable \
+    "${mount[@]}" \
+    "$image" \
+    "$daemon" "$@"
