@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed — NetBox's prefix API no longer pays a query per prefix for `dhcp_config`
+The plugin adds a `dhcp_config` field to NetBox's own prefix API. Each prefix in a list cost one query for its subnet, and more for the relay targets of an HA relationship, whether or not the caller used DHCP at all. A page's subnets, servers and HA members are now loaded together: on a NetBox with about 400 subnets, a page of 500 prefixes went from 736 queries and 1.4 seconds to 20 queries and 0.3 seconds. The field's values and its `view_subnet` check are the same.
+
 ## 1.0.1 (2026-12-17)
 
 Fixes found in a review of 1.0.0: secrets and permissions, the import, the API and the option data pages, and configurations Kea refused or ran otherwise than set. The server page and the rendering of a configuration are faster.

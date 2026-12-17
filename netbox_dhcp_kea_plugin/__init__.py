@@ -103,23 +103,39 @@ class DHCPKEAConfig(PluginConfig):
         connect_dns_signals()
 
         from ipam.api.serializers import PrefixSerializer
+        from ipam.models import Prefix
 
         from .models import Subnet
 
-        def get_dhcp_config(self, obj):
-            """Return DHCP config with server info and relay targets, to a user who may view the subnet."""
-            subnets = Subnet.objects.select_related("server")
-            request = self.context.get("request")
+        def relay_configs(serializer, prefixes):
+            """{prefix id: relay config} for the prefixes' subnets the user may view, in a few queries."""
+            subnets = Subnet.objects.select_related("server__ip_address").prefetch_related(
+                "server__ha_relationship__servers__ip_address"
+            )
+            request = serializer.context.get("request")
             if request is not None:
                 # Viewing the prefix is not enough. Without a request there is
                 # no user to ask, as when an event rule builds its payload.
                 subnets = subnets.restrict(request.user, "view")
-            config = subnets.filter(prefix=obj).first()
+            return {
+                subnet.prefix_id: subnet.get_relay_config()
+                for subnet in subnets.filter(prefix__in=[prefix.pk for prefix in prefixes])
+            }
 
-            if config is None or not config.server:
-                return None
+        def get_dhcp_config(self, obj):
+            """Return DHCP config with server info and relay targets, to a user who may view the subnet.
 
-            return config.get_relay_config()
+            In a list, the first prefix loads the configs of every prefix on the page.
+            """
+            cache = self.__dict__.setdefault("_dhcp_kea_relay_configs", {})
+            if obj.pk not in cache:
+                page = getattr(self.parent, "instance", None) if self.parent is not None else None
+                prefixes = [obj]
+                if page is not None and not isinstance(page, Prefix):
+                    prefixes = [prefix for prefix in page if prefix.pk not in cache] or [obj]
+                found = relay_configs(self, prefixes)
+                cache.update({prefix.pk: found.get(prefix.pk) for prefix in prefixes})
+            return cache.get(obj.pk)
 
         # Create the SerializerMethodField
         dhcp_config_field = serializers.SerializerMethodField()
