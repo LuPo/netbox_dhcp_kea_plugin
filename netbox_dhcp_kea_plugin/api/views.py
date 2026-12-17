@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Prefetch
 from ipam.api.serializers import IPAddressSerializer
 from ipam.filtersets import IPAddressFilterSet
 from ipam.models import IPAddress, Prefix
@@ -137,7 +138,20 @@ class OptionDataViewSet(NetBoxModelViewSet):
 
 
 class DHCPServerViewSet(NetBoxModelViewSet):
-    queryset = DHCPServer.objects.select_related("stork_agent_group")
+    # NetBox loads what the serializer's nested fields name. Its method fields read
+    # more: the HA relationship with its members, for the proxy plan, the D2 daemon
+    # and DDNS policy of the server and of its relationship, and each global
+    # option's definition and IP sources.
+    queryset = DHCPServer.objects.select_related(
+        "stork_agent_group",
+        "d2_daemon",
+        "ddns_policy",
+        "ha_relationship__d2_daemon",
+        "ha_relationship__ddns_policy",
+    ).prefetch_related(
+        Prefetch("option_data", queryset=OptionData.for_lists()),
+        "ha_relationship__servers",
+    )
     serializer_class = DHCPServerSerializer
     filterset_class = filtersets.DHCPServerFilterSet
 

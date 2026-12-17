@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed — the Pools column was empty on the Subnets tabs
+The *Subnets* tab of a DHCP server, a client class and a DDNS policy showed a dash in the *Pools* column for every subnet. Only the main subnet list counted the pools. The tabs count them now.
+
+### Changed — the DHCP server REST list, pools over GraphQL and D2 rendering take fewer queries
+- **The DHCP server list of the REST API,** which a deployment's inventory reads, looked up each server's HA relationship and its members, its D2 daemon and DDNS policy, and each global option's definition and IP sources one by one. They are loaded for the page together: a list of 31 servers went from 115 queries to 49.
+- **A subnet's pools and out-of-pool addresses** read the prefix's IP ranges once where they read them twice, and no longer work out the available addresses of a subnet that has no room outside its pool anyway. The GraphQL fields `pools` and `available_out_of_pool_count` share the ranges when both are asked for: for 407 subnets the answer went from 2.8 seconds to 1.7. The subnet's *Pools* tab reads them once as well.
+- **A D2 configuration** read each domain's per-server overrides twice. They are loaded for all its domains in one query.
+- **An option whose data follows a CNAME record** takes one query per name, not two.
+
+What these return is the same.
+
 ### Changed — lists and a subnet's pages no longer query for every row or load every host
 - **The option data list,** which the pages of servers, subnets, pools and client classes embed too, looked up each row's IP sources, their addresses and its vendor space's manufacturer one by one. They are loaded for the page together: a list of 71 options went from 208 queries to 48. The REST API's option data list is loaded the same way.
 - **The pool and static reservation lists,** in the UI and the REST API, looked up each row's prefix to name its subnet. The prefix now comes with the row.

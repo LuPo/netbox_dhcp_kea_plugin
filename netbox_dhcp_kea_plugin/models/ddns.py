@@ -455,6 +455,7 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
         """Every TSIG key the domains name, once each, in first-use order."""
         if domains is None:
             domains, _errors = self.derived_domains()
+        load_server_overrides(domains)
         keys = {}
         for domain in domains:
             for key in domain.referenced_tsig_keys():
@@ -501,6 +502,7 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
         forward_domains = []
         reverse_domains = []
 
+        load_server_overrides(domains)
         for domain in domains:
             domain_dict = domain.to_kea_dict()
             if domain.is_reverse:
@@ -546,6 +548,18 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
         if domains is None:
             domains, _errors = self.derived_domains()
         return secret_files.files_for_d2(self, domains)
+
+
+def load_server_overrides(domains):
+    """Load the per-server overrides of these domains together, for rendering them.
+
+    Each domain reads its own otherwise, for its entry and again for its keys.
+    Domains that have them loaded are left alone.
+    """
+    models.prefetch_related_objects(
+        [domain for domain in domains if domain.pk],
+        models.Prefetch("server_overrides", queryset=DDNSServerOverride.objects.select_related("tsig_key")),
+    )
 
 
 class DDNSDomain(NetBoxModel):
@@ -744,7 +758,11 @@ class DDNSDomain(NetBoxModel):
     def _server_overrides_by_nameserver(self):
         if self.pk is None:
             return {}
-        return {o.nameserver_id: o for o in self.server_overrides.select_related("tsig_key")}
+        # Loaded for all the domains of a configuration when it renders: see load_server_overrides()
+        overrides = getattr(self, "_prefetched_objects_cache", {}).get("server_overrides")
+        if overrides is None:
+            overrides = self.server_overrides.select_related("tsig_key")
+        return {o.nameserver_id: o for o in overrides}
 
     def nameserver_entries(self):
         """Each zone nameserver with its resolved IPs and override, in zone order.

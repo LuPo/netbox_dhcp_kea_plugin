@@ -64,6 +64,14 @@ __all__ = (
 )
 
 
+def _pool_ranges(subnet):
+    """A subnet's pool ranges, read once for the fields of one answer that compute from them."""
+    ranges = getattr(subnet, "_graphql_pool_ranges", None)
+    if ranges is None:
+        ranges = subnet._graphql_pool_ranges = subnet.pool_ip_ranges()
+    return ranges
+
+
 @strawberry.type
 class SubnetPoolEntryType:
     """One DHCP pool on a subnet — both explicitly-configured pools and bare /
@@ -171,7 +179,7 @@ class SubnetType(NetBoxObjectType):
         )
     )
     def available_out_of_pool_count(self) -> int:
-        return self.get_out_of_pool_available_ips().size
+        return self.get_out_of_pool_available_ips(ip_ranges=_pool_ranges(self)).size
 
     @strawberry_django.field(
         description=(
@@ -188,7 +196,7 @@ class SubnetType(NetBoxObjectType):
                 ip_range=entry.ip_range,
                 config=entry.subnet_pool,
             )
-            for entry in self.get_pool_entries()
+            for entry in self.get_pool_entries(ip_ranges=_pool_ranges(self))
         ]
 
 

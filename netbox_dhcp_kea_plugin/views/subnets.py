@@ -137,10 +137,11 @@ class SubnetPoolsView(generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         subnet = instance
-        pools = subnet.get_pools()
+        # The pools and the table of ranges are built from the same IP ranges
+        ip_ranges = subnet.pool_ip_ranges()
+        pools = subnet.get_pools(ip_ranges=ip_ranges)
 
-        # Get IP ranges and their SubnetPool configs
-        ip_ranges = subnet.prefix.get_child_ranges().filter(mark_utilized=False)
+        # The ranges' SubnetPool configs
         pool_configs = {
             sp.ip_range_id: sp
             for sp in SubnetPool.objects.filter(subnet=subnet, ip_range__in=ip_ranges)
@@ -166,7 +167,7 @@ class SubnetPoolsView(generic.ObjectView):
             )
 
         # Also include computed pools (from available IPs) that don't have IP ranges
-        has_ip_ranges = ip_ranges.exists()
+        has_ip_ranges = bool(ip_ranges)
 
         return {
             "pool_data": pool_data,

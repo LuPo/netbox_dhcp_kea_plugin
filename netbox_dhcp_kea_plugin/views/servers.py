@@ -3,6 +3,7 @@
 import json
 
 from django.contrib import messages
+from django.db.models import Count
 from django.http import Http404
 from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
@@ -226,7 +227,11 @@ class DHCPServerPrefixesView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return parent.subnet_items.restrict(request.user, "view").select_related("prefix", "server")
+        return (
+            parent.subnet_items.restrict(request.user, "view")
+            .select_related("prefix", "server")
+            .annotate(pool_count=Count("subnet_pools", distinct=True))
+        )
 
 
 @register_model_view(models.DHCPServer, name="option_data", path="option-data")

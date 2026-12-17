@@ -185,4 +185,5 @@ class ClientClassPrefixesView(generic.ObjectChildrenView):
             .filter(Q(client_class=parent) | Q(evaluate_additional_classes=parent))
             .distinct()
             .select_related("prefix", "server")
+            .annotate(pool_count=Count("subnet_pools", distinct=True))
         )

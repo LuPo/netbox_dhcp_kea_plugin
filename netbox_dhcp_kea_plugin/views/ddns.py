@@ -405,7 +405,11 @@ class DDNSPolicySubnetsView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return parent.subnets.restrict(request.user, "view").select_related("prefix", "server")
+        return (
+            parent.subnets.restrict(request.user, "view")
+            .select_related("prefix", "server")
+            .annotate(pool_count=Count("subnet_pools", distinct=True))
+        )
 
 
 @register_model_view(models.DDNSPolicy, name="pools", path="pools")

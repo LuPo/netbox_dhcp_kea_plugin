@@ -710,9 +710,9 @@ class OptionData(NetBoxModel):
                 break
             visited.add(current)
             # Look for A/AAAA records at this name
-            a_records = DNSRecord.objects.filter(fqdn=current, type__in=("A", "AAAA"))
-            if a_records.exists():
-                return [r.value for r in a_records]
+            addresses = list(DNSRecord.objects.filter(fqdn=current, type__in=("A", "AAAA")))
+            if addresses:
+                return [record.value for record in addresses]
             # Follow one more CNAME hop
             cname = DNSRecord.objects.filter(fqdn=current, type="CNAME").first()
             if cname is None:
