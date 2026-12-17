@@ -169,6 +169,19 @@ class DHCPServerViewSet(NetBoxModelViewSet):
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(config)
 
+    @action(detail=True, methods=["get"], url_path="config-problems")
+    def config_problems(self, request, pk=None):
+        """
+        Return what Kea would refuse in this server's configuration, or not do as set.
+
+        Each problem has a ``severity``: ``error`` when Kea refuses the configuration,
+        ``warning`` when it runs it otherwise than set. A reservation whose MAC
+        address another one in its list has is left out of kea-config, and listed
+        here as a warning. ``object`` is what the problem is on, or null.
+        """
+        server = self.get_object()
+        return Response([problem.as_dict() for problem in server.config_problems()])
+
     @action(detail=True, methods=["get"], url_path="secret-files")
     def secret_files(self, request, pk=None):
         """

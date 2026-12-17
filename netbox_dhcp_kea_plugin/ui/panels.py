@@ -808,6 +808,22 @@ def secret_files_context(list_files):
         return {"secret_files": [], "secret_files_error": str(exc), "secret_dir": secret_files.secret_dir()}
 
 
+class ConfigProblemsPanel(panels.Panel):
+    """What rendering found Kea would refuse or not do as set, from ``config_problems`` in the context."""
+
+    template_name = "netbox_dhcp_kea_plugin/panels/config_problems.html"
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("title", _("Configuration problems"))
+        super().__init__(**kwargs)
+
+    def get_context(self, context):
+        return {**super().get_context(context), "config_problems": context.get("config_problems")}
+
+    def should_render(self, context):
+        return bool(context["config_problems"])
+
+
 def rendered_or_error(render):
     """``render()``, or None and the reason when a name gives a secret file no name.
 

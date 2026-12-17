@@ -9,6 +9,13 @@ from unittest.mock import MagicMock, PropertyMock, patch
 # ---------------------------------------------------------------------------
 
 
+def _as_entries(reservations):
+    """Global reservations as a subnet gives them to its server: with an address and metadata."""
+    return [
+        ({**reservation, "ip-address": f"10.0.0.{index}"}, {}) for index, reservation in enumerate(reservations, 10)
+    ]
+
+
 def _make_mock_ip(
     ip_str, mac_address="aa:bb:cc:dd:ee:ff", hostname="test-device", dns_name="", is_primary=True, is_oob=False
 ):
@@ -397,7 +404,7 @@ class TestDHCPServerGlobalReservations:
         )
 
         global_res = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "host1"}]
-        with patch.object(subnet, "get_kea_global_reservations", return_value=global_res):
+        with patch.object(subnet, "global_reservation_entries", return_value=_as_entries(global_res)):
             with patch.object(subnet, "get_kea_reservations", return_value=[]):
                 with patch.object(dhcp_server, "get_effective_subnet_items", return_value=[subnet]):
                     with patch.object(dhcp_server, "get_effective_client_classes", return_value=[]):
@@ -452,7 +459,7 @@ class TestDHCPServerGlobalReservations:
         global_res = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "global-host"}]
         local_res = [{"ip-address": "10.1.0.10", "hw-address": "11:22:33:44:55:66", "hostname": "local-host"}]
 
-        with patch.object(subnet_global, "get_kea_global_reservations", return_value=global_res):
+        with patch.object(subnet_global, "global_reservation_entries", return_value=_as_entries(global_res)):
             with patch.object(subnet_global, "get_kea_reservations", return_value=[]):
                 with patch.object(subnet_local, "get_kea_reservations", return_value=local_res):
                     with patch.object(
@@ -500,9 +507,9 @@ class TestDHCPServerGlobalReservations:
         res1 = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "host1"}]
         res2 = [{"hw-address": "11:22:33:44:55:66", "hostname": "host2"}]
 
-        with patch.object(subnet1, "get_kea_global_reservations", return_value=res1):
+        with patch.object(subnet1, "global_reservation_entries", return_value=_as_entries(res1)):
             with patch.object(subnet1, "get_kea_reservations", return_value=[]):
-                with patch.object(subnet2, "get_kea_global_reservations", return_value=res2):
+                with patch.object(subnet2, "global_reservation_entries", return_value=_as_entries(res2)):
                     with patch.object(subnet2, "get_kea_reservations", return_value=[]):
                         with patch.object(dhcp_server, "get_effective_subnet_items", return_value=[subnet1, subnet2]):
                             with patch.object(dhcp_server, "get_effective_client_classes", return_value=[]):
@@ -530,7 +537,7 @@ class TestDHCPServerGlobalReservations:
         )
 
         global_res = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "inherited-host"}]
-        with patch.object(subnet, "get_kea_global_reservations", return_value=global_res):
+        with patch.object(subnet, "global_reservation_entries", return_value=_as_entries(global_res)):
             with patch.object(subnet, "get_kea_reservations", return_value=[]):
                 with patch.object(dhcp_server, "get_effective_subnet_items", return_value=[subnet]):
                     with patch.object(dhcp_server, "get_effective_client_classes", return_value=[]):
@@ -953,7 +960,7 @@ class TestReservationModeEndToEnd:
 
         global_res = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "host1"}]
 
-        with patch.object(subnet, "get_kea_global_reservations", return_value=global_res):
+        with patch.object(subnet, "global_reservation_entries", return_value=_as_entries(global_res)):
             with patch.object(subnet, "get_kea_reservations", return_value=[]):
                 with patch.object(dhcp_server, "get_effective_subnet_items", return_value=[subnet]):
                     with patch.object(dhcp_server, "get_effective_client_classes", return_value=[]):
@@ -1035,7 +1042,7 @@ class TestReservationModeEndToEnd:
         global_res = [{"hw-address": "aa:bb:cc:dd:ee:ff", "hostname": "global-host"}]
         local_res = [{"ip-address": "10.1.0.10", "hw-address": "11:22:33:44:55:66", "hostname": "local-host"}]
 
-        with patch.object(subnet_a, "get_kea_global_reservations", return_value=global_res):
+        with patch.object(subnet_a, "global_reservation_entries", return_value=_as_entries(global_res)):
             with patch.object(subnet_a, "get_kea_reservations", return_value=[]):
                 with patch.object(subnet_b, "get_kea_reservations", return_value=local_res):
                     with patch.object(dhcp_server, "get_effective_subnet_items", return_value=[subnet_a, subnet_b]):

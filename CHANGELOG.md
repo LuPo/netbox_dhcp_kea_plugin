@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added — a server's configuration problems, on its KEA Configuration tab and in the REST API
+Some configurations NetBox rendered were refused by Kea, or run otherwise than set, and nothing said so before the deploy:
+
+- **The same MAC address twice in a subnet,** such as two devices with one MAC, or a static reservation for a device's MAC at another address. Kea refuses the whole configuration. The same goes for the global reservations, where every subnet's reservations meet. Now the first is rendered, a static reservation over a device's and otherwise the lowest address, and the others are left out.
+- **A device's address inside a pool** of a subnet whose reservations are out of pool. Kea does not look up a reservation for an address in a pool, so the host gets a pool address.
+- **A subnet on an IPv6 prefix,** which the `Dhcp4` configuration leaves out.
+
+These are listed now with what the server's page already checked, such as an HA relationship without a primary or a class no client can match, and a `member()` of a class the server does not render. They are in a *Configuration problems* panel on the server's *KEA Configuration* tab and at `dhcp-servers/{id}/config-problems/`, each with its severity, a message and the object to change. `kea-config/` is unchanged.
+
 ### Fixed — a member of an HA relationship without a primary rendered objects nobody could edit
 In a relationship with a primary, every member is configured from the primary's subnets, client classes and global options. Without one, each member is configured from its own, but it was treated as a standby all the same: its edit form left out its global options and client classes, its *Subnets*, *Global Option Data* and *Global Client Classes* tabs were hidden, and the client class checks skipped it. What it rendered could be neither seen nor changed from its page.
 

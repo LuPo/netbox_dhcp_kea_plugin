@@ -122,7 +122,9 @@ relative to the dynamic pools:
 
 The plugin keeps its reservations **out of the pools** where it can. A computed pool leaves out
 every address already in IPAM, and a static reservation inside an IP Range pool is refused
-while the subnet enforces out-of-pool reservations. Derived reservations aren't checked: keep
+while the subnet enforces out-of-pool reservations. Derived reservations aren't refused, since
+they come from devices and VMs: the server's
+[configuration problems](usage.md#configuration-problems) list each one inside a pool. Keep
 device and VM Primary/OOB IPs outside the IP Ranges used as pools. Keeping
 `reservations-out-of-pool=True` therefore matches how the plugin models addressing and is the
 recommended default. Only flip a subnet to `False` if you deliberately intend to reserve an

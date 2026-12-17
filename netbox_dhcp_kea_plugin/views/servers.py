@@ -282,6 +282,7 @@ class DHCPServerKeaConfigView(generic.ObjectView):
         permission="netbox_dhcp_kea_plugin.view_dhcpserver",
     )
     layout = layout.Layout(
+        layout.Row(layout.Column(ui_panels.ConfigProblemsPanel())),
         layout.Row(
             layout.Column(
                 ui_panels.KeaJSONPanel(
@@ -300,9 +301,12 @@ class DHCPServerKeaConfigView(generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         # The configuration names secret files and holds no secret, so it needs no permission.
-        kea_config, _error = ui_panels.rendered_or_error(instance.to_kea_dict)
+        # Found while rendering, so the tab costs no second render
+        problems = []
+        kea_config, _error = ui_panels.rendered_or_error(lambda: instance.to_kea_dict(problems))
         return {
             "kea_config": kea_config,
+            "config_problems": problems,
             **ui_panels.secret_files_context(instance.secret_files),
         }
 

@@ -1,0 +1,17 @@
+{% extends "ui/panels/_base.html" %}
+
+{% block panel_content %}
+<ul class="list-group list-group-flush">
+    {% for problem in config_problems %}
+    <li class="list-group-item">
+        {% if problem.severity == "error" %}
+        <span class="badge text-bg-danger">Kea refuses</span>
+        {% else %}
+        <span class="badge text-bg-warning">Not as set</span>
+        {% endif %}
+        {% if problem.obj %}<a href="{{ problem.obj.get_absolute_url }}">{{ problem.obj }}</a>:{% endif %}
+        {{ problem.message }}
+    </li>
+    {% endfor %}
+</ul>
+{% endblock %}
