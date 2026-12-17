@@ -70,6 +70,16 @@ GET /api/plugins/netbox_dhcp_kea_plugin/relay-config/?prefix=10.0.100.0/24&vrf=C
 GET /api/plugins/netbox_dhcp_kea_plugin/subnets/{id}/relay-config/
 ```
 
+### Permissions
+
+All three need `view_subnet` for the subnet, as well as `view_prefix` for the first two. Viewing the prefix alone is not enough:
+
+- **Method 1** returns `"dhcp_config": null` for a prefix whose subnet the user may not view.
+- **Method 2** answers **403** to a user with no `view_subnet` permission at all, so that a script does not read a missing permission as "no DHCP here" and take the relay off its routers. A subnet outside the user's permission reads as `"dhcp_config": null`, and a prefix outside it as **404**.
+- **Method 3** answers **404** for a subnet the user may not view.
+
+The *DHCP Configuration* panel on a prefix's page follows the same rule.
+
 ### Using relay targets in network configs
 
 The `relay_targets` array contains every DHCP server IP that should receive relayed requests. For HA configurations, this includes all servers in the relationship — configure them all as helpers so failover is transparent.

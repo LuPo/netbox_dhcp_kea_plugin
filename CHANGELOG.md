@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — a prefix's DHCP data was shown without `view_subnet`
+The *DHCP Configuration* panel on a prefix's page, the `dhcp_config` field the plugin adds to NetBox's prefix API, and the `relay-config/?prefix=` lookup showed a subnet's server, relay targets, classes and options to anyone who could view the prefix. All three now ask for `view_subnet` on the subnet. The lookup also found prefixes the user's own permission hides; it no longer does.
+
+After upgrading, give `view_subnet` to the users and API tokens that read relay targets from the prefix side. Without it the prefix API returns `"dhcp_config": null` and the `relay-config/` lookup answers 403.
+
 ### Fixed — the REST API accepted any DNS record ID as a bound record
 A DHCP server's `pki_record_id` and a Stork server's `endpoint_record_id` took any number over the REST API, while the forms offer only active, unmanaged `A`, `AAAA` and `CNAME` records. Since deleting the server deletes the record it is bound to, a user who could change and delete servers could delete any DNS record. The models now hold the picker's rule, so the API refuses another record with a 400, and a user can bind only a record they may view. A bound record's name is checked against `pki_allowed_zone_suffixes` as a typed name is. The bound record is also deleted the way netbox-plugin-dns deletes one: its PTR record goes with it and the zone's serial is updated, which a server's deletion skipped before.
 

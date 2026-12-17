@@ -317,6 +317,12 @@ class PrefixRelayConfigView(APIView):
         prefix_str = request.query_params.get("prefix")
         vrf_name = request.query_params.get("vrf")
 
+        # The relay targets are a subnet's data, so viewing prefixes is not
+        # enough. Refused rather than answered with no DHCP config: a client
+        # that read an empty answer would take the relay off its routers.
+        if not request.user.has_perm("netbox_dhcp_kea_plugin.view_subnet"):
+            raise PermissionDenied("Reading a prefix's relay configuration requires view_subnet.")
+
         if not prefix_str:
             return Response(
                 {"error": "prefix query parameter is required"},
@@ -330,9 +336,9 @@ class PrefixRelayConfigView(APIView):
         else:
             filters["vrf__isnull"] = True  # Global VRF
 
-        # Find the prefix
+        # Find the prefix, among those the user may view
         try:
-            prefix = Prefix.objects.get(**filters)
+            prefix = Prefix.objects.restrict(request.user, "view").get(**filters)
         except Prefix.DoesNotExist:
             vrf_display = vrf_name or "global"
             return Response(
@@ -345,10 +351,9 @@ class PrefixRelayConfigView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Check if DHCP config exists
-        try:
-            dhcp_config = prefix.dhcp_config
-        except Subnet.DoesNotExist:
+        # Check if DHCP config exists, and is the user's to view
+        dhcp_config = Subnet.objects.restrict(request.user, "view").filter(prefix=prefix).first()
+        if dhcp_config is None:
             return Response(
                 {
                     "prefix": prefix_str,
