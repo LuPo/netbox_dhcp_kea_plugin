@@ -778,7 +778,7 @@ def _card(content, title):
 
 @pytest.mark.django_db
 class TestDHCPServerCardOrder:
-    """The DDNS card sits in the right column, below Configuration Summary.
+    """The DDNS card sits in the right column, below Reservation Mode Defaults.
 
     Global option data is a tab of the server page, not a card.
     """
@@ -790,7 +790,7 @@ class TestDHCPServerCardOrder:
         assert response.status_code == 200
         return response.content
 
-    def test_ddns_renders_below_the_configuration_summary(
+    def test_ddns_renders_below_the_reservation_defaults(
         self, client, admin_user, dhcp_server_factory, settings, monkeypatch
     ):
         server = dhcp_server_factory(name="kea-cardorder", ip_suffix=171)
@@ -798,10 +798,10 @@ class TestDHCPServerCardOrder:
         content = self._content(client, admin_user, server, monkeypatch, settings)
 
         ddns = _card(content, "DDNS")
-        summary = _card(content, "Configuration Summary")
+        defaults = _card(content, "Reservation Mode Defaults")
         assert ddns is not None
-        # Both are in the right-hand column, the summary first
-        assert summary < ddns, "DDNS should come after Configuration Summary"
+        # Both are in the right-hand column, the reservation defaults first
+        assert defaults < ddns, "DDNS should come after Reservation Mode Defaults"
         assert _card(content, "Global Option Data") is None, "Global option data is a tab now"
 
     def test_the_card_is_still_gated_on_the_ddns_toggle(
@@ -812,4 +812,4 @@ class TestDHCPServerCardOrder:
         content = self._content(client, admin_user, server, monkeypatch, settings, ddns=False)
 
         assert _card(content, "DDNS") is None
-        assert _card(content, "Configuration Summary") is not None
+        assert _card(content, "Reservation Mode Defaults") is not None

@@ -57,7 +57,6 @@ class DHCPServerView(generic.ObjectView):
             layout.Column(
                 # Client-class problems and the HA standby note; each card shows only when it applies.
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
-                TemplatePanel("netbox_dhcp_kea_plugin/panels/server_summary.html", title=_("Configuration Summary")),
                 ui_panels.DHCPServerReservationDefaultsPanel(),
                 # A standby takes its subnets, classes and options from the primary.
                 ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _is_primary),
@@ -76,10 +75,6 @@ class DHCPServerView(generic.ObjectView):
     def get_extra_context(self, request, instance):
         from netbox.plugins.utils import get_plugin_config
 
-        # Get configuration summary counts
-        kea_config = instance.to_kea_dict()
-        dhcp4 = kea_config.get("Dhcp4", {})
-
         # Check for unused only_in_additional_list classes
         unused_classes = instance.get_unused_only_in_additional_list_classes()
 
@@ -96,11 +91,6 @@ class DHCPServerView(generic.ObjectView):
         unreachable_pools = instance.get_unreachable_pool_restrictions()
 
         return {
-            "subnet_count": len(dhcp4.get("subnet4", [])),
-            "client_class_count": len(dhcp4.get("client-classes", [])),
-            "global_option_count": len(dhcp4.get("option-data", [])),
-            "option_def_count": len(dhcp4.get("option-def", [])),
-            "hook_count": len(dhcp4.get("hooks-libraries", [])),
             "unused_only_in_additional_list_classes": unused_classes,
             "unconditional_global_classes": unconditional_global_classes,
             "unreachable_subnets": unreachable_subnets,

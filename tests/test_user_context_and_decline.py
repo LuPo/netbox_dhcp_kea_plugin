@@ -206,11 +206,11 @@ class TestNewFieldsRenderOnDetailPages:
         assert response.status_code == 200
         assert b"Decline Probation Period" in response.content
         assert b"86400 seconds (KEA default)" in response.content
-        # Right-hand column: past Configuration Summary, which ends the left one.
+        # Right-hand column: past Reservation Mode Defaults, which is in it.
         content = response.content
-        summary = re.search(rb'card-header">\s*Configuration Summary\s*<', content)
+        defaults = re.search(rb'card-header">\s*Reservation Mode Defaults\s*<', content)
         leases = re.search(rb'card-header">\s*Lease Handling\s*<', content)
-        assert summary.start() < leases.start()
+        assert defaults.start() < leases.start()
 
     def test_the_server_page_shows_a_configured_value(self, client, admin_user, dhcp_server_factory):
         server = dhcp_server_factory(name="kea-render-set", ip_suffix=192)

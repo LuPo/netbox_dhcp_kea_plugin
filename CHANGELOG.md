@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Removed — the Configuration Summary panel on a DHCP server's page
+To show five counts, the page rendered the server's whole Kea configuration, every pool and reservation included. On a server with 52 subnets and 205 reservations that took over two seconds and 2,700 database queries each time the page opened. The panel is gone and the page no longer renders the configuration. The *Subnets*, *Global Option Data* and *Global Client Classes* tabs show the same counts; the option definitions and hook libraries are in the *KEA Configuration* tab.
+
 ## 1.0.0 (2026-12-14)
 
 The first stable release. It targets NetBox 4.7 with netbox-plugin-dns 1.7, and Kea 3.0 and 3.2: CI checks the rendered configuration with `kea-dhcp4 -T` and `kea-dhcp-ddns -t` on both.

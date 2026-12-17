@@ -84,14 +84,29 @@ def test_the_warnings_name_the_classes(logged_in, server):
     assert f'<a href="{everyone.get_absolute_url()}">matches-everyone</a>' in page
 
 
-def test_summary_and_reservation_defaults_are_on_the_right():
+def test_reservation_defaults_are_on_the_right_and_there_is_no_summary():
+    """The tabs show the counts the Configuration Summary panel repeated."""
     from netbox_dhcp_kea_plugin.views.servers import DHCPServerView
 
     left, right = DHCPServerView.layout.rows[1].columns
     left_titles = [str(getattr(panel, "title", "")) for panel in left.panels]
     right_titles = [str(getattr(panel, "title", "")) for panel in right.panels]
 
-    assert "Configuration Summary" not in left_titles
+    assert "Configuration Summary" not in left_titles + right_titles
     assert "Reservation Mode Defaults" not in left_titles
-    summary = right_titles.index("Configuration Summary")
-    assert right_titles[summary + 1] == "Reservation Mode Defaults"
+    assert "Reservation Mode Defaults" in right_titles
+
+
+def test_the_server_page_does_not_render_the_configuration(logged_in, server, monkeypatch):
+    """It did, to count five lists, which took seconds on a server with many reservations."""
+    from netbox_dhcp_kea_plugin.models import DHCPServer
+
+    def refuse(self):
+        raise AssertionError("the server page rendered the whole configuration")
+
+    monkeypatch.setattr(DHCPServer, "to_kea_dict", refuse)
+
+    response = logged_in.get(url("", server))
+
+    assert response.status_code == 200
+    assert "Configuration Summary" not in response.content.decode()
