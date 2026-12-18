@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added — every object in GraphQL; subnets, pools and DDNS domains in the search
+- **GraphQL** had types for ten of the plugin's objects. HA relationships, option data, option definitions, vendor option spaces, hooks, hook groups, Stork servers and Stork agent groups have theirs now, each with a single-object and a `_list` query root and with filters. The types that were there lead to them: a DHCP server gives its `ha_relationship`, `client_classes`, `option_data` and `hook_groups`, a subnet, a pool and a client class their `option_data`, a D2 daemon its `hook_groups` and a DDNS domain its `ha_relationship`. Option data says where it is used (`dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`) and gives its `name`, `code` and `kea_space`. No type has a secret: an HA relationship gives its basic-auth user and where the password is kept, not the password. The Stork roots exist only with `enable_stork` on, like the Stork REST routes. The *GraphQL API* page of the documentation lists them.
+- **Filters by name.** DHCP servers, client classes, TSIG keys, D2 daemons and DDNS policies could not be filtered by `name` in GraphQL. They can now, like the new types.
+- **Search.** A subnet is found by its prefix or by an address inside it, a pool by either end of its range or by its description, a DDNS domain by its zone, and a DDNS server override by its name server or description. Those saved before the upgrade are found after `python manage.py reindex netbox_dhcp_kea_plugin`, run once NetBox has been restarted on the new version. NetBox stores what it searches when an object is saved, so after a prefix, a range or a zone is renumbered or renamed, its subnet, pool or domain is found by the old value until it is saved again or reindexed.
+
+A test now fails when a model has no GraphQL type or no search index, unless it is listed as left out on purpose, and the examples of the GraphQL page are run as queries.
+
 ### Development — one place each for pool ranges, the vendor sub-option space and an HA member's source
 Three rules were written out wherever they were needed, so a change to one had to be made in all of them. Each has one method now:
 

@@ -8,18 +8,8 @@ that a query traverses from the plugin Subnet type into native NetBox objects
 import json
 
 import pytest
-from django.contrib.auth import get_user_model
-from django.test import Client
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture
-def gql_client(db):
-    user = get_user_model().objects.create_superuser(username="gql-admin", email="gql@example.com", password="x")
-    client = Client()
-    client.force_login(user)
-    return client
 
 
 def _gql(client, query):

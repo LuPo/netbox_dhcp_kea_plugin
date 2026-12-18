@@ -10,7 +10,7 @@ from django.apps import apps
 from django.urls import reverse
 
 from netbox_dhcp_kea_plugin.models import Subnet
-from tests.test_graphql import _gql, gql_client  # noqa: F401
+from tests.test_graphql import _gql
 from tests.test_import_export import export, import_csv, rows
 from tests.test_subnet_api_writes import SUBNET_DETAIL_URL, SUBNET_LIST_URL
 
@@ -72,7 +72,7 @@ class TestAutoReservations:
 
         assert [row["id"] for row in resp.data["results"]] == [off.pk]
 
-    def test_graphql_has_it(self, gql_client, subnet):  # noqa: F811
+    def test_graphql_has_it(self, gql_client, subnet):
         data = _gql(gql_client, "{ netbox_dhcp_kea_subnet_list { id auto_reservations } }")
 
         assert data["netbox_dhcp_kea_subnet_list"] == [{"id": str(subnet.pk), "auto_reservations": True}]

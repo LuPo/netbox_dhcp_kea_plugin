@@ -298,6 +298,18 @@ def api_client(admin_user):
 
 
 @pytest.fixture
+def gql_client(db):
+    """A browser session of a superuser, for queries to /graphql/."""
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+
+    user = get_user_model().objects.create_superuser(username="gql-admin", email="gql@example.com", password="x")
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
 def ha_pair_factory(dhcp_server_factory):
     """A function making an HA pair: (relationship, primary, partner).
 

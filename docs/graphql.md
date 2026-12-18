@@ -29,6 +29,14 @@ Each exposed model provides a single-object lookup and a `_list` field (the list
 | `netbox_dhcp_kea_subnet_pool` / `_list` | Subnet pools |
 | `netbox_dhcp_kea_client_class` / `_list` | Client classes |
 | `netbox_dhcp_kea_static_reservation` / `_list` | Static (explicit) host reservations |
+| `netbox_dhcp_kea_ha_relationship` / `_list` | HA relationships |
+| `netbox_dhcp_kea_option_data` / `_list` | Option data |
+| `netbox_dhcp_kea_option_definition` / `_list` | Option definitions |
+| `netbox_dhcp_kea_vendor_option_space` / `_list` | Vendor option spaces |
+| `netbox_dhcp_kea_hook` / `_list` | Hooks |
+| `netbox_dhcp_kea_hook_group` / `_list` | Hook groups |
+| `netbox_dhcp_kea_stork_server` / `_list` | Stork servers *(Stork)* |
+| `netbox_dhcp_kea_stork_agent_group` / `_list` | Stork agent groups *(Stork)* |
 | `netbox_dhcp_kea_tsig_key` / `_list` | TSIG keys *(DDNS)* |
 | `netbox_dhcp_kea_d2_daemon` / `_list` | D2 daemons *(DDNS)* |
 | `netbox_dhcp_kea_ddns_domain` / `_list` | DDNS domains *(DDNS)* |
@@ -36,11 +44,11 @@ Each exposed model provides a single-object lookup and a `_list` field (the list
 | `netbox_dhcp_kea_ddns_policy` / `_list` | DDNS policies *(DDNS)* |
 
 !!! note "Scope"
-    The query roots above cover the models needed to discover and inspect DHCP subnets and their
-    explicit host reservations, plus DDNS. The DDNS roots exist only with
-    [`enable_ddns`](configuration.md#core-settings) on, like the DDNS REST routes. The remaining
-    types (HA relationships, option definitions and data, vendor option spaces, hooks, Stork) will
-    be added incrementally using the same pattern.
+    Every object of the plugin has a query root. The DDNS roots exist only with
+    [`enable_ddns`](configuration.md#core-settings) on and the Stork roots only with
+    `enable_stork` on, like their REST routes. So that they are out of the schema when off, the
+    other types have no field that leads to them: read a DHCP server's Stork agent group from the
+    agent group (`servers`), and its D2 daemon and DDNS policy from those (`servers`).
 
 ## Types and traversals
 
@@ -49,21 +57,36 @@ plugin types and to **native NetBox types**:
 
 | Type | Native traversals | Plugin traversals |
 |---|---|---|
-| `DHCPServerType` | `ip_address` → IPAM IP address, `service` → IPAM service | `subnet_items` → subnets |
-| `SubnetType` | `prefix` → IPAM prefix (→ `role`, `scope`) | `server`, `client_class`, **`pools`** (all emitted pools — see [Computed fields](#computed-fields)), `subnet_pools` (configured pools only), `static_reservations` |
-| `SubnetPoolType` | `ip_range` → IPAM IP range | `subnet`, `client_class` |
-| `ClientClassType` | — | `servers` |
+| `DHCPServerType` | `ip_address` → IPAM IP address, `service` → IPAM service | `subnet_items` → subnets, `ha_relationship`, `client_classes`, `option_data` (its global options), `hook_groups` |
+| `SubnetType` | `prefix` → IPAM prefix (→ `role`, `scope`) | `server`, `client_class`, **`pools`** (all emitted pools — see [Computed fields](#computed-fields)), `subnet_pools` (configured pools only), `static_reservations`, `option_data` |
+| `SubnetPoolType` | `ip_range` → IPAM IP range | `subnet`, `client_class`, `option_data` |
+| `ClientClassType` | — | `servers`, `option_data` |
 | `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet` |
-| `D2DaemonType` | `ip_address` → IPAM IP address | computed `servers` (the DHCP servers using it) |
-| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `tsig_key`, `server_overrides`; computed `is_reverse`, `scope`, `ha_relationship_id` (`always_include` is a Boolean field) |
+| `DHCPHARelationshipType` | — | `servers` (its members); computed `effective_kea_version` |
+| `OptionDataType` | — | `definition`, `vendor_option_space`, and where it is used: `dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`; computed `name`, `code`, `kea_space` |
+| `OptionDefinitionType` | — | `vendor_option_space`, `option_data_instances` |
+| `VendorOptionSpaceType` | `manufacturer` → DCIM manufacturer | `option_definitions`, `option_data_instances` |
+| `HookType` | — | `hook_groups` (`allowed_processes` is a list, `parameters` JSON) |
+| `HookGroupType` | — | `hooks`, `servers` |
+| `StorkServerType` | `ip_address` → IPAM IP address | `agent_groups`; computed `endpoint_url` |
+| `StorkAgentGroupType` | — | `stork_server`, `servers` |
+| `D2DaemonType` | `ip_address` → IPAM IP address | `hook_groups`; computed `servers` (the DHCP servers using it) |
+| `DDNSDomainType` | `zone` → netbox-dns zone | `dhcp_server`, `ha_relationship`, `tsig_key`, `server_overrides`; computed `is_reverse`, `scope`, `ha_relationship_id` (`always_include` is a Boolean field) |
 | `DDNSServerOverrideType` | `nameserver` → netbox-dns nameserver | `ddns_domain`, `tsig_key` |
 | `DDNSPolicyType` | — | `servers`, `subnets`, `pools` |
 | `TSIGKeyType` | — | — |
 
-!!! note "No TSIG secrets in GraphQL"
+!!! note "No secrets in GraphQL"
     `TSIGKeyType` exposes the key's name, algorithm, backend and `secret_ref`, never the
-    plaintext secret. GraphQL has no equivalent of the REST API's per-field
-    `view_secret_tsigkey` check, so the field is left out rather than gated.
+    plaintext secret. `DHCPHARelationshipType` exposes the basic-auth user, backend and
+    `ha_basic_auth_password_ref`, never the password, and `DHCPServerType` has no control socket
+    credentials. GraphQL has no equivalent of the REST API's per-field `view_secret_*` checks, so
+    these fields are left out rather than gated.
+
+`OptionDataType` has three computed fields beside the stored ones: `name` and `code` come from
+the option's definition, and `kea_space` is the option space Kea gets the option in
+(`vendor-<enterprise id>` when it is sent in option 125, else its vendor option space, else its
+own space).
 
 `StaticReservationType` also exposes the reservation's stored fields — `hostname`, `source`,
 `external_id`, `last_synced`, `description`. Filter the list root by `subnet`, `ip_address`, or
@@ -124,6 +147,29 @@ query {
     filters: { prefix: { role: { name: { exact: "Workstations" } } } }
   ) {
     prefix { prefix }
+  }
+}
+```
+
+The other filters with relations: DHCP servers by `ha_relationship`; option data by
+`definition`, `vendor_option_space` and `dhcp_servers`; option definitions by
+`vendor_option_space`; hook groups by `hooks` and `servers`; Stork agent groups by
+`stork_server`. Every object that has a name is filtered by `name` (option data by
+`distinctive_name`), with the string lookups `exact`, `i_contains`, `starts_with` and the like:
+
+```graphql
+query {
+  netbox_dhcp_kea_option_data_list(
+    filters: { vendor_option_space: { name: { exact: "example-phones" } } }
+  ) {
+    distinctive_name
+    name
+    code
+    kea_space
+    data
+    dhcp_servers { name }
+    subnet_items { prefix { prefix } }
+    client_classes { name }
   }
 }
 ```
@@ -272,6 +318,30 @@ query {
   }
 }
 ```
+
+### Reading a server's options, classes and hooks
+
+One request gives what a DHCP server is configured with beside its subnets: its HA relationship
+and the other members, its global options, its client classes with their options, and its hook
+libraries.
+
+```graphql
+query {
+  netbox_dhcp_kea_dhcp_server_list(
+    filters: { ha_relationship: { name: { exact: "dhcp-hq" } } }
+  ) {
+    name
+    ha_role
+    ha_relationship { name mode servers { name ha_role } }
+    option_data { name code kea_space data }
+    client_classes { name test_expression option_data { name data } }
+    hook_groups { name hooks { library_name parameters } }
+  }
+}
+```
+
+In an HA relationship the primary's options, classes and subnets configure every member, so they
+are in the primary's answer; the other members normally have none of their own.
 
 !!! tip "REST is still available"
     The same objects remain available through the [REST API](usage.md#rest-api-endpoints). Use

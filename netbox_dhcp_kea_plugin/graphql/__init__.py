@@ -7,10 +7,18 @@ from .schema import (
     NetBoxDHCPKeaDDNSPolicyQuery,
     NetBoxDHCPKeaDDNSServerOverrideQuery,
     NetBoxDHCPKeaDHCPServerQuery,
+    NetBoxDHCPKeaHARelationshipQuery,
+    NetBoxDHCPKeaHookGroupQuery,
+    NetBoxDHCPKeaHookQuery,
+    NetBoxDHCPKeaOptionDataQuery,
+    NetBoxDHCPKeaOptionDefinitionQuery,
     NetBoxDHCPKeaStaticReservationQuery,
+    NetBoxDHCPKeaStorkAgentGroupQuery,
+    NetBoxDHCPKeaStorkServerQuery,
     NetBoxDHCPKeaSubnetPoolQuery,
     NetBoxDHCPKeaSubnetQuery,
     NetBoxDHCPKeaTSIGKeyQuery,
+    NetBoxDHCPKeaVendorOptionSpaceQuery,
 )
 
 # NetBox auto-discovers this `schema` list via the default
@@ -21,7 +29,20 @@ schema = [
     NetBoxDHCPKeaSubnetPoolQuery,
     NetBoxDHCPKeaClientClassQuery,
     NetBoxDHCPKeaStaticReservationQuery,
+    NetBoxDHCPKeaHARelationshipQuery,
+    NetBoxDHCPKeaHookQuery,
+    NetBoxDHCPKeaHookGroupQuery,
+    NetBoxDHCPKeaVendorOptionSpaceQuery,
+    NetBoxDHCPKeaOptionDefinitionQuery,
+    NetBoxDHCPKeaOptionDataQuery,
 ]
+
+# Like the REST routes, the Stork roots exist only with Stork enabled.
+if get_plugin_config("netbox_dhcp_kea_plugin", "enable_stork"):
+    schema += [
+        NetBoxDHCPKeaStorkServerQuery,
+        NetBoxDHCPKeaStorkAgentGroupQuery,
+    ]
 
 # Like the REST routes, the DDNS roots exist only with DDNS enabled; their
 # types traverse into netbox-dns, which enable_ddns requires.
