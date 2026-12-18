@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-18)
+
+Lists, client classes, NetBox's prefix API and the server API take far fewer queries. Every object of the plugin is in GraphQL, and subnets, pools and DDNS domains are in the search. The rendered configurations are the same as in 1.0.1, except that two options of one client class with the same code now always come in the same order.
+
+### Upgrading from 1.0.1
+No migration. Restart NetBox, then run `python manage.py reindex netbox_dhcp_kea_plugin` once, so that existing subnets, pools, DDNS domains and DDNS server overrides are found in the search. Run it after the restart: a process still on 1.0.1 has no index for them, and its search page fails when a result is one of them.
 
 ### Added — every object in GraphQL; subnets, pools and DDNS domains in the search
 - **GraphQL** had types for ten of the plugin's objects. HA relationships, option data, option definitions, vendor option spaces, hooks, hook groups, Stork servers and Stork agent groups have theirs now, each with a single-object and a `_list` query root and with filters. The types that were there lead to them: a DHCP server gives its `ha_relationship`, `client_classes`, `option_data` and `hook_groups`, a subnet, a pool and a client class their `option_data`, a D2 daemon its `hook_groups` and a DDNS domain its `ha_relationship`. Option data says where it is used (`dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`) and gives its `name`, `code` and `kea_space`. No type has a secret: an HA relationship gives its basic-auth user and where the password is kept, not the password. The Stork roots exist only with `enable_stork` on, like the Stork REST routes. The *GraphQL API* page of the documentation lists them.
