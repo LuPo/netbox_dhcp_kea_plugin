@@ -1,0 +1,22 @@
+# Kea's DHCPv4 and DHCP-DDNS servers with their hook libraries, for the tests
+# that check a rendered configuration with Kea itself.
+#
+# `make kea-image` builds it with .github/scripts as its context, so Kea is
+# installed by the script CI uses:
+#
+#   podman build \
+#       --file tests/kea/Containerfile \
+#       --build-arg KEA_REPO=kea-3-0 \
+#       --tag localhost/kea-check:kea-3-0 \
+#       .github/scripts
+#
+# The base is the Ubuntu release CI's runners have.
+FROM docker.io/library/ubuntu:24.04
+
+# One of ISC's Cloudsmith repositories: kea-3-0 (the LTS) or kea-3-2
+ARG KEA_REPO=kea-3-0
+
+COPY install-kea.sh /usr/local/bin/install-kea.sh
+
+RUN /usr/local/bin/install-kea.sh "$KEA_REPO" \
+    && rm -rf /var/lib/apt/lists/*

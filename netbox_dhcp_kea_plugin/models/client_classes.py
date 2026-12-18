@@ -272,7 +272,7 @@ class ClientClass(NetBoxModel):
                     # Nothing else defines the sub-options in this space, so the whole
                     # definition goes: Kea needs array, record-types and encapsulate here too.
                     for opt_def in self._sub_option_definitions(vendor_space, "vivso"):
-                        option_defs.append({**opt_def.to_kea_dict(), "space": f"vendor-{vendor_space.enterprise_id}"})
+                        option_defs.append({**opt_def.to_kea_dict(), "space": vendor_space.vivso_space})
 
         return option_defs
 
@@ -333,17 +333,7 @@ class ClientClass(NetBoxModel):
 
         # Add the rest of the option data
         for opt in self.get_option_data_sorted():
-            opt_dict = {
-                "name": opt.name,
-            }
-
-            # Set space based on delivery type
-            if opt.delivery_type == "vivso" and opt.vendor_option_space:
-                opt_dict["space"] = f"vendor-{opt.vendor_option_space.enterprise_id}"
-            elif opt.vendor_option_space:
-                opt_dict["space"] = opt.vendor_option_space.name
-            else:
-                opt_dict["space"] = opt.option_space
+            opt_dict = {"name": opt.name, "space": opt.kea_space}
 
             if opt.code:
                 opt_dict["code"] = opt.code

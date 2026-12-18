@@ -450,10 +450,8 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
             actual_server = instance
             redirected = False
             if not instance.configures_itself():
-                primary_server = instance.ha_relationship.servers.filter(ha_role="primary").first()
-                if primary_server:
-                    actual_server = primary_server
-                    redirected = True
+                actual_server = instance.config_source()
+                redirected = True
 
             # Remove server from classes that were deselected
             for cc in current_classes - selected_set:

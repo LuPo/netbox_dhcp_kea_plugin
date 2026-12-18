@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Added — every object in GraphQL; subnets, pools and DDNS domains in the search
+- **GraphQL** had types for ten of the plugin's objects. HA relationships, option data, option definitions, vendor option spaces, hooks, hook groups, Stork servers and Stork agent groups have theirs now, each with a single-object and a `_list` query root and with filters. The types that were there lead to them: a DHCP server gives its `ha_relationship`, `client_classes`, `option_data` and `hook_groups`, a subnet, a pool and a client class their `option_data`, a D2 daemon its `hook_groups` and a DDNS domain its `ha_relationship`. Option data says where it is used (`dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`) and gives its `name`, `code` and `kea_space`. No type has a secret: an HA relationship gives its basic-auth user and where the password is kept, not the password. The Stork roots exist only with `enable_stork` on, like the Stork REST routes. The *GraphQL API* page of the documentation lists them.
+- **Filters by name.** DHCP servers, client classes, TSIG keys, D2 daemons and DDNS policies could not be filtered by `name` in GraphQL. They can now, like the new types.
+- **Search.** A subnet is found by its prefix or by an address inside it, a pool by either end of its range or by its description, a DDNS domain by its zone, and a DDNS server override by its name server or description. Those saved before the upgrade are found after `python manage.py reindex netbox_dhcp_kea_plugin`, run once NetBox has been restarted on the new version. NetBox stores what it searches when an object is saved, so after a prefix, a range or a zone is renumbered or renamed, its subnet, pool or domain is found by the old value until it is saved again or reindexed.
+
+A test now fails when a model has no GraphQL type or no search index, unless it is listed as left out on purpose, and the examples of the GraphQL page are run as queries.
+
+### Development — one place each for pool ranges, the vendor sub-option space and an HA member's source
+Three rules were written out wherever they were needed, so a change to one had to be made in all of them. Each has one method now:
+
+- **The IP ranges that are a subnet's pools.** `Subnet.pool_address_set()` gives the addresses a reservation stays out of, and `Subnet.range_pool_entries()` the rows of the *Pools* tab. A static reservation's check and the tab queried and built them themselves. A range's "first - last" text, put together in eight places, is `range_text()`.
+- **The option space of a sub-option sent in option 125.** `VendorOptionSpace.vivso_space` is the `vendor-<enterprise id>` name, and `OptionData.kea_space` the space an option is rendered in. The option data and the client class built them in four places.
+- **The server whose subnets, client classes and options an HA member renders.** `DHCPServer.config_source()` is the relationship's primary, or the server itself outside HA and in a relationship without a primary. The models, the server form and its view, the client class filter and the demo data each looked the primary up themselves.
+
+`DHCPServer.to_kea_dict()` was about 250 lines, with one block written out six times and another four. It is 63 lines now and calls six methods of one part each: the server's own keys, the options and the classes in use, the option definitions, the subnets with the global reservations, and the hooks libraries. The rendered configurations are the same, down to the order of their keys.
+
+### Development — the tests of client classes and reservation modes use real objects
+`tests/test_models.py` and `tests/test_reservation_modes.py` built their objects from mocks and patched the methods under test, so a change that moved a query broke them, and a mistake in those methods could pass. They now render real servers, subnets, option data and devices, and assert on the configuration. A client class is rendered both ways it is read: from the database, and from what a server's render loaded.
+
+`Subnet.get_kea_global_reservations()` is gone: only those tests called it. The server strips the address from global reservations itself.
+
+The API client, an HA pair and the devices and VMs that give a subnet its reservations are fixtures in `tests/conftest.py` (`api_client`, `ha_pair`, `ha_pair_factory`, `hosts`), where nine and four test files each had their own.
+
+### Development — Kea's own check runs locally, and covers what the plugin refuses
+- `make kea-image` builds a container image with Kea 3.0 or 3.2 (`KEA=kea-3-2`), installed by the script CI uses. `make test-kea` runs the tests marked `kea` against it. Before, Kea's check ran only in CI, so a configuration Kea refuses was found after the push.
+- `tests/test_kea_agreement.py` gives Kea the values the plugin refuses when they are saved, and the configurations it renders around a duplicate MAC address, an address inside a pool, an IPv6 subnet and an HA relationship without a primary. Kea refuses the first and accepts the second, on 3.0 and 3.2. CI's Kea 3.2 job runs every test marked `kea`, not only the demo data's check.
+- The tests found two places where the plugin is stricter than Kea, both kept: Kea lets a boot file name of 128 bytes through although it names 127 as the most, and skips an empty element in an option definition's record types.
+
 ### Fixed — the Pools column was empty on the Subnets tabs
 The *Subnets* tab of a DHCP server, a client class and a DDNS policy showed a dash in the *Pools* column for every subnet. Only the main subnet list counted the pools. The tabs count them now.
 

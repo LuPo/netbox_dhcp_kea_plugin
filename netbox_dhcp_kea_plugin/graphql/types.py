@@ -1,14 +1,21 @@
 """GraphQL object types for the DHCP-KEA plugin.
 
 Base ``NetBoxObjectType`` (the models are ``NetBoxModel`` subclasses). Scalar
-fields are listed explicitly via ``fields=[...]`` rather than ``"__all__"`` so
-the schema does not pull in related plugin models that have no GraphQL type yet
-(option data, HA relationships, Stork, …). Cross-type relations are declared as
-lazy ``Annotated[...]`` attributes pointing only at built plugin types, native
-NetBox types (IPAM Prefix / IPAddress / IPRange / Service) or netbox-dns types.
+fields are listed explicitly via ``fields=[...]`` rather than ``"__all__"``, so
+a new model field is not in the schema until it is put there. Cross-type
+relations are declared as lazy ``Annotated[...]`` attributes pointing at plugin
+types, native NetBox types (IPAM Prefix / IPAddress / IPRange / Service, DCIM
+Manufacturer / MAC address) or netbox-dns types.
 
-The TSIG key type has no secret field, by design: GraphQL has no per-field
-permission like the REST serializer's ``view_secret_tsigkey`` check.
+The DDNS and Stork types have query roots only with ``enable_ddns`` and
+``enable_stork`` on. So that they are out of the schema when off, no other type
+has a relation to them: a DDNS or Stork type names its servers, subnets and
+hook groups, not the other way round.
+
+No type has a secret field, by design: GraphQL has no per-field permission like
+the REST serializers' ``view_secret_*`` checks. The TSIG key has no secret, the
+HA relationship no basic-auth password, and the DHCP server no control socket
+credentials.
 """
 
 from typing import TYPE_CHECKING, Annotated
@@ -23,11 +30,19 @@ from netbox_dhcp_kea_plugin.models import (
     DDNSDomain,
     DDNSPolicy,
     DDNSServerOverride,
+    DHCPHARelationship,
     DHCPServer,
+    Hook,
+    HookGroup,
+    OptionData,
+    OptionDefinition,
     StaticReservation,
+    StorkAgentGroup,
+    StorkServer,
     Subnet,
     SubnetPool,
     TSIGKey,
+    VendorOptionSpace,
 )
 
 from .filters import (
@@ -36,16 +51,24 @@ from .filters import (
     DDNSDomainFilter,
     DDNSPolicyFilter,
     DDNSServerOverrideFilter,
+    DHCPHARelationshipFilter,
     DHCPServerFilter,
+    HookFilter,
+    HookGroupFilter,
+    OptionDataFilter,
+    OptionDefinitionFilter,
     StaticReservationFilter,
+    StorkAgentGroupFilter,
+    StorkServerFilter,
     SubnetFilter,
     SubnetPoolFilter,
     TSIGKeyFilter,
+    VendorOptionSpaceFilter,
 )
 
 if TYPE_CHECKING:
     # Named by the lazy annotations below, resolved by strawberry at schema build
-    from dcim.graphql.types import MACAddressType
+    from dcim.graphql.types import MACAddressType, ManufacturerType
     from ipam.graphql.types import IPAddressType, IPRangeType, PrefixType, ServiceType
     from netbox_dns.graphql.types import NetBoxDNSNameServerType, NetBoxDNSZoneType
 
@@ -55,13 +78,23 @@ __all__ = (
     "DDNSDomainType",
     "DDNSPolicyType",
     "DDNSServerOverrideType",
+    "DHCPHARelationshipType",
     "DHCPServerType",
+    "HookGroupType",
+    "HookType",
+    "OptionDataType",
+    "OptionDefinitionType",
     "StaticReservationType",
+    "StorkAgentGroupType",
+    "StorkServerType",
     "SubnetType",
     "SubnetPoolType",
     "SubnetPoolEntryType",
     "TSIGKeyType",
+    "VendorOptionSpaceType",
 )
+
+_PLUGIN_TYPES = "netbox_dhcp_kea_plugin.graphql.types"
 
 
 def _pool_ranges(subnet):
@@ -114,6 +147,10 @@ class DHCPServerType(NetBoxObjectType):
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
     service: Annotated["ServiceType", strawberry.lazy("ipam.graphql.types")] | None
     subnet_items: list[Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
+    ha_relationship: Annotated["DHCPHARelationshipType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    client_classes: list[Annotated["ClientClassType", strawberry.lazy(_PLUGIN_TYPES)]]
+    option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
+    hook_groups: list[Annotated["HookGroupType", strawberry.lazy(_PLUGIN_TYPES)]]
 
     @strawberry_django.field
     def effective_kea_version(self) -> str:
@@ -139,6 +176,7 @@ class DHCPServerType(NetBoxObjectType):
 class ClientClassType(NetBoxObjectType):
     name: str
     servers: list[Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
+    option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
 
 
 @strawberry_django.type(
@@ -171,6 +209,7 @@ class SubnetType(NetBoxObjectType):
             strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types"),
         ]
     ]
+    option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
 
     @strawberry_django.field(
         description=(
@@ -213,6 +252,7 @@ class SubnetPoolType(NetBoxObjectType):
     subnet: Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
     ip_range: Annotated["IPRangeType", strawberry.lazy("ipam.graphql.types")]
     client_class: Annotated["ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")] | None
+    option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
 
 
 @strawberry_django.type(
@@ -234,9 +274,227 @@ class StaticReservationType(NetBoxObjectType):
     mac_address: Annotated["MACAddressType", strawberry.lazy("dcim.graphql.types")]
 
 
-# --- DDNS ---
+# --- HA relationships, hooks and options ---
 
-_PLUGIN_TYPES = "netbox_dhcp_kea_plugin.graphql.types"
+
+@strawberry_django.type(
+    DHCPHARelationship,
+    # No ha_basic_auth_password: see the module docstring.
+    fields=[
+        "id",
+        "name",
+        "description",
+        "mode",
+        "kea_version",
+        "heartbeat_delay",
+        "max_response_delay",
+        "max_ack_delay",
+        "max_unacked_clients",
+        "max_rejected_lease_updates",
+        "enable_multi_threading",
+        "http_dedicated_listener",
+        "restrict_commands",
+        "http_listener_threads",
+        "http_client_threads",
+        "ha_proxy_enabled",
+        "ha_basic_auth_user",
+        "ha_basic_auth_password_backend",
+        "ha_basic_auth_password_ref",
+    ],
+    filters=DHCPHARelationshipFilter,
+    pagination=True,
+)
+class DHCPHARelationshipType(NetBoxObjectType):
+    name: str
+    servers: list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+    @strawberry_django.field(
+        only=["kea_version"],
+        description="The Kea version the members run: the relationship's, or the plugin's default.",
+    )
+    def effective_kea_version(self) -> str:
+        return self.effective_kea_version
+
+
+@strawberry_django.type(
+    Hook,
+    fields=["id", "name", "library_name", "description", "is_standard", "parameters"],
+    filters=HookFilter,
+    pagination=True,
+)
+class HookType(NetBoxObjectType):
+    name: str
+    allowed_processes: list[str]
+    hook_groups: list[Annotated["HookGroupType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+@strawberry_django.type(
+    HookGroup,
+    fields=["id", "name", "description", "library_path"],
+    filters=HookGroupFilter,
+    pagination=True,
+)
+class HookGroupType(NetBoxObjectType):
+    name: str
+    hooks: list[Annotated["HookType", strawberry.lazy(_PLUGIN_TYPES)]]
+    servers: list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+@strawberry_django.type(
+    VendorOptionSpace,
+    fields=["id", "name", "enterprise_id", "description"],
+    filters=VendorOptionSpaceFilter,
+    pagination=True,
+)
+class VendorOptionSpaceType(NetBoxObjectType):
+    name: str
+    manufacturer: Annotated["ManufacturerType", strawberry.lazy("dcim.graphql.types")] | None
+    option_definitions: list[Annotated["OptionDefinitionType", strawberry.lazy(_PLUGIN_TYPES)]]
+    option_data_instances: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+@strawberry_django.type(
+    OptionDefinition,
+    fields=[
+        "id",
+        "name",
+        "code",
+        "option_type",
+        "option_space",
+        "is_array",
+        "encapsulate",
+        "record_types",
+        "description",
+        "is_standard",
+    ],
+    filters=OptionDefinitionFilter,
+    pagination=True,
+)
+class OptionDefinitionType(NetBoxObjectType):
+    name: str
+    vendor_option_space: Annotated["VendorOptionSpaceType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    option_data_instances: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+@strawberry_django.type(
+    OptionData,
+    fields=[
+        "id",
+        "distinctive_name",
+        "option_space",
+        "delivery_type",
+        "data",
+        "record_manual_fields",
+        "always_send",
+        "csv_format",
+        "description",
+    ],
+    filters=OptionDataFilter,
+    pagination=True,
+)
+class OptionDataType(NetBoxObjectType):
+    distinctive_name: str
+    definition: Annotated["OptionDefinitionType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    vendor_option_space: Annotated["VendorOptionSpaceType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    dhcp_servers: list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]
+    subnet_items: list[Annotated["SubnetType", strawberry.lazy(_PLUGIN_TYPES)]]
+    pool_configs: list[Annotated["SubnetPoolType", strawberry.lazy(_PLUGIN_TYPES)]]
+    client_classes: list[Annotated["ClientClassType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+    @strawberry_django.field(
+        select_related=["definition"],
+        description="The option's name in Kea, from its definition.",
+    )
+    def name(self) -> str | None:
+        return self.name
+
+    @strawberry_django.field(
+        select_related=["definition"],
+        description="The option's code, from its definition.",
+    )
+    def code(self) -> int | None:
+        return self.code
+
+    @strawberry_django.field(
+        only=["delivery_type", "option_space"],
+        select_related=["vendor_option_space"],
+        description=(
+            "The option space Kea gets the option in: vendor-<enterprise id> when it is sent in "
+            "option 125, else its vendor option space, else its own space."
+        ),
+    )
+    def kea_space(self) -> str:
+        return self.kea_space
+
+
+# --- Stork ---
+
+
+@strawberry_django.type(
+    StorkServer,
+    fields=[
+        "id",
+        "name",
+        "description",
+        "status",
+        "rest_port",
+        "rest_base_url",
+        "use_tls",
+        "endpoint_type",
+        "endpoint_record_id",
+        "endpoint_fqdn",
+        "db_host",
+        "db_port",
+        "db_name",
+        "db_user",
+        "db_ssl_mode",
+        "enable_metrics",
+        "grafana_url",
+        "default_agent_registration",
+        "stork_version",
+        "log_level",
+    ],
+    filters=StorkServerFilter,
+    pagination=True,
+)
+class StorkServerType(NetBoxObjectType):
+    name: str
+    ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
+    agent_groups: list[Annotated["StorkAgentGroupType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+    @strawberry_django.field(
+        only=["use_tls", "rest_base_url", "rest_port", "endpoint_type", "endpoint_fqdn"],
+        select_related=["ip_address"],
+        description="The URL agents register against.",
+    )
+    def endpoint_url(self) -> str:
+        return self.url
+
+
+@strawberry_django.type(
+    StorkAgentGroup,
+    fields=[
+        "id",
+        "name",
+        "description",
+        "operating_mode",
+        "agent_port",
+        "prometheus_exporter_address",
+        "prometheus_exporter_port",
+        "prometheus_per_subnet_stats",
+        "skip_tls_cert_verification",
+        "log_level",
+    ],
+    filters=StorkAgentGroupFilter,
+    pagination=True,
+)
+class StorkAgentGroupType(NetBoxObjectType):
+    name: str
+    stork_server: Annotated["StorkServerType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    servers: list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+# --- DDNS ---
 
 
 @strawberry_django.type(
@@ -274,6 +532,8 @@ class D2DaemonType(NetBoxObjectType):
     name: str
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
 
+    hook_groups: list[Annotated["HookGroupType", strawberry.lazy(_PLUGIN_TYPES)]]
+
     @strawberry_django.field(description="DHCP servers using this daemon; their subnets decide its domains.")
     def servers(self) -> list[Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)]]:
         return list(self.servers_using())
@@ -287,6 +547,7 @@ class D2DaemonType(NetBoxObjectType):
 )
 class DDNSDomainType(NetBoxObjectType):
     dhcp_server: Annotated["DHCPServerType", strawberry.lazy(_PLUGIN_TYPES)] | None
+    ha_relationship: Annotated["DHCPHARelationshipType", strawberry.lazy(_PLUGIN_TYPES)] | None
     zone: Annotated["NetBoxDNSZoneType", strawberry.lazy("netbox_dns.graphql.types")]
     tsig_key: Annotated["TSIGKeyType", strawberry.lazy(_PLUGIN_TYPES)] | None
     server_overrides: list[Annotated["DDNSServerOverrideType", strawberry.lazy(_PLUGIN_TYPES)]]

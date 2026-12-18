@@ -36,6 +36,18 @@ def pytest_configure(config):
     django.setup()
 
 
+def pytest_collection_modifyitems(config, items):
+    """Skip the tests that run Kea itself when Kea is not installed."""
+    from tests.kea import KEA_INSTALLED
+
+    if KEA_INSTALLED:
+        return
+    skip = pytest.mark.skip(reason="Kea is not installed: make kea-image, then make test-kea")
+    for item in items:
+        if item.get_closest_marker("kea"):
+            item.add_marker(skip)
+
+
 # Enable database access for all tests
 @pytest.fixture(autouse=True)
 def enable_db_access_for_all_tests(db):
@@ -263,21 +275,145 @@ def subnet_factory(db, dhcp_server_factory, prefix_factory):
     """Factory fixture to create Subnet instances."""
     from netbox_dhcp_kea_plugin.models import Subnet
 
-    def create_config(server=None, prefix=None):
+    def create_config(server=None, prefix=None, **fields):
         if server is None:
             server = dhcp_server_factory()
         if prefix is None:
             prefix = prefix_factory()
 
-        return Subnet.objects.create(
-            prefix=prefix,
-            server=server,
-            valid_lifetime=3600,
-            max_lifetime=7200,
-            routers_option_offset=1,
-        )
+        values = {"valid_lifetime": 3600, "max_lifetime": 7200, "routers_option_offset": 1, **fields}
+        return Subnet.objects.create(prefix=prefix, server=server, **values)
 
     return create_config
+
+
+@pytest.fixture
+def api_client(admin_user):
+    """A REST API client signed in as a superuser."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.force_authenticate(user=admin_user)
+    return client
+
+
+@pytest.fixture
+def gql_client(db):
+    """A browser session of a superuser, for queries to /graphql/."""
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+
+    user = get_user_model().objects.create_superuser(username="gql-admin", email="gql@example.com", password="x")
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
+def ha_pair_factory(dhcp_server_factory):
+    """A function making an HA pair: (relationship, primary, partner).
+
+    The members are named ``<name>-primary`` and ``<name>-standby`` (``-secondary``
+    when load balancing), and reach each other at their own addresses. ``primary``
+    and ``partner`` take the fields of one member, the other keywords those of both.
+    """
+    from netbox_dhcp_kea_plugin.models import DHCPHARelationship, DHCPServer
+
+    def create_pair(name="ha-pair", mode="hot-standby", primary=None, partner=None, **fields):
+        relationship = DHCPHARelationship.objects.create(name=name, mode=mode)
+        partner_role = "standby" if mode == "hot-standby" else "secondary"
+        members = []
+        for role, own_fields in (("primary", primary or {}), (partner_role, partner or {})):
+            values = {"name": f"{name}-{role}", "ha_role": role, **fields, **own_fields}
+            server = dhcp_server_factory(ha_relationship=relationship, **values)
+            if not server.ha_address:
+                server.ha_address = str(server.ip_address.address).split("/")[0]
+                DHCPServer.objects.filter(pk=server.pk).update(ha_address=server.ha_address)
+            members.append(server)
+        return relationship, *members
+
+    return create_pair
+
+
+@pytest.fixture
+def ha_pair(ha_pair_factory):
+    """A hot-standby pair: (relationship, primary, standby)."""
+    return ha_pair_factory()
+
+
+@pytest.fixture
+def hosts(db):
+    """Devices and VMs whose primary or out-of-band IP yields a derived reservation.
+
+    ``hosts.device()`` and ``hosts.vm()`` create one and return its MAC address, in
+    lower case, or None when it has none. ``mac`` is an address, True for one made
+    up here, or None. ``hosts.address()`` creates an IP address assigned to nothing.
+    """
+    from dcim.models import Device, DeviceRole, DeviceType, Interface, MACAddress, Manufacturer, Site
+    from ipam.models import IPAddress
+    from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
+
+    made = {}
+    counter = [0]
+
+    def site_parts():
+        if not made:
+            manufacturer = Manufacturer.objects.create(name="host-maker", slug="host-maker")
+            made["site"] = Site.objects.create(name="host-site", slug="host-site")
+            made["device_type"] = DeviceType.objects.create(
+                manufacturer=manufacturer, model="host-model", slug="host-model"
+            )
+            made["role"] = DeviceRole.objects.create(name="host-role", slug="host-role")
+            cluster_type = ClusterType.objects.create(name="host-ct", slug="host-ct")
+            made["cluster"] = Cluster.objects.create(name="host-cluster", type=cluster_type)
+        return made
+
+    def with_mac(interface, mac):
+        if not mac:
+            return None
+        if mac is True:
+            counter[0] += 1
+            mac = f"02:00:00:00:10:{counter[0]:02x}"
+        primary_mac = MACAddress.objects.create(mac_address=mac, assigned_object=interface)
+        interface.primary_mac_address = primary_mac
+        interface.save()
+        return str(primary_mac.mac_address).lower()
+
+    def device(name, address, oob=False, primary=True, interface="eth0/1", mac=True, dns_name=""):
+        parts = site_parts()
+        device = Device.objects.create(
+            name=name, site=parts["site"], device_type=parts["device_type"], role=parts["role"]
+        )
+        port = Interface.objects.create(device=device, name=interface, type="1000base-t")
+        mac = with_mac(port, mac)
+        ip = IPAddress.objects.create(address=address, assigned_object=port, dns_name=dns_name)
+        if oob:
+            device.oob_ip = ip
+        elif primary:
+            device.primary_ip4 = ip
+        device.save()
+        return mac
+
+    def vm(name, address, primary=True, interface="eth0", mac=True, dns_name=""):
+        machine = VirtualMachine.objects.create(name=name, cluster=site_parts()["cluster"])
+        port = VMInterface.objects.create(virtual_machine=machine, name=interface)
+        mac = with_mac(port, mac)
+        ip = IPAddress.objects.create(address=address, assigned_object=port, dns_name=dns_name)
+        if primary:
+            machine.primary_ip4 = ip
+            machine.save()
+        return mac
+
+    def address(address, dns_name=""):
+        return IPAddress.objects.create(address=address, dns_name=dns_name)
+
+    class Hosts:
+        pass
+
+    Hosts.device = staticmethod(device)
+    Hosts.vm = staticmethod(vm)
+    Hosts.address = staticmethod(address)
+    return Hosts
 
 
 @pytest.fixture

@@ -199,7 +199,7 @@ def validate_classes_assigned_to_server(instance, server):
     """
     if not hasattr(instance, "_m2m_values") or server is None:
         return
-    primary = server.get_ha_primary() or server
+    primary = server.config_source()
     hint = f"Assign it to {primary} first (the class's Servers field): a subnet or pool uses its server's classes."
 
     submitted = instance._m2m_values.get("evaluate_additional_classes")

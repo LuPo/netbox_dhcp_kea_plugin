@@ -1,878 +1,309 @@
-#!/usr/bin/env python
-"""Tests for netbox_dhcp_kea_plugin models."""
+"""What client classes and subnets render, and the checks and defaults of a subnet.
 
-from unittest.mock import MagicMock, patch
+The rendering tests use real objects: option data with its definitions and
+vendor option spaces, and devices whose addresses give a subnet its reservations.
+"""
+
+import json
+
+import pytest
+
+from netbox_dhcp_kea_plugin.models import ClientClass, OptionData, OptionDefinition, Subnet, VendorOptionSpace
+
+# The enterprise number reserved for examples (RFC 5612)
+ENTERPRISE_ID = 32473
+
+OPTION_43 = {"name": "vendor-encapsulated-options", "code": 43}
 
 
-class TestClientClassKeaOutput:
-    """Test ClientClass KEA configuration output methods."""
+def vendor_space(name="example-phones", enterprise_id=ENTERPRISE_ID):
+    return VendorOptionSpace.objects.create(name=name, enterprise_id=enterprise_id)
 
-    def test_has_option43_data_false_when_no_option_data(self):
-        """Test has_option43_data returns False when no option data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
 
-        client_class = ClientClass(name="test", test_expression="test")
-        mock_manager = MagicMock()
-        mock_manager.filter.return_value.exists.return_value = False
-        with patch.object(ClientClass, "option_data", mock_manager, create=True):
-            assert not client_class.has_option43_data()
+def option(space, name, code, data, delivery_type="option43", **fields):
+    """Option data for a new string option: a sub-option of the vendor space, or a dhcp4 option without one."""
+    definition = OptionDefinition.objects.create(name=name, code=code, option_type="string", vendor_option_space=space)
+    return OptionData.objects.create(
+        distinctive_name=f"{name}-{delivery_type}",
+        definition=definition,
+        vendor_option_space=space,
+        delivery_type=delivery_type,
+        data=data,
+        **fields,
+    )
 
-    def test_has_option43_data_true_when_option43_exists(self):
-        """Test has_option43_data returns True when option43 delivery type exists."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
 
-        client_class = ClientClass(name="test", test_expression="test")
-        mock_manager = MagicMock()
-        mock_manager.filter.return_value.exists.return_value = True
-        with patch.object(ClientClass, "option_data", mock_manager, create=True):
-            assert client_class.has_option43_data()
+@pytest.fixture(params=["queried", "loaded"])
+def phones(request):
+    """A function giving a class with these options, as its own page renders it and as a server's render does.
 
-    def test_get_kea_option_defs_empty_when_no_option43(self):
-        """Test get_kea_option_defs returns empty list when no option43 data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
+    A server loads the options of all its classes at once, and the class then reads
+    what was loaded. Its own page asks the database. Both must render the same.
+    """
 
-        client_class = ClientClass(name="test", test_expression="test")
+    def make(*options, **fields):
+        client_class = ClientClass.objects.create(name="phones", test_expression="option[60].text == 'phone'", **fields)
+        client_class.option_data.add(*options)
+        if request.param == "loaded":
+            client_class.load_option_data()
+        return client_class
 
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=False):
-                with patch.object(client_class, "get_option_definitions", return_value=[]):
-                    result = client_class.get_kea_option_defs()
+    return make
 
-        assert result == []
 
-    def test_get_kea_option_defs_leaves_option43_to_the_class(self):
-        """Test get_kea_option_defs no longer returns the option 43 definition itself."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, OptionDefinition, VendorOptionSpace
+# --- A client class ---------------------------------------------------------------------------------
 
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.name = "MSUCClient"
 
-        client_class = ClientClass(name="test", test_expression="test")
+def test_a_class_without_options_renders_its_name_and_test(phones):
+    assert phones().to_kea_dict() == {"name": "phones", "test": "option[60].text == 'phone'"}
 
-        # Mock OptionDefinition.objects.filter to return empty queryset
-        mock_queryset = MagicMock()
-        mock_queryset.distinct.return_value = []
 
-        # Mock the methods that access option_data
-        with patch.object(client_class, "has_option43_data", return_value=True):
-            with patch.object(client_class, "has_vivso_data", return_value=False):
-                with patch.object(client_class, "get_option43_vendor_spaces", return_value=[vendor_space]):
-                    with patch.object(OptionDefinition.objects, "filter", return_value=mock_queryset):
-                        result = client_class.get_kea_option_defs()
+def test_a_class_renders_its_boot_fields(phones):
+    client_class = phones(next_server="192.0.2.1", server_hostname="boot.example.com", boot_file_name="pxelinux.0")
 
-        assert result == []
+    rendered = client_class.to_kea_dict()
 
-    def test_get_kea_option43_def_encapsulates_the_class_space(self):
-        """Test get_kea_option43_def names the vendor space of the class's option 43 data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
+    assert rendered["next-server"] == "192.0.2.1"
+    assert rendered["server-hostname"] == "boot.example.com"
+    assert rendered["boot-file-name"] == "pxelinux.0"
 
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.name = "MSUCClient"
 
-        client_class = ClientClass(name="test", test_expression="test")
+def test_the_json_of_a_class_is_what_it_renders(phones):
+    client_class = phones(option(vendor_space(), "profile", 1, "desk"))
 
-        with patch.object(client_class, "has_option43_data", return_value=True):
-            with patch.object(client_class, "get_option43_vendor_spaces", return_value=[vendor_space]):
-                result = client_class.get_kea_option43_def()
+    assert json.loads(client_class.to_kea_json()) == client_class.to_kea_dict()
 
-        assert result == {
-            "name": "vendor-encapsulated-options",
-            "code": 43,
-            "type": "empty",
-            "encapsulate": "MSUCClient",
+
+# --- Option 43 ----------------------------------------------------------------------------------------
+
+
+def test_option_43_data_gives_the_class_a_definition_for_its_vendor_space(phones):
+    client_class = phones(option(vendor_space(), "profile", 1, "desk"))
+
+    rendered = client_class.to_kea_dict()
+
+    assert client_class.has_option43_data() is True
+    assert rendered["option-def"] == [
+        {"name": "vendor-encapsulated-options", "code": 43, "type": "empty", "encapsulate": "example-phones"}
+    ]
+    assert rendered["option-data"] == [
+        OPTION_43,
+        {"name": "profile", "space": "example-phones", "code": 1, "data": "desk"},
+    ]
+
+
+def test_keas_own_option_43_space_needs_no_definition(phones):
+    space = vendor_space(name=ClientClass.BUILTIN_OPTION43_SPACE, enterprise_id=None)
+    client_class = phones(option(space, "profile", 1, "desk"))
+
+    rendered = client_class.to_kea_dict()
+
+    assert "option-def" not in rendered
+    assert rendered["option-data"][0] == OPTION_43
+
+
+def test_a_class_without_option_43_data_has_no_definition(phones):
+    client_class = phones(option(None, "site-option", 224, "desk", delivery_type="standard"))
+
+    rendered = client_class.to_kea_dict()
+
+    assert client_class.has_option43_data() is False
+    assert "option-def" not in rendered
+    assert rendered["option-data"] == [{"name": "site-option", "space": "dhcp4", "code": 224, "data": "desk"}]
+
+
+def test_the_sub_option_definitions_are_for_the_server_to_render(phones):
+    """Kea takes one definition inside a class, option 43's own. The sub-options' go in Dhcp4.option-def."""
+    client_class = phones(option(vendor_space(), "profile", 1, "desk"))
+
+    assert client_class.get_kea_option_defs() == [
+        {"name": "profile", "code": 1, "type": "string", "space": "example-phones"}
+    ]
+
+
+def test_a_class_without_vendor_options_gives_the_server_no_definitions(phones):
+    client_class = phones(option(None, "site-option", 224, "desk", delivery_type="standard"))
+
+    assert client_class.get_kea_option_defs() == []
+
+
+# --- The data of an option ----------------------------------------------------------------------------
+
+
+def test_hex_data_is_rendered_as_it_is_with_csv_format_off(phones):
+    client_class = phones(option(vendor_space(), "server-url", 1, "68:74:74:70:73", csv_format=False))
+
+    assert client_class.to_kea_dict()["option-data"][1] == {
+        "name": "server-url",
+        "space": "example-phones",
+        "code": 1,
+        "data": "68:74:74:70:73",
+        "csv-format": False,
+    }
+
+
+def test_the_preview_shows_hex_data_as_text(phones):
+    client_class = phones(option(vendor_space(), "server-url", 1, "68:74:74:70:73", csv_format=False))
+
+    assert client_class.to_kea_dict(ascii_format=True)["option-data"][1]["data"] == "https"
+
+
+def test_csv_data_is_the_same_in_the_preview_and_has_no_csv_format_key(phones):
+    client_class = phones(option(vendor_space(), "server-url", 1, "https"))
+
+    for rendered in (client_class.to_kea_dict(), client_class.to_kea_dict(ascii_format=True)):
+        assert rendered["option-data"][1] == {
+            "name": "server-url",
+            "space": "example-phones",
+            "code": 1,
+            "data": "https",
         }
 
-    def test_get_kea_option43_def_none_for_builtin_space(self):
-        """Test get_kea_option43_def adds nothing when KEA's own definition covers the space."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
 
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.name = "vendor-encapsulated-options-space"
-
-        client_class = ClientClass(name="test", test_expression="test")
+def test_an_option_always_sent_says_so(phones):
+    client_class = phones(option(vendor_space(), "profile", 1, "desk", always_send=True))
 
-        with patch.object(client_class, "has_option43_data", return_value=True):
-            with patch.object(client_class, "get_option43_vendor_spaces", return_value=[vendor_space]):
-                assert client_class.get_kea_option43_def() is None
+    assert client_class.to_kea_dict()["option-data"][1]["always-send"] is True
 
-    def test_get_kea_option43_def_none_without_option43(self):
-        """Test get_kea_option43_def returns None when the class has no option 43 data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
 
-        client_class = ClientClass(name="test", test_expression="test")
+def test_options_are_rendered_in_the_order_of_their_codes(phones):
+    """Not in the order of their names, which is how option data is listed."""
+    space = vendor_space()
+    client_class = phones(
+        option(space, "alpha", 3, "c"), option(space, "bravo", 1, "a"), option(space, "charlie", 2, "b")
+    )
 
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            assert client_class.get_kea_option43_def() is None
-
-    def test_to_kea_dict_basic_structure(self):
-        """Test to_kea_dict returns correct basic structure."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
-
-        with patch.object(client_class, "get_kea_option43_def", return_value=None):
-            with patch.object(client_class, "get_kea_option_data", return_value=[]):
-                result = client_class.to_kea_dict()
-
-        assert result["name"] == "MS-UC-Client"
-        assert result["test"] == "option[60].hex == 'MS-UC-Client'"
-        assert "option-def" not in result
-        assert "option-data" not in result
-
-    def test_to_kea_dict_includes_option43_def(self):
-        """Test to_kea_dict carries the class's own option 43 definition."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        option43_def = {
-            "name": "vendor-encapsulated-options",
-            "code": 43,
-            "type": "empty",
-            "encapsulate": "MSUCClient",
-        }
-
-        client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
-
-        with patch.object(client_class, "get_kea_option43_def", return_value=option43_def):
-            with patch.object(client_class, "get_kea_option_data", return_value=[]):
-                result = client_class.to_kea_dict()
-
-        assert result["option-def"] == [option43_def]
-
-    def test_to_kea_dict_includes_option_data(self):
-        """Test to_kea_dict includes option-data when present."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        option_data = [{"name": "vendor-encapsulated-options", "code": 43}]
-
-        client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
-
-        with patch.object(client_class, "get_kea_option43_def", return_value=None):
-            with patch.object(client_class, "get_kea_option_data", return_value=option_data):
-                result = client_class.to_kea_dict()
-
-        assert "option-data" in result
-        assert result["option-data"] == option_data
-
-    def test_to_kea_dict_includes_pxe_fields(self):
-        """Test to_kea_dict includes PXE boot fields when set."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        client_class = ClientClass(
-            name="PXE-Client",
-            test_expression="option[60].hex == 'PXEClient'",
-            next_server="192.168.1.1",
-            server_hostname="pxeserver",
-            boot_file_name="pxelinux.0",
-        )
-
-        with patch.object(client_class, "get_kea_option43_def", return_value=None):
-            with patch.object(client_class, "get_kea_option_data", return_value=[]):
-                result = client_class.to_kea_dict()
-
-        assert result["next-server"] == "192.168.1.1"
-        assert result["server-hostname"] == "pxeserver"
-        assert result["boot-file-name"] == "pxelinux.0"
-
-    def test_get_kea_option_data_hex_format(self):
-        """Test get_kea_option_data returns hex format with csv-format=false."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, OptionData
-
-        opt = MagicMock(spec=OptionData)
-        opt.name = "UCIdentifier"
-        opt.code = 1
-        opt.data = "68:74:74:70:73"
-        opt.ascii_data = "https"
-        opt.delivery_type = "option43"
-        opt.vendor_option_space = MagicMock()
-        opt.vendor_option_space.name = "MSUCClient"
-        opt.always_send = False
-        opt.csv_format = False
-        opt.kea_data.return_value = "68:74:74:70:73"
-
-        client_class = ClientClass(name="test", test_expression="test")
-
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=False):
-                with patch.object(client_class, "get_option_data_sorted", return_value=[opt]):
-                    result = client_class.get_kea_option_data(ascii_format=False)
-
-        assert len(result) == 1
-        assert result[0]["data"] == "68:74:74:70:73"
-        assert not result[0]["csv-format"]
-
-    def test_get_kea_option_data_ascii_format(self):
-        """The ASCII preview shows CSV data as Kea gets it, without csv-format."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, OptionData
-
-        opt = MagicMock(spec=OptionData)
-        opt.name = "UCIdentifier"
-        opt.code = 1
-        opt.data = "https"
-        opt.ascii_data = "https"
-        opt.delivery_type = "option43"
-        opt.vendor_option_space = MagicMock()
-        opt.vendor_option_space.name = "MSUCClient"
-        opt.always_send = False
-        opt.csv_format = True
-        opt.kea_data.return_value = "https"
-
-        client_class = ClientClass(name="test", test_expression="test")
-
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=False):
-                with patch.object(client_class, "get_option_data_sorted", return_value=[opt]):
-                    result = client_class.get_kea_option_data(ascii_format=True)
-
-        assert len(result) == 1
-        assert result[0]["data"] == "https"
-        assert "csv-format" not in result[0]  # csv-format=true is KEA default, not included
-
-    def test_get_kea_option_data_prepends_vendor_encapsulated_options(self):
-        """Test get_kea_option_data prepends vendor-encapsulated-options when has option43."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        client_class = ClientClass(name="test", test_expression="test")
-
-        with patch.object(client_class, "has_option43_data", return_value=True):
-            with patch.object(client_class, "has_vivso_data", return_value=False):
-                with patch.object(client_class, "get_option_data_sorted", return_value=[]):
-                    result = client_class.get_kea_option_data()
-
-        assert len(result) == 1
-        assert result[0]["name"] == "vendor-encapsulated-options"
-        assert result[0]["code"] == 43
-
-    def test_has_vivso_data_false_when_no_vivso_option_data(self):
-        """Test has_vivso_data returns False when no vivso delivery type option data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        client_class = ClientClass(name="test", test_expression="test")
-        with patch.object(ClientClass, "option_data", create=True):
-            mock_manager = MagicMock()
-            mock_manager.filter.return_value.exists.return_value = False
-            type(client_class).option_data = mock_manager
-
-            assert not client_class.has_vivso_data()
-
-    def test_has_vivso_data_true_when_vivso_exists(self):
-        """Test has_vivso_data returns True when vivso delivery type exists."""
-        from netbox_dhcp_kea_plugin.models import ClientClass
-
-        client_class = ClientClass(name="test", test_expression="test")
-        with patch.object(ClientClass, "option_data", create=True):
-            mock_manager = MagicMock()
-            mock_manager.filter.return_value.exists.return_value = True
-            type(client_class).option_data = mock_manager
-
-            assert client_class.has_vivso_data()
-
-    def test_get_kea_option_data_includes_vivso_suboptions(self):
-        """Test get_kea_option_data includes vivso-suboptions when has vivso data."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
-
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.enterprise_id = 171
-
-        client_class = ClientClass(name="test", test_expression="test")
-
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=True):
-                with patch.object(client_class, "get_vivso_vendor_spaces", return_value=[vendor_space]):
-                    with patch.object(client_class, "get_option_data_sorted", return_value=[]):
-                        result = client_class.get_kea_option_data()
-
-        assert len(result) == 1
-        assert result[0]["name"] == "vivso-suboptions"
-        assert result[0]["data"] == "171"
+    assert [entry["name"] for entry in client_class.to_kea_dict()["option-data"][1:]] == ["bravo", "charlie", "alpha"]
 
-    def test_get_kea_option_data_includes_multiple_vivso_suboptions(self):
-        """Test get_kea_option_data includes multiple vivso-suboptions for different enterprise IDs."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
 
-        vendor_space1 = MagicMock(spec=VendorOptionSpace)
-        vendor_space1.enterprise_id = 171
+# --- Option 125 (VIVSO) -------------------------------------------------------------------------------
 
-        vendor_space2 = MagicMock(spec=VendorOptionSpace)
-        vendor_space2.enterprise_id = 9
 
-        client_class = ClientClass(name="test", test_expression="test")
+def test_vivso_data_names_the_enterprise_and_its_space(phones):
+    client_class = phones(option(vendor_space(), "config-url", 1, "http://192.0.2.1/config", delivery_type="vivso"))
 
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=True):
-                with patch.object(client_class, "get_vivso_vendor_spaces", return_value=[vendor_space1, vendor_space2]):
-                    with patch.object(client_class, "get_option_data_sorted", return_value=[]):
-                        result = client_class.get_kea_option_data()
+    assert client_class.has_vivso_data() is True
+    assert client_class.has_option43_data() is False
+    assert client_class.to_kea_dict()["option-data"] == [
+        {"name": "vivso-suboptions", "data": str(ENTERPRISE_ID)},
+        {"name": "config-url", "space": f"vendor-{ENTERPRISE_ID}", "code": 1, "data": "http://192.0.2.1/config"},
+    ]
 
-        assert len(result) == 2
-        assert result[0]["name"] == "vivso-suboptions"
-        assert result[0]["data"] == "171"
-        assert result[1]["name"] == "vivso-suboptions"
-        assert result[1]["data"] == "9"
 
-    def test_get_kea_option_data_skips_vivso_without_enterprise_id(self):
-        """Test get_kea_option_data skips vivso-suboptions when vendor space has no enterprise ID."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, VendorOptionSpace
+def test_vivso_data_of_two_enterprises_names_both(phones):
+    client_class = phones(
+        option(vendor_space("example-phones", 171), "config-url", 1, "a", delivery_type="vivso"),
+        option(vendor_space("example-cameras", 9), "stream-url", 1, "b", delivery_type="vivso"),
+    )
 
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.enterprise_id = None
+    enterprises = [
+        entry["data"] for entry in client_class.to_kea_dict()["option-data"] if entry["name"] == "vivso-suboptions"
+    ]
 
-        client_class = ClientClass(name="test", test_expression="test")
+    assert enterprises == ["9", "171"]
 
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=True):
-                with patch.object(client_class, "get_vivso_vendor_spaces", return_value=[vendor_space]):
-                    with patch.object(client_class, "get_option_data_sorted", return_value=[]):
-                        result = client_class.get_kea_option_data()
 
-        assert len(result) == 0
+def test_a_vendor_space_without_an_enterprise_id_names_none(phones):
+    """The form refuses VIVSO delivery in such a space. A row saved otherwise gets no vivso-suboptions entry."""
+    space = vendor_space(enterprise_id=None)
+    client_class = phones(option(space, "config-url", 1, "a", delivery_type="vivso"))
 
-    def test_get_kea_option_data_vivso_option_uses_vendor_space(self):
-        """Test get_kea_option_data sets correct space for vivso delivery type options."""
-        from netbox_dhcp_kea_plugin.models import ClientClass, OptionData, VendorOptionSpace
+    names = [entry["name"] for entry in client_class.to_kea_dict()["option-data"]]
 
-        vendor_space = MagicMock(spec=VendorOptionSpace)
-        vendor_space.enterprise_id = 171
-        vendor_space.name = "polycom-options"
+    assert "vivso-suboptions" not in names
 
-        opt = MagicMock(spec=OptionData)
-        opt.name = "PolycomConfig"
-        opt.code = 1
-        opt.data = "http://server/config"
-        opt.ascii_data = "http://server/config"
-        opt.delivery_type = "vivso"
-        opt.vendor_option_space = vendor_space
-        opt.always_send = False
 
-        client_class = ClientClass(name="test", test_expression="test")
+def test_a_class_without_vivso_data_says_so(phones):
+    client_class = phones(option(vendor_space(), "profile", 1, "desk"))
 
-        with patch.object(client_class, "has_option43_data", return_value=False):
-            with patch.object(client_class, "has_vivso_data", return_value=True):
-                with patch.object(client_class, "get_vivso_vendor_spaces", return_value=[vendor_space]):
-                    with patch.object(client_class, "get_option_data_sorted", return_value=[opt]):
-                        result = client_class.get_kea_option_data(ascii_format=False)
+    assert client_class.has_vivso_data() is False
 
-        # First entry is vivso-suboptions
-        assert result[0]["name"] == "vivso-suboptions"
-        assert result[0]["data"] == "171"
 
-        # Second entry is the actual option with vendor-<enterprise_id> space
-        assert result[1]["name"] == "PolycomConfig"
-        assert result[1]["space"] == "vendor-171"
-        assert result[1]["code"] == 1
+# --- The reservations a subnet derives from devices and VMs ---------------------------------------------
 
-    def test_to_kea_json_returns_valid_json(self):
-        """Test to_kea_json returns valid JSON string."""
-        import json
 
-        from netbox_dhcp_kea_plugin.models import ClientClass
+@pytest.fixture
+def subnet(subnet_factory, prefix_factory):
+    created = subnet_factory(prefix=prefix_factory("10.20.0.0/24"))
+    return Subnet.objects.get(pk=created.pk)
 
-        client_class = ClientClass(name="MS-UC-Client", test_expression="option[60].hex == 'MS-UC-Client'")
 
-        with patch.object(client_class, "get_kea_option43_def", return_value=None):
-            with patch.object(client_class, "get_kea_option_data", return_value=[]):
-                result = client_class.to_kea_json()
+def test_a_subnet_without_hosts_has_no_reservations(subnet):
+    assert subnet.get_reservations() == []
+    assert "reservations" not in subnet.to_kea_dict()
 
-        # Should not raise
-        parsed = json.loads(result)
-        assert parsed["name"] == "MS-UC-Client"
 
+def test_a_subnet_not_saved_yet_has_no_reservations(dhcp_server, prefix_factory):
+    unsaved = Subnet(prefix=prefix_factory("10.21.0.0/24"), server=dhcp_server)
 
-class TestDHCPServerKeaOutput:
-    """Test DHCPServer KEA configuration output methods."""
+    assert unsaved.get_reservations() == []
 
 
-class TestSubnetReservations:
-    """Test Subnet reservation methods."""
+def test_an_address_assigned_to_nothing_is_no_reservation(subnet, hosts):
+    hosts.address("10.20.0.10/24")
 
-    def test_get_reservations_returns_empty_list_when_no_ips(self):
-        """Test get_reservations returns empty list when prefix has no child IPs."""
-        from unittest.mock import MagicMock, PropertyMock, patch
+    assert subnet.get_reservations() == []
 
-        from netbox_dhcp_kea_plugin.models import Subnet
 
-        config = Subnet()
-        mock_prefix = MagicMock()
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = []
+def test_an_address_that_is_neither_primary_nor_out_of_band_is_no_reservation(subnet, hosts):
+    hosts.device("switch", "10.20.0.10/24", primary=False)
+    hosts.vm("vm", "10.20.0.11/24", primary=False)
 
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            result = config.get_reservations()
+    assert subnet.get_reservations() == []
 
-        assert result == []
 
-    def test_get_reservations_skips_ips_without_assigned_object(self):
-        """Test get_reservations skips IPs without assigned_object_type."""
-        from unittest.mock import MagicMock, PropertyMock, patch
+def test_a_primary_address_is_reserved_for_the_interfaces_mac(subnet, hosts):
+    mac = hosts.device("switch", "10.20.0.10/24")
 
-        from netbox_dhcp_kea_plugin.models import Subnet
+    [(reservation, metadata)] = subnet.get_reservations()
 
-        config = Subnet()
-        mock_prefix = MagicMock()
+    assert reservation == {"ip-address": "10.20.0.10", "hw-address": mac, "hostname": "switch"}
+    assert metadata["is_primary"] is True
+    assert metadata["is_oob"] is False
+    assert metadata["has_hw_address"] is True
+    assert subnet.to_kea_dict()["reservations"] == [reservation]
 
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = None
-        mock_ip.assigned_object_type_id = None
 
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
+def test_a_vms_primary_address_is_reserved_too(subnet, hosts):
+    mac = hosts.vm("vm", "10.20.0.11/24")
 
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            result = config.get_reservations()
+    assert subnet.get_kea_reservations() == [{"ip-address": "10.20.0.11", "hw-address": mac, "hostname": "vm"}]
 
-        assert result == []
 
-    def test_get_reservations_skips_non_primary_non_oob_ips(self):
-        """Test get_reservations skips IPs that are not primary or OOB."""
-        from unittest.mock import MagicMock, PropertyMock, patch
+def test_an_out_of_band_address_is_named_after_the_device_and_its_interface(subnet, hosts):
+    hosts.device("router", "10.20.0.5/24", oob=True, interface="mgmt0/1.5 a")
 
-        from netbox_dhcp_kea_plugin.models import Subnet
+    [(reservation, metadata)] = subnet.get_reservations()
 
-        config = Subnet()
-        mock_prefix = MagicMock()
+    assert reservation["hostname"] == "router_mgmt0-1-5a"
+    assert metadata["is_oob"] is True
+    assert metadata["is_primary"] is False
 
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999  # Not FHRP
-        mock_ip.is_primary_ip = False
-        mock_ip.is_oob_ip = False
 
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
+def test_the_dns_name_of_an_address_gives_the_host_name(subnet, hosts):
+    hosts.device("a-long-device-name", "10.20.0.20/24", dns_name="short.subdomain.example.com")
 
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            result = config.get_reservations()
+    assert subnet.get_kea_reservations()[0]["hostname"] == "short"
 
-        assert result == []
 
-    def test_get_reservations_includes_primary_ip(self):
-        """Test get_reservations includes IPs marked as primary."""
-        from unittest.mock import MagicMock, PropertyMock, patch
+def test_a_host_without_a_mac_address_is_listed_and_not_rendered(subnet, hosts):
+    """Kea needs a hardware address for a reservation. The subnet's page lists the host, marked as lacking one."""
+    mac = hosts.device("with-mac", "10.20.0.30/24")
+    hosts.device("without-mac", "10.20.0.31/24", mac=None)
 
-        from django.contrib.contenttypes.models import ContentType
+    listed = subnet.get_reservations()
 
-        from netbox_dhcp_kea_plugin.models import Subnet
+    assert [metadata["has_hw_address"] for _reservation, metadata in listed] == [True, False]
+    assert listed[1][0] == {"ip-address": "10.20.0.31", "hostname": "without-mac"}
+    assert subnet.get_kea_reservations() == [{"ip-address": "10.20.0.30", "hw-address": mac, "hostname": "with-mac"}]
 
-        config = Subnet()
-        mock_prefix = MagicMock()
 
-        mock_interface = MagicMock()
-        mock_interface.name = "eth0"
-        mock_primary_mac = MagicMock()
-        mock_primary_mac.mac_address = "aa:bb:cc:dd:ee:ff"
-        mock_interface.primary_mac_address = mock_primary_mac
-        mock_interface.mac_address = None  # Fallback should not be used
+def test_reservations_are_in_the_order_of_their_addresses(subnet, hosts):
+    hosts.device("third", "10.20.0.200/24")
+    hosts.device("first", "10.20.0.9/24")
+    hosts.vm("second", "10.20.0.10/24")
 
-        mock_device = MagicMock()
-        mock_device.name = "test-device"
-        mock_interface.parent_object = mock_device
-
-        mock_ip_address = MagicMock()
-        mock_ip_address.ip = "192.168.1.10"
-
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999  # Not FHRP
-        mock_ip.is_primary_ip = True
-        mock_ip.is_oob_ip = False
-        mock_ip.assigned_object = mock_interface
-        mock_ip.address = mock_ip_address
-        mock_ip.dns_name = ""
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-                result = config.get_reservations()
-
-        assert len(result) == 1
-        kea_res, metadata = result[0]
-        assert kea_res["ip-address"] == "192.168.1.10"
-        assert kea_res["hw-address"] == "aa:bb:cc:dd:ee:ff"
-        assert kea_res["hostname"] == "test-device"
-        assert metadata["is_primary"] is True
-        assert metadata["has_hw_address"] is True
-
-    def test_get_reservations_includes_oob_ip_with_interface_name(self):
-        """Test get_reservations includes OOB IPs with interface name in hostname."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        mock_prefix = MagicMock()
-
-        mock_interface = MagicMock()
-        mock_interface.name = "mgmt0/1"
-        mock_primary_mac = MagicMock()
-        mock_primary_mac.mac_address = "11:22:33:44:55:66"
-        mock_interface.primary_mac_address = mock_primary_mac
-        mock_interface.mac_address = None  # Fallback should not be used
-
-        mock_device = MagicMock()
-        mock_device.name = "oob-device"
-        mock_interface.parent_object = mock_device
-
-        mock_ip_address = MagicMock()
-        mock_ip_address.ip = "10.0.0.5"
-
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999  # Not FHRP
-        mock_ip.is_primary_ip = False
-        mock_ip.is_oob_ip = True
-        mock_ip.assigned_object = mock_interface
-        mock_ip.address = mock_ip_address
-        mock_ip.dns_name = ""
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-                result = config.get_reservations()
-
-        assert len(result) == 1
-        kea_res, metadata = result[0]
-        assert kea_res["ip-address"] == "10.0.0.5"
-        assert kea_res["hostname"] == "oob-device_mgmt0-1"
-        assert metadata["is_oob"] is True
-        assert metadata["has_hw_address"] is True
-
-    def test_get_reservations_uses_dns_name_for_hostname(self):
-        """Test get_reservations uses first part of dns_name for hostname."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        mock_prefix = MagicMock()
-
-        mock_interface = MagicMock()
-        mock_interface.name = "eth0"
-        mock_primary_mac = MagicMock()
-        mock_primary_mac.mac_address = "aa:bb:cc:dd:ee:ff"
-        mock_interface.primary_mac_address = mock_primary_mac
-        mock_interface.mac_address = None  # Fallback should not be used
-
-        mock_device = MagicMock()
-        mock_device.name = "long-device-name"
-        mock_interface.parent_object = mock_device
-
-        mock_ip_address = MagicMock()
-        mock_ip_address.ip = "192.168.1.20"
-
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999
-        mock_ip.is_primary_ip = True
-        mock_ip.is_oob_ip = False
-        mock_ip.assigned_object = mock_interface
-        mock_ip.address = mock_ip_address
-        mock_ip.dns_name = "short.subdomain.example.com"
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-                result = config.get_reservations()
-
-        assert len(result) == 1
-        kea_res, _ = result[0]
-        assert kea_res["hostname"] == "short"
-
-    def test_get_kea_reservations_returns_only_kea_dicts(self):
-        """Test get_kea_reservations returns only KEA dicts without metadata."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        mock_prefix = MagicMock()
-
-        mock_interface = MagicMock()
-        mock_interface.name = "eth0"
-        mock_primary_mac = MagicMock()
-        mock_primary_mac.mac_address = "aa:bb:cc:dd:ee:ff"
-        mock_interface.primary_mac_address = mock_primary_mac
-        mock_interface.mac_address = None  # Fallback should not be used
-
-        mock_device = MagicMock()
-        mock_device.name = "test-device"
-        mock_interface.parent_object = mock_device
-
-        mock_ip_address = MagicMock()
-        mock_ip_address.ip = "192.168.1.30"
-
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999
-        mock_ip.is_primary_ip = True
-        mock_ip.is_oob_ip = False
-        mock_ip.assigned_object = mock_interface
-        mock_ip.address = mock_ip_address
-        mock_ip.dns_name = ""
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-                result = config.get_kea_reservations()
-
-        assert len(result) == 1
-        assert isinstance(result[0], dict)
-        assert "ip-address" in result[0]
-        assert "hw-address" in result[0]
-        # Should not contain metadata
-        assert "is_primary" not in result[0]
-
-    def test_to_kea_dict_includes_reservations(self):
-        """Test to_kea_dict includes reservations in output."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        config.valid_lifetime = 3600
-        config.max_lifetime = 7200
-
-        mock_prefix = MagicMock()
-        mock_prefix.prefix = MagicMock()
-        mock_prefix.prefix.__str__ = MagicMock(return_value="192.168.1.0/24")
-        mock_prefix.prefix.version = 4
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            # Mock get_pools to return empty
-            with patch.object(config, "get_pools", return_value=[]):
-                # Mock option_data to return empty queryset
-                mock_option_data = MagicMock()
-                mock_option_data.all.return_value = []
-                with patch.object(Subnet, "option_data", new_callable=PropertyMock) as mock_opt:
-                    mock_opt.return_value = mock_option_data
-                    # Mock evaluate_additional_classes to return empty queryset
-                    mock_eval_classes = MagicMock()
-                    mock_eval_classes.all.return_value = []
-                    with patch.object(Subnet, "evaluate_additional_classes", new_callable=PropertyMock) as mock_ec:
-                        mock_ec.return_value = mock_eval_classes
-                        # Mock client_class to return None
-                        with patch.object(Subnet, "client_class", new_callable=PropertyMock) as mock_cc:
-                            mock_cc.return_value = None
-                            # Ensure client_class_id is None so the FK check doesn't fire
-                            config.client_class_id = None
-                            # Mock get_router_ip to return None
-                            with patch.object(config, "get_router_ip", return_value=None):
-                                # Mock get_kea_reservations to return reservations
-                                mock_reservations = [
-                                    {
-                                        "ip-address": "192.168.1.10",
-                                        "hw-address": "aa:bb:cc:dd:ee:ff",
-                                        "hostname": "host1",
-                                    },
-                                    {
-                                        "ip-address": "192.168.1.20",
-                                        "hw-address": "11:22:33:44:55:66",
-                                        "hostname": "host2",
-                                    },
-                                ]
-                                with patch.object(config, "get_kea_reservations", return_value=mock_reservations):
-                                    with patch.object(
-                                        Subnet,
-                                        "effective_reservations_global",
-                                        new_callable=PropertyMock,
-                                        return_value=False,
-                                    ):
-                                        result = config.to_kea_dict()
-
-        assert "reservations" in result
-        assert len(result["reservations"]) == 2
-        assert result["reservations"][0]["ip-address"] == "192.168.1.10"
-        assert result["reservations"][1]["hostname"] == "host2"
-
-    def test_to_kea_dict_omits_reservations_when_empty(self):
-        """Test to_kea_dict omits reservations key when no reservations exist."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        config.valid_lifetime = 3600
-        config.max_lifetime = 7200
-
-        mock_prefix = MagicMock()
-        mock_prefix.prefix = MagicMock()
-        mock_prefix.prefix.__str__ = MagicMock(return_value="192.168.1.0/24")
-        mock_prefix.prefix.version = 4
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch.object(config, "get_pools", return_value=[]):
-                mock_option_data = MagicMock()
-                mock_option_data.all.return_value = []
-                with patch.object(Subnet, "option_data", new_callable=PropertyMock) as mock_opt:
-                    mock_opt.return_value = mock_option_data
-                    mock_eval_classes = MagicMock()
-                    mock_eval_classes.all.return_value = []
-                    with patch.object(Subnet, "evaluate_additional_classes", new_callable=PropertyMock) as mock_ec:
-                        mock_ec.return_value = mock_eval_classes
-                        with patch.object(Subnet, "client_class", new_callable=PropertyMock) as mock_cc:
-                            mock_cc.return_value = None
-                            config.client_class_id = None
-                            with patch.object(config, "get_router_ip", return_value=None):
-                                with patch.object(config, "get_kea_reservations", return_value=[]):
-                                    with patch.object(
-                                        Subnet,
-                                        "effective_reservations_global",
-                                        new_callable=PropertyMock,
-                                        return_value=False,
-                                    ):
-                                        result = config.to_kea_dict()
-
-        assert "reservations" not in result
-
-    def test_get_reservations_includes_ip_without_mac(self):
-        """Test get_reservations includes IPs without MAC address but marks them."""
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        mock_prefix = MagicMock()
-
-        mock_interface = MagicMock()
-        mock_interface.name = "eth0"
-        mock_interface.primary_mac_address = None
-        mock_interface.mac_address = None
-
-        mock_device = MagicMock()
-        mock_device.name = "no-mac-device"
-        mock_interface.parent_object = mock_device
-
-        mock_ip_address = MagicMock()
-        mock_ip_address.ip = "192.168.1.50"
-
-        mock_ip = MagicMock()
-        mock_ip.assigned_object_type = MagicMock()
-        mock_ip.assigned_object_type_id = 999
-        mock_ip.is_primary_ip = True
-        mock_ip.is_oob_ip = False
-        mock_ip.assigned_object = mock_interface
-        mock_ip.address = mock_ip_address
-        mock_ip.dns_name = ""
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-                result = config.get_reservations()
-
-        assert len(result) == 1
-        kea_res, metadata = result[0]
-        assert kea_res["ip-address"] == "192.168.1.50"
-        assert "hw-address" not in kea_res
-        assert kea_res["hostname"] == "no-mac-device"
-        assert metadata["has_hw_address"] is False
-
-    def test_get_kea_reservations_excludes_entries_without_hw_address(self):
-        """Test get_kea_reservations filters out reservations without hw-address.
-
-        KEA requires either hw-address or duid for a valid reservation.
-        Entries without either cause kea-dhcp4.service validation to fail.
-        """
-        from unittest.mock import MagicMock, PropertyMock, patch
-
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_dhcp_kea_plugin.models import Subnet
-
-        config = Subnet()
-        mock_prefix = MagicMock()
-
-        # Interface WITH MAC
-        mock_interface_with_mac = MagicMock()
-        mock_interface_with_mac.name = "eth0"
-        mock_primary_mac = MagicMock()
-        mock_primary_mac.mac_address = "aa:bb:cc:dd:ee:ff"
-        mock_interface_with_mac.primary_mac_address = mock_primary_mac
-        mock_interface_with_mac.mac_address = None
-
-        mock_device1 = MagicMock()
-        mock_device1.name = "device-with-mac"
-        mock_interface_with_mac.parent_object = mock_device1
-
-        mock_ip_address1 = MagicMock()
-        mock_ip_address1.ip = "192.168.1.10"
-
-        mock_ip1 = MagicMock()
-        mock_ip1.assigned_object_type = MagicMock()
-        mock_ip1.assigned_object_type_id = 999
-        mock_ip1.is_primary_ip = True
-        mock_ip1.is_oob_ip = False
-        mock_ip1.assigned_object = mock_interface_with_mac
-        mock_ip1.address = mock_ip_address1
-        mock_ip1.dns_name = ""
-
-        # Interface WITHOUT MAC
-        mock_interface_no_mac = MagicMock()
-        mock_interface_no_mac.name = "eth1"
-        mock_interface_no_mac.primary_mac_address = None
-        mock_interface_no_mac.mac_address = None
-
-        mock_device2 = MagicMock()
-        mock_device2.name = "device-no-mac"
-        mock_interface_no_mac.parent_object = mock_device2
-
-        mock_ip_address2 = MagicMock()
-        mock_ip_address2.ip = "192.168.1.20"
-
-        mock_ip2 = MagicMock()
-        mock_ip2.assigned_object_type = MagicMock()
-        mock_ip2.assigned_object_type_id = 999
-        mock_ip2.is_primary_ip = True
-        mock_ip2.is_oob_ip = False
-        mock_ip2.assigned_object = mock_interface_no_mac
-        mock_ip2.address = mock_ip_address2
-        mock_ip2.dns_name = ""
-
-        mock_prefix.get_child_ips.return_value.prefetch_related.return_value = [mock_ip1, mock_ip2]
-
-        with patch.object(Subnet, "prefix", new_callable=PropertyMock) as mock_prefix_prop:
-            mock_prefix_prop.return_value = mock_prefix
-            with patch("netbox_dhcp_kea_plugin.models.subnets.ContentType") as mock_ct:
-                mock_ct.DoesNotExist = ContentType.DoesNotExist
-                mock_ct.objects.get_by_natural_key.side_effect = ContentType.DoesNotExist("Not found")
-
-                # get_reservations should return both
-                all_reservations = config.get_reservations()
-                assert len(all_reservations) == 2
-
-                # get_kea_reservations should only return the one with hw-address
-                kea_reservations = config.get_kea_reservations()
-
-        assert len(kea_reservations) == 1
-        assert kea_reservations[0]["ip-address"] == "192.168.1.10"
-        assert kea_reservations[0]["hw-address"] == "aa:bb:cc:dd:ee:ff"
+    assert [reservation["hostname"] for reservation in subnet.get_kea_reservations()] == ["first", "second", "third"]
 
 
 class TestSubnetLifetimeValidation:

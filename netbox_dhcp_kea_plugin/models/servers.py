@@ -1372,14 +1372,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         Returns:
             DHCPServer: The primary server, or None if not in HA or this is the primary.
         """
-        if not self.ha_relationship:
-            return None
-
-        # Find the primary server in this relationship
-        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
-        if primary_server and primary_server.pk != self.pk:
-            return primary_server
-        return None
+        source = self.config_source()
+        return source if source.pk != self.pk else None
 
     def get_unused_only_in_additional_list_classes(self):
         """Get client classes with only_in_additional_list=True that are not used in any subnet or pool.
@@ -1508,61 +1502,31 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         member renders its own objects (see get_effective_subnet_items()), so it is true
         for every member then: its form keeps those fields and its checks run.
         """
-        if not self.ha_relationship_id or self.ha_role == "primary":
-            return True
-        return not self.ha_relationship.servers.filter(ha_role="primary").exists()
+        return self.ha_role == "primary" or self.config_source().pk == self.pk
+
+    def config_source(self):
+        """The server whose subnets, client classes and global options this one renders.
+
+        In an HA relationship that is its primary, so all members serve the same.
+        Outside HA, and in a relationship that has no primary, it is the server itself.
+        The one place this rule is written: the get_effective_* methods, forms, views
+        and filters all ask here.
+        """
+        if not self.ha_relationship_id:
+            return self
+        return self.ha_relationship.get_primary_server() or self
 
     def get_effective_subnet_items(self):
-        """Get subnets for this server, including from HA primary if applicable.
-
-        In HA mode, all servers serve the same subnets (from primary's config).
-
-        Returns:
-            QuerySet: Subnet instances this server should serve.
-        """
-        if not self.ha_relationship:
-            # Not in HA, return own configs
-            return self.subnet_items.all()
-
-        # In HA, get configs from the primary server
-        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
-        if primary_server:
-            return primary_server.subnet_items.all()
-
-        # Fallback to own configs if no primary found
-        return self.subnet_items.all()
+        """The subnets this server serves: those of its config_source()."""
+        return self.config_source().subnet_items.all()
 
     def get_effective_client_classes(self):
-        """Get client classes for this server, including from HA primary if applicable.
-
-        Returns:
-            QuerySet: ClientClass instances this server should use.
-        """
-        if not self.ha_relationship:
-            return self.client_classes.all()
-
-        # In HA, get from primary
-        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
-        if primary_server:
-            return primary_server.client_classes.all()
-
-        return self.client_classes.all()
+        """The client classes this server uses: those of its config_source()."""
+        return self.config_source().client_classes.all()
 
     def get_effective_option_data(self):
-        """Get global option data for this server, including from HA primary if applicable.
-
-        Returns:
-            QuerySet: OptionData instances this server should use globally.
-        """
-        if not self.ha_relationship:
-            return self.option_data.all()
-
-        # In HA, get from primary
-        primary_server = self.ha_relationship.servers.filter(ha_role="primary").first()
-        if primary_server:
-            return primary_server.option_data.all()
-
-        return self.option_data.all()
+        """The global option data this server uses: that of its config_source()."""
+        return self.config_source().option_data.all()
 
     @staticmethod
     def _unknown_member_problems(classes):
@@ -1792,22 +1756,70 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         out, since Kea refuses the configuration otherwise. ``problems``, a list,
         gets a ConfigProblem for each, and for what else Kea would refuse or not do
         as set: see config_problems().
-        """
-        result = {
-            "Dhcp4": {
-                "interfaces-config": {
-                    "interfaces": ["*"],  # Placeholder - should be configured per deployment
-                },
-                "valid-lifetime": self.valid_lifetime,
-                "max-valid-lifetime": self.max_valid_lifetime,
-                # Global reservation mode defaults (subnets can override per-subnet)
-                "reservations-global": self.reservations_global,
-                "reservations-in-subnet": self.reservations_in_subnet,
-                "reservations-out-of-pool": self.reservations_out_of_pool,
-            }
-        }
 
-        dhcp4 = result["Dhcp4"]
+        The keys are added in the order Kea's own examples have them, and the
+        demo snapshots compare the text, so the order below is part of the output.
+        """
+        dhcp4 = self._kea_server_keys()
+
+        # The effective items, which respect HA configuration
+        subnet_items, client_classes, option_data = self._config_sources()
+        used_options, vendor_spaces = self._options_in_use(subnet_items, client_classes, option_data)
+        # All classes go in the global client-classes list: only-in-additional-list
+        # tells Kea which of them not to evaluate for every packet.
+        used_classes = self._classes_in_use(subnet_items, client_classes)
+
+        global_option_data = [opt.to_kea_dict() for opt in option_data]
+        if global_option_data:
+            dhcp4["option-data"] = global_option_data
+
+        option_defs = self._kea_option_defs(used_options, vendor_spaces, used_classes)
+        if option_defs:
+            dhcp4["option-def"] = option_defs
+
+        if used_classes:
+            dhcp4["client-classes"] = [cc.to_kea_dict() for cc in order_client_classes(used_classes)]
+            if problems is not None:
+                problems.extend(self._unknown_member_problems(used_classes))
+
+        subnets, global_reservations = self._kea_subnets(subnet_items, problems)
+        if subnets:
+            dhcp4["subnet4"] = subnets
+        if global_reservations:
+            dhcp4["reservations"] = global_reservations
+
+        hooks_libraries = self._kea_hooks_libraries()
+        if hooks_libraries:
+            dhcp4["hooks-libraries"] = hooks_libraries
+
+        # DDNS: emit connection block + server-level policy overrides.
+        # Kea resolves the override chain at packet-processing time —
+        # subnet- and pool-level overrides are emitted separately in
+        # Subnet.to_kea_dict() / SubnetPool.apply_to_pool_dict().
+        # With enable_ddns off nothing of it renders, nor does the D2 it would send to.
+        if ddns_enabled():
+            ddns_block = self.effective_ddns_block()
+            if ddns_block is not None:
+                dhcp4["dhcp-ddns"] = ddns_block
+            eff_policy = self.effective_ddns_policy
+            if eff_policy is not None:
+                dhcp4.update(eff_policy.to_kea_overrides())
+
+        return {"Dhcp4": dhcp4}
+
+    def _kea_server_keys(self):
+        """The Dhcp4 keys the server's own fields give: lifetimes, reservation modes, sockets and loggers."""
+        dhcp4 = {
+            "interfaces-config": {
+                "interfaces": ["*"],  # Placeholder - should be configured per deployment
+            },
+            "valid-lifetime": self.valid_lifetime,
+            "max-valid-lifetime": self.max_valid_lifetime,
+            # Global reservation mode defaults (subnets can override per-subnet)
+            "reservations-global": self.reservations_global,
+            "reservations-in-subnet": self.reservations_in_subnet,
+            "reservations-out-of-pool": self.reservations_out_of_pool,
+        }
 
         # Omitted rather than defaulted, so the rendered config does not assert a
         # value the operator never chose.
@@ -1833,135 +1845,98 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         loggers = self.kea_loggers()
         if loggers:
             dhcp4["loggers"] = loggers
+        return dhcp4
 
-        # The effective items, which respect HA configuration
-        effective_subnet_items, effective_client_classes, effective_option_data = self._config_sources()
+    @staticmethod
+    def _options_in_use(subnet_items, client_classes, option_data):
+        """Every option the configuration sets, wherever it is set, and the vendor option spaces they are in.
 
-        # Collect all option data and their definitions from all sources
-        all_option_data = set()
+        On a subnet, on its pools, on a class of either, on a class of the server, or globally.
+        """
+        options = set()
         vendor_spaces = set()
 
-        # From subnet_items (using effective items for HA)
-        for subnet_item in effective_subnet_items:
-            for opt in subnet_item.option_data.all():
-                all_option_data.add(opt)
+        def use(found):
+            for opt in found:
+                options.add(opt)
                 if opt.vendor_option_space:
                     vendor_spaces.add(opt.vendor_option_space)
+
+        for subnet_item in subnet_items:
+            use(subnet_item.option_data.all())
             # Subnet-level client classes (restricting + evaluate-additional)
             for cc in subnet_item.get_all_subnet_client_classes():
-                for opt in cc.option_data.all():
-                    all_option_data.add(opt)
-                    if opt.vendor_option_space:
-                        vendor_spaces.add(opt.vendor_option_space)
-            # From subnet pool-level configurations
-            for opt in subnet_item.get_all_pool_option_data():
-                all_option_data.add(opt)
-                if opt.vendor_option_space:
-                    vendor_spaces.add(opt.vendor_option_space)
+                use(cc.option_data.all())
+            use(subnet_item.get_all_pool_option_data())
             for cc in subnet_item.get_all_pool_client_classes():
-                for opt in cc.option_data.all():
-                    all_option_data.add(opt)
-                    if opt.vendor_option_space:
-                        vendor_spaces.add(opt.vendor_option_space)
+                use(cc.option_data.all())
+        for cc in client_classes:
+            use(cc.option_data.all())
+        use(option_data)
+        return options, vendor_spaces
 
-        # From server-level client classes (using effective classes for HA)
-        for cc in effective_client_classes:
-            for opt in cc.option_data.all():
-                all_option_data.add(opt)
-                if opt.vendor_option_space:
-                    vendor_spaces.add(opt.vendor_option_space)
-
-        # From server-level global option data (using effective options for HA)
-        for opt in effective_option_data:
-            all_option_data.add(opt)
-            if opt.vendor_option_space:
-                vendor_spaces.add(opt.vendor_option_space)
-
-        # Add global option-data if any
-        global_option_data = [opt.to_kea_dict() for opt in effective_option_data]
-        if global_option_data:
-            dhcp4["option-data"] = global_option_data
-
-        # Collect all client-classes from subnets, pools, and server-level (using effective)
-        # All classes are included in global client-classes array
-        # The only-in-additional-list flag tells KEA not to auto-evaluate them globally
-        all_client_classes = set()
-        for subnet_item in effective_subnet_items:
+    @staticmethod
+    def _classes_in_use(subnet_items, client_classes):
+        """Every client class the configuration names: on a subnet, on a pool, or assigned to the server."""
+        classes = set()
+        for subnet_item in subnet_items:
             # Subnet-level: restricting client_class + evaluate_additional_classes
-            for cc in subnet_item.get_all_subnet_client_classes():
-                all_client_classes.add(cc)
-            # Include client classes from pool-level configurations
-            for cc in subnet_item.get_all_pool_client_classes():
-                all_client_classes.add(cc)
-        # Add client classes directly linked to this server (using effective)
-        for cc in effective_client_classes:
-            all_client_classes.add(cc)
+            classes.update(subnet_item.get_all_subnet_client_classes())
+            classes.update(subnet_item.get_all_pool_client_classes())
+        classes.update(client_classes)
+        return classes
 
-        # Collect ALL option definitions needed (vendor + standard custom + client class definitions)
+    @staticmethod
+    def _kea_option_defs(options, vendor_spaces, classes):
+        """The option definitions the configuration needs, one per code and space, in a stable order."""
         option_defs = []
-        seen_definitions = set()  # Track by (code, space) to avoid duplicates
+        seen = set()
+
+        def define(entry):
+            key = (entry.get("code"), entry.get("space"))
+            if key not in seen:
+                seen.add(key)
+                option_defs.append(entry)
 
         # From vendor spaces, their definitions loaded for all of them: a query each otherwise
         vendor_spaces = list(vendor_spaces)
         prefetch_related_objects(vendor_spaces, "option_definitions")
-        for vs in vendor_spaces:
-            for definition in vs.option_definitions.all():
-                def_key = (definition.code, definition.space_name)
-                if def_key not in seen_definitions:
-                    seen_definitions.add(def_key)
-                    option_defs.append(definition.to_kea_dict())
+        for vendor_space in vendor_spaces:
+            for definition in vendor_space.option_definitions.all():
+                define(definition.to_kea_dict())
 
         # From option data that uses custom (non-standard) definitions in dhcp4/dhcp6 space
-        for opt in all_option_data:
-            if opt.definition:
-                definition = opt.definition
-                # Include if it's a custom definition (not standard) and not already added
-                if not definition.is_standard:
-                    def_key = (definition.code, definition.space_name)
-                    if def_key not in seen_definitions:
-                        seen_definitions.add(def_key)
-                        option_defs.append(definition.to_kea_dict())
+        for opt in options:
+            if opt.definition and not opt.definition.is_standard:
+                define(opt.definition.to_kea_dict())
 
         # Options sent in option 125 (VIVSO), wherever they are set: Kea reads them from
         # the space vendor-<enterprise id>, and refuses one it finds no definition for there.
-        for opt in all_option_data:
+        for opt in options:
             vivso_definition = opt.vivso_definition()
             if vivso_definition is not None:
-                def_key = (vivso_definition["code"], vivso_definition["space"])
-                if def_key not in seen_definitions:
-                    seen_definitions.add(def_key)
-                    option_defs.append(vivso_definition)
+                define(vivso_definition)
 
         # From client classes - add their suboption definitions (Option 43 and VIVSO spaces).
         # The option 43 definition itself lives in the class: see ClientClass.get_kea_option43_def().
-        for cc in all_client_classes:
-            for opt_def_dict in cc.get_kea_option_defs():
-                # Track by (code, space) to avoid duplicates
-                def_key = (opt_def_dict.get("code"), opt_def_dict.get("space"))
-                if def_key not in seen_definitions:
-                    seen_definitions.add(def_key)
-                    option_defs.append(opt_def_dict)
+        for cc in classes:
+            for entry in cc.get_kea_option_defs():
+                define(entry)
 
         # The sets above iterate in an order that follows primary keys, so the same
         # objects could render in a different order after an unrelated change.
         # Kea doesn't mind the order of option-def; sorted, the output is stable.
-        if option_defs:
-            dhcp4["option-def"] = sorted(
-                option_defs,
-                key=lambda d: (d.get("space", ""), d.get("code", 0), d.get("name", "")),
-            )
+        return sorted(option_defs, key=lambda d: (d.get("space", ""), d.get("code", 0), d.get("name", "")))
 
-        if all_client_classes:
-            dhcp4["client-classes"] = [cc.to_kea_dict() for cc in order_client_classes(all_client_classes)]
-            if problems is not None:
-                problems.extend(self._unknown_member_problems(all_client_classes))
+    def _kea_subnets(self, subnet_items, problems):
+        """The subnet4 list, and the global reservations of the subnets that have theirs there.
 
-        # Add subnets (subnet4) - using effective subnets for HA
-        # Also collect global reservations from subnets where effective
-        # reservations_global is True (explicit or inherited from server)
+        A subnet's reservations are global when its effective reservations_global
+        is on, set on the subnet or inherited from the server.
+        """
         subnets = []
         global_entries = []
-        for subnet_item in effective_subnet_items:
+        for subnet_item in subnet_items:
             # Only include IPv4 prefixes
             if subnet_item.prefix.prefix.version == 4:
                 subnets.append(subnet_item.to_kea_dict(problems))
@@ -1976,9 +1951,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                     )
                 )
 
-        if subnets:
-            dhcp4["subnet4"] = subnets
-
         # Global reservations have no address, so one MAC address in two subnets is one host twice
         kept, left_out = one_per_mac(global_entries)
         if problems is not None:
@@ -1986,13 +1958,12 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                 duplicate_mac_problem(entry, winner, "the global reservations", self) for entry, winner in left_out
             )
         global_reservations = [{k: v for k, v in kea.items() if k != "ip-address"} for kea, _metadata in kept]
-        if global_reservations:
-            dhcp4["reservations"] = global_reservations
+        return subnets, global_reservations
 
-        # Build hooks-libraries from hook groups assigned to this server
+    def _kea_hooks_libraries(self):
+        """The hooks-libraries list: the server's hook groups, then what its HA relationship needs."""
         hooks_libraries = self.get_hooks_libraries("kea-dhcp4")
 
-        # Add HA hooks-libraries if this server is part of an HA relationship
         ha_config = self.get_ha_config()
         if ha_config:
             # Track libraries already added from hook groups
@@ -2014,21 +1985,4 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
                     "parameters": {"high-availability": [ha_config]},
                 }
             )
-
-        if hooks_libraries:
-            dhcp4["hooks-libraries"] = hooks_libraries
-
-        # DDNS: emit connection block + server-level policy overrides.
-        # Kea resolves the override chain at packet-processing time —
-        # subnet- and pool-level overrides are emitted separately in
-        # Subnet.to_kea_dict() / SubnetPool.apply_to_pool_dict().
-        # With enable_ddns off nothing of it renders, nor does the D2 it would send to.
-        if ddns_enabled():
-            ddns_block = self.effective_ddns_block()
-            if ddns_block is not None:
-                dhcp4["dhcp-ddns"] = ddns_block
-            eff_policy = self.effective_ddns_policy
-            if eff_policy is not None:
-                dhcp4.update(eff_policy.to_kea_overrides())
-
-        return result
+        return hooks_libraries

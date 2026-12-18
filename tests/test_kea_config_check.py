@@ -9,65 +9,24 @@ credentials from files while it parses, so the test writes the files the
 secret-files list names first, as the deployment would, under a temporary
 ``kea_secret_dir``.
 
-Skipped unless Kea is installed. CI installs it from ISC's packages
-(``.github/scripts/install-kea.sh``). Set ``KEA_DHCP4`` and ``KEA_DHCP_DDNS``
-to use other binaries, and ``KEA_CHECK_FLAGS`` to pass extra flags.
+Skipped unless Kea is installed: see ``tests/kea``.
 
 The demo data uses open source hooks only, so every library it names must
 load: a missing one fails the check.
 """
 
-import json
-import os
-import shlex
-import shutil
-import subprocess
 from io import StringIO
 
 import pytest
 from django.conf import settings
 from django.core.management import call_command
 
-KEA_DHCP4 = os.environ.get("KEA_DHCP4") or shutil.which("kea-dhcp4")
-KEA_DHCP_DDNS = os.environ.get("KEA_DHCP_DDNS") or shutil.which("kea-dhcp-ddns")
-KEA_CHECK_FLAGS = shlex.split(os.environ.get("KEA_CHECK_FLAGS", ""))
+from tests.kea import d2_refusal, dhcp4_refusal, write_secret_files
 
 # Where Kea writes the unix socket of the D2 daemons below: its own run directory
 D2_CONTROL_SOCKET = "/var/run/kea/kea-ddns-ctrl-socket"
 
-pytestmark = [
-    pytest.mark.django_db,
-    pytest.mark.skipif(KEA_DHCP4 is None or KEA_DHCP_DDNS is None, reason="Kea is not installed"),
-]
-
-
-def run_kea(binary, flag, config, directory, name):
-    """Write the configuration and check it. Returns Kea's output on failure, else None."""
-    path = directory / name
-    path.write_text(json.dumps(config, indent=2))
-    result = subprocess.run(
-        [binary, *KEA_CHECK_FLAGS, flag, str(path)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    if result.returncode == 0:
-        return None
-    return f"{name}: {binary} {flag} exited {result.returncode}\n{result.stdout}{result.stderr}"
-
-
-# What a file holding an OpenBao reference gets here: base64, so a TSIG key accepts it
-DUMMY_RESOLVED_SECRET = "ZHVtbXktc2VjcmV0LXJlc29sdmVkLWZyb20tb3BlbmJhbw=="
-
-
-def write_secret_files(files):
-    """Write each listed file as the deployment would: the value, or a stand-in for a reference."""
-    from pathlib import Path
-
-    for entry in files:
-        path = Path(entry.path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(DUMMY_RESOLVED_SECRET if entry.by_reference else entry.value)
+pytestmark = [pytest.mark.django_db, pytest.mark.kea]
 
 
 def test_the_demo_data_passes_keas_checks(tmp_path, monkeypatch):
@@ -88,18 +47,18 @@ def test_the_demo_data_passes_keas_checks(tmp_path, monkeypatch):
         config = server.to_kea_dict()
         libraries = [entry["library"] for entry in config["Dhcp4"].get("hooks-libraries", [])]
         assert all("/" not in library for library in libraries), f"{server.name}: {libraries}"
-        failures.append(run_kea(KEA_DHCP4, "-T", config, tmp_path, f"{server.name}-dhcp4.json"))
+        failures.append(dhcp4_refusal(config, tmp_path, f"{server.name}-dhcp4.json"))
 
         d2 = server.d2_kea_dict()
         if d2 is not None:
             d2_checked += 1
-            failures.append(run_kea(KEA_DHCP_DDNS, "-t", d2, tmp_path, f"{server.name}-dhcp-ddns.json"))
+            failures.append(d2_refusal(d2, tmp_path, f"{server.name}-dhcp-ddns.json"))
 
     for daemon in D2Daemon.objects.exclude(listener_mode=D2Daemon.LISTENER_MODE_LOCAL):
         d2_checked += 1
         write_secret_files(daemon.secret_files())
         config = daemon.to_kea_dict()
-        failures.append(run_kea(KEA_DHCP_DDNS, "-t", config, tmp_path, f"{daemon.name}-dhcp-ddns.json"))
+        failures.append(d2_refusal(config, tmp_path, f"{daemon.name}-dhcp-ddns.json"))
 
     assert d2_checked, "the demo data rendered no D2 configuration"
     failures = [failure for failure in failures if failure]

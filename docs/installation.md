@@ -61,7 +61,7 @@ python manage.py migrate
 
 ## Index existing objects for search
 
-NetBox's global search finds the plugin's DHCP servers, HA relationships, client classes, option data and the other named objects. NetBox indexes an object when it is saved, so objects that were saved before the plugin had search indexes need one reindex after an upgrade:
+NetBox's global search finds the plugin's DHCP servers, HA relationships, client classes, option data and the other named objects. A subnet is found by its prefix or an address in it, a pool by either end of its range, and a DDNS domain by its zone. NetBox indexes an object when it is saved, so objects that were saved before the plugin had search indexes need one reindex after an upgrade:
 
 ```bash
 python manage.py reindex netbox_dhcp_kea_plugin
