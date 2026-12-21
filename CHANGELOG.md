@@ -14,7 +14,7 @@ The plugin opened its transactions on NetBox's main database, while in a branch 
 A server was linked to the Service its template creates after its change log entry had been written, so no entry showed the link. NetBox Branching merges a server by that entry, so a server created in a branch reached main without its Service, until it was saved again or `repair_dhcp_services` ran. The Service is now found or created first, and the server's own entry holds the link.
 
 ### Added — a NetBox Branching page, and the tests run with NetBox Branching
-The documentation has a *NetBox Branching* page: what follows a branch, how stored secrets behave, and that existing branches need migrating after an upgrade that brings migrations. The test settings enable netbox-branching 1.2, so CI runs every test with it, and `tests/test_branching.py` makes real branches, merges and syncs them. To run the tests, install it next to netbox-plugin-dns, as CONTRIBUTING.md says.
+The documentation has a *NetBox Branching* page: what follows a branch, how stored secrets behave, and that existing branches need migrating after an upgrade that brings migrations. CI runs every test twice: without NetBox Branching on Kea 3.0, and with netbox-branching 1.2 on Kea 3.2, where it used to run only the tests that check configurations with Kea. `tests/test_branching.py` makes real branches, merges and syncs them, and checks that the plugin never imports NetBox Branching when it is not installed. The test settings enable it unless `NETBOX_BRANCHING=off`, so install it next to netbox-plugin-dns to run the tests, as CONTRIBUTING.md says.
 
 ## 1.0.2 (2026-12-18)
 

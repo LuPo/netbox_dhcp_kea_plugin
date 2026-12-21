@@ -12,34 +12,39 @@ containers in ``.github/workflows/tests.yaml``.
 
 import os
 
-from netbox_branching.utilities import DynamicSchemaDict
-
 
 def _env(name, default):
     return os.environ.get(name, default)
 
 
+# NetBox Branching is enabled unless NETBOX_BRANCHING=off. CI runs the suite
+# both ways, since most NetBox installations run without it.
+_branching = _env("NETBOX_BRANCHING", "on") != "off"
+
+
 ALLOWED_HOSTS = ["*"]
 
-# As NetBox Branching asks: a branch gets a connection of its own, to its
-# schema, and the router sends a branch's reads and writes there.
-DATABASES = DynamicSchemaDict(
-    {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": _env("NETBOX_DB_NAME", "netbox"),
-            "USER": _env("NETBOX_DB_USER", "netbox"),
-            "PASSWORD": _env("NETBOX_DB_PASSWORD", "netbox"),
-            "HOST": _env("NETBOX_DB_HOST", "localhost"),
-            "PORT": _env("NETBOX_DB_PORT", ""),
-            "CONN_MAX_AGE": 300,
-        }
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": _env("NETBOX_DB_NAME", "netbox"),
+        "USER": _env("NETBOX_DB_USER", "netbox"),
+        "PASSWORD": _env("NETBOX_DB_PASSWORD", "netbox"),
+        "HOST": _env("NETBOX_DB_HOST", "localhost"),
+        "PORT": _env("NETBOX_DB_PORT", ""),
+        "CONN_MAX_AGE": 300,
     }
-)
+}
 
-DATABASE_ROUTERS = [
-    "netbox_branching.database.BranchAwareRouter",
-]
+if _branching:
+    # As NetBox Branching asks: a branch gets a connection of its own, to its
+    # schema, and the router sends a branch's reads and writes there.
+    from netbox_branching.utilities import DynamicSchemaDict
+
+    DATABASES = DynamicSchemaDict(DATABASES)
+    DATABASE_ROUTERS = [
+        "netbox_branching.database.BranchAwareRouter",
+    ]
 
 
 def _redis(database):
@@ -67,14 +72,15 @@ API_TOKEN_PEPPERS = {
     1: "TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE",
 }
 
-# Only what the suite imports: netbox_dns backs the DNS integration and DDNS,
-# and NetBox Branching is there so that every test runs with it, as many
-# NetBox installations do. tests/test_branching.py merges and syncs branches.
+# Only what the suite imports: netbox_dns backs the DNS integration and DDNS.
+# With NetBox Branching, tests/test_branching.py also merges and syncs real
+# branches; without it, those tests are skipped.
 PLUGINS = [
     "netbox_dns",
     "netbox_dhcp_kea_plugin",
-    "netbox_branching",
 ]
+if _branching:
+    PLUGINS.append("netbox_branching")
 
 # Both default to off. The DDNS and DNS-record tests exercise them, so the
 # suite runs with them on; tests that need them off say so with monkeypatch.

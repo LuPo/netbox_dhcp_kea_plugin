@@ -5,7 +5,7 @@ description: How the plugin works with NetBox Branching.
 
 # NetBox Branching
 
-The plugin works with [NetBox Branching](https://github.com/netboxlabs/netbox-branching), but does not need it. Its tests run with netbox-branching 1.2 enabled, the release for NetBox 4.7.
+The plugin works with [NetBox Branching](https://github.com/netboxlabs/netbox-branching), but does not need it. CI runs every test both without it and with netbox-branching 1.2, the release for NetBox 4.7.
 
 ## What follows a branch
 

@@ -9,8 +9,13 @@ import ast
 from pathlib import Path
 
 import pytest
+from django.apps import apps
 
 PACKAGE = Path(__file__).parent.parent / "netbox_dhcp_kea_plugin"
+
+# tests/netbox_configuration.py enables it unless NETBOX_BRANCHING=off
+BRANCHING_ON = apps.is_installed("netbox_branching")
+BRANCHING_OFF = "NetBox Branching is off (NETBOX_BRANCHING=off)"
 
 # Run from the command line, on main: never in a branch
 NEVER_IN_A_BRANCH = ("management", "demo_data", "migrations")
@@ -236,10 +241,53 @@ class TestSecretsInABranch:
         assert form.is_valid(), form.errors
 
 
-def test_without_netbox_branching_no_branch_is_active():
+def test_without_netbox_branching_it_is_never_imported(monkeypatch):
+    """Most installations have no NetBox Branching: active_branch() must not need it."""
+    import sys
+
     from netbox_dhcp_kea_plugin import branching
 
+    installed = apps.is_installed
+    monkeypatch.setattr(apps, "is_installed", lambda name: name != "netbox_branching" and installed(name))
+    # Importing it now raises ImportError
+    monkeypatch.setitem(sys.modules, "netbox_branching.contextvars", None)
+
     assert branching.active_branch() is None
+
+
+@pytest.mark.skipif(not BRANCHING_ON, reason=BRANCHING_OFF)
+def test_with_netbox_branching_the_active_branch_is_found():
+    from netbox_branching.models import Branch
+    from netbox_branching.utilities import activate_branch
+
+    from netbox_dhcp_kea_plugin import branching
+
+    branch = Branch(name="lab-changes")
+
+    assert branching.active_branch() is None
+    with activate_branch(branch):
+        assert branching.active_branch() is branch
+
+
+def test_only_one_module_imports_netbox_branching():
+    """The plugin runs without NetBox Branching. Only branching.py imports it,
+    inside a function, once it has checked that it is installed.
+    """
+    found = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            else:
+                continue
+            if any(name.split(".")[0] == "netbox_branching" for name in names):
+                where = "module level" if node in tree.body else "in a function"
+                found.append(f"{path.relative_to(PACKAGE)}: {where}")
+
+    assert found == ["branching.py: in a function"]
 
 
 # --- A real branch ---------------------------------------------------------------
@@ -249,7 +297,11 @@ def test_without_netbox_branching_no_branch_is_active():
 # by emptying the database, and serialized_rollback brings back what the
 # migrations made, such as the standard option definitions.
 
-REAL_BRANCH = pytest.mark.django_db(transaction=True, serialized_rollback=True)
+if BRANCHING_ON:
+    REAL_BRANCH = pytest.mark.django_db(transaction=True, serialized_rollback=True)
+else:
+    # Not transactional either, so nothing is serialized or emptied for them
+    REAL_BRANCH = pytest.mark.skip(reason=BRANCHING_OFF)
 
 
 @pytest.fixture

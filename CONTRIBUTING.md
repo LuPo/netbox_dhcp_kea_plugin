@@ -83,7 +83,7 @@ Ready to contribute? Here's how to set up `netbox-dhcp-kea-plugin` for local dev
     $ pip install "netbox-plugin-dns~=1.7.0"
     ```
 
-    The tests also need NetBox Branching, which `tests/netbox_configuration.py` enables:
+    The tests run with NetBox Branching, which `tests/netbox_configuration.py` enables unless `NETBOX_BRANCHING=off`:
 
     ```
     $ pip install "netboxlabs-netbox-branching~=1.2.5"
@@ -118,6 +118,12 @@ The test database is kept between runs, because building it runs every NetBox mi
 ```
 $ export NETBOX_REDIS_PASSWORD=...
 $ make test-ci
+```
+
+CI runs the whole suite twice: without NetBox Branching on Kea 3.0, as most installations run, and with it on Kea 3.2. `NETBOX_BRANCHING=off` runs it without, and the tests that make real branches are skipped. Give that run a database of its own, since one built with NetBox Branching keeps its tables:
+
+```
+$ NETBOX_BRANCHING=off make test-ci CI_DB_NAME=netbox_ci_nobranching
 ```
 
 Some tests check a configuration with Kea itself, using `kea-dhcp4 -T` and `kea-dhcp-ddns -t`. They are marked `kea` and are skipped unless Kea is installed. `make kea-image` builds a container image with Kea, and `make test-kea` runs the marked tests against it:
