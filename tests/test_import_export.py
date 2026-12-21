@@ -133,7 +133,7 @@ def test_importing_the_export_gives_the_same_objects(demo, admin_client):
             continue
 
         # As it is: the rows update their objects to what they already are
-        savepoint = transaction.savepoint()
+        savepoint = transaction.savepoint_create()
         errors = import_csv(admin_client, model, before)
         after = export(admin_client, model)
         transaction.savepoint_rollback(savepoint)
@@ -143,7 +143,7 @@ def test_importing_the_export_gives_the_same_objects(demo, admin_client):
             failures.append(f"{name}, update: the export changed")
 
         # Without id: the rows create the objects again
-        savepoint = transaction.savepoint()
+        savepoint = transaction.savepoint_create()
         try:
             view().export_queryset(view.queryset.model.objects.all()).delete()
         except ProtectedError:
