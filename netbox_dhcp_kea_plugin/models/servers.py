@@ -16,6 +16,7 @@ from netbox.plugins import get_plugin_config
 
 from netbox_dhcp_kea_plugin.compat import find_service_for_template, port_fields_from
 
+from .boot import BootFieldsModel
 from .common import (
     MEMBER_REFERENCE,
     StoredSecretsMixin,
@@ -112,7 +113,7 @@ def order_client_classes(classes):
     return ordered
 
 
-class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
+class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxModel):
     """ISC KEA DHCP Server instance"""
 
     KEA_LOGGER_NAME = "kea-dhcp4"
@@ -808,6 +809,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         lease_problems = self.lease_problems()
         if lease_problems:
             raise ValidationError(lease_problems)
+        self._validate_boot_fields()
         validate_user_context(self.ddns_user_context, "ddns_user_context")
         self._validate_ddns_sender()
 
@@ -942,6 +944,23 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         if errors:
             raise ValidationError(errors)
 
+    def _validate_boot_fields(self):
+        """The boot fields' own rules, and none on a member configured from its HA primary.
+
+        The members render the primary's, as they do its global options, so a
+        failover doesn't change where clients boot from. Not tied to one field:
+        the edit form has none of them for such a member.
+        """
+        problems = self.boot_problems()
+        if problems:
+            raise ValidationError(problems)
+        if self.has_boot_fields and not self.configures_itself():
+            raise ValidationError(
+                f"Server '{self.name}' is configured from the primary of HA relationship "
+                f"'{self.ha_relationship}', whose next server, server hostname and boot file name "
+                "go to every member. Leave them blank here and set them on the primary."
+            )
+
     def _validate_kea_version_in_ha(self):
         """In an HA relationship the relationship holds the Kea version, for both peers.
 
@@ -963,8 +982,12 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         subnet_count = self.subnet_items.count()
         class_count = self.client_classes.count()
         option_count = self.option_data.count()
-        if not (subnet_count or class_count or option_count):
+        if not (subnet_count or class_count or option_count or self.has_boot_fields):
             return ""
+        if self.has_boot_fields:
+            return (
+                f"{subnet_count} Subnet(s), {class_count} client class(es), {option_count} option data and boot fields"
+            )
         return f"{subnet_count} Subnet(s), {class_count} client class(es), and {option_count} option data"
 
     def _validate_ha_change_keeps_objects_served(self):
@@ -1731,7 +1754,9 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         # Only IPv4 prefixes are rendered, so only they need their reservations
         load_reservation_addresses([subnet for subnet in subnets if subnet.prefix.prefix.version == 4])
         client_classes = list(self.get_effective_client_classes())
-        prefetch_related_objects(client_classes, Prefetch("option_data", queryset=OptionData.for_config()))
+        prefetch_related_objects(
+            client_classes, Prefetch("option_data", queryset=OptionData.for_config()), "next_server_address"
+        )
         global_option_data = list(self.get_effective_option_data())
         # As OptionData.for_config() loads them
         prefetch_related_objects(
@@ -1760,6 +1785,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         demo snapshots compare the text, so the order below is part of the output.
         """
         dhcp4 = self._kea_server_keys()
+        # The primary's in HA, as the global options are
+        self.config_source().render_boot_keys(dhcp4)
 
         # The effective items, which respect HA configuration
         subnet_items, client_classes, option_data = self._config_sources()

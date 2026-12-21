@@ -338,13 +338,22 @@ class OptionIPSourcesPanel(panels.ObjectPanel):
         return bool(context["ip_sources"])
 
 
+# A boot field's row shows only when it is set
+BOOT_ROWS_HIDDEN = {
+    "next_server_address": lambda obj: not obj.next_server_address_id,
+    "next_server": lambda obj: not obj.next_server,
+    "server_hostname": lambda obj: not obj.server_hostname,
+    "boot_file_name": lambda obj: not obj.boot_file_name,
+}
+
+
+def next_server_address_attr():
+    return attrs.RelatedObjectAttr("next_server_address", linkify=True, label=_("Next Server (IPAM)"))
+
+
 class ClientClassPanel(AttributesPanel):
     title = _("Client Class")
-    hide_when = {
-        "next_server": lambda cc: not cc.next_server,
-        "server_hostname": lambda cc: not cc.server_hostname,
-        "boot_file_name": lambda cc: not cc.boot_file_name,
-    }
+    hide_when = BOOT_ROWS_HIDDEN
 
     name = attrs.TextAttr("name")
     test_expression = attrs.TextAttr("test_expression", style="font-monospace")
@@ -371,6 +380,7 @@ class ClientClassPanel(AttributesPanel):
     )
     only_in_additional_list = attrs.BooleanAttr("only_in_additional_list")
     description = attrs.TextAttr("description")
+    next_server_address = next_server_address_attr()
     next_server = attrs.TextAttr("next_server")
     server_hostname = attrs.TextAttr("server_hostname")
     boot_file_name = attrs.TextAttr("boot_file_name")
@@ -396,7 +406,7 @@ class ClientClassKeaPanel(panels.ObjectPanel):
 
 class SubnetPanel(AttributesPanel):
     title = _("Prefix DHCP Configuration")
-    hide_when = {"ddns_policy": lambda obj: not ddns_enabled()}
+    hide_when = {"ddns_policy": lambda obj: not ddns_enabled(), **BOOT_ROWS_HIDDEN}
 
     prefix = attrs.RelatedObjectAttr("prefix", linkify=True)
     vrf = attrs.RelatedObjectAttr("prefix.vrf", linkify=True, label=_("VRF"))
@@ -430,6 +440,10 @@ class SubnetPanel(AttributesPanel):
         template_name="netbox_dhcp_kea_plugin/attrs/router_offset.html",
         label=_("Router Option Offset"),
     )
+    next_server_address = next_server_address_attr()
+    next_server = attrs.TextAttr("next_server")
+    server_hostname = attrs.TextAttr("server_hostname")
+    boot_file_name = attrs.TextAttr("boot_file_name")
     ddns_policy = attrs.RelatedObjectAttr("ddns_policy", linkify=True, label=_("DDNS Policy"))
 
 
@@ -475,7 +489,11 @@ class RedundantEvaluationClassesPanel(panels.ObjectPanel):
 
     def get_context(self, context):
         ctx = super().get_context(context)
-        redundant = list(ctx["object"].evaluate_additional_classes.filter(only_in_additional_list=False))
+        redundant = list(
+            ctx["object"]
+            .evaluate_additional_classes.filter(only_in_additional_list=False)
+            .prefetch_related("option_data")
+        )
         return {**ctx, "redundant_eval_classes": redundant}
 
     def should_render(self, context):
@@ -740,6 +758,18 @@ class DHCPServerReservationDefaultsPanel(AttributesPanel):
     reservations_global = attrs.BooleanAttr("reservations_global")
     reservations_in_subnet = attrs.BooleanAttr("reservations_in_subnet", label=_("Reservations In-Subnet"))
     reservations_out_of_pool = attrs.BooleanAttr("reservations_out_of_pool", label=_("Reservations Out-of-Pool"))
+
+
+class DHCPServerBootPanel(AttributesPanel):
+    """The global next server, server hostname and boot file name."""
+
+    title = _("Boot Options")
+    hide_when = BOOT_ROWS_HIDDEN
+
+    next_server_address = next_server_address_attr()
+    next_server = attrs.TextAttr("next_server")
+    server_hostname = attrs.TextAttr("server_hostname")
+    boot_file_name = attrs.TextAttr("boot_file_name")
 
 
 class DHCPServerLeasePanel(AttributesPanel):

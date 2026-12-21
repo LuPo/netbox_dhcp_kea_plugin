@@ -33,19 +33,23 @@ from ..models import (
     StorkAgentGroup,
     pki_allowed_zone_suffixes,
 )
+from ..models.boot import BOOT_FIELDS
 from ..models.common import BINDABLE_RECORD_TYPES, bindable_records
 from ..models.loggers import LOG_SEVERITY_CHOICES
 from .common import (
     ImportModelDefaultsMixin,
+    NextServerFormMixin,
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
     log_import_fields,
+    next_server_address_field,
+    next_server_address_import_field,
     validate_unique_option_data_space_code,
 )
 
 
-class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
+class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm):
     ip_address = DynamicModelChoiceField(
         queryset=IPAddress.objects.all(),
         help_text="IP address of the DHCP server (from NetBox IPAM)",
@@ -71,6 +75,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
         required=False,
         help_text="Client classes associated with this DHCP server",
     )
+    next_server_address = next_server_address_field()
     ha_relationship = DynamicModelChoiceField(
         queryset=DHCPHARelationship.objects.all(),
         required=False,
@@ -135,6 +140,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
                 name="General",
             ),
             FieldSet("option_data", "client_classes", name="DHCP Configuration"),
+            FieldSet(*BOOT_FIELDS, name="Boot Options"),
             FieldSet(
                 InlineFields("valid_lifetime", "max_valid_lifetime", label="Lifetime"),
                 "min_valid_lifetime",
@@ -202,6 +208,7 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
             "kea_version",
             "service_template",
             "option_data",
+            *BOOT_FIELDS,
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",
@@ -309,13 +316,11 @@ class DHCPServerForm(StoredSecretFormMixin, NetBoxModelForm):
             self.initial["client_classes"] = self.instance.client_classes.all()
             self.initial["hook_groups"] = self.instance.hook_groups.all()
 
-        # Hide option_data and client_classes fields if this is a non-primary HA server
+        # Hide option_data, client_classes and the boot fields if this is a non-primary HA server
         if self.instance.pk and not self.instance.configures_itself():
             # Remove these fields from the form as they should only be managed on the primary
-            if "option_data" in self.fields:
-                del self.fields["option_data"]
-            if "client_classes" in self.fields:
-                del self.fields["client_classes"]
+            for name in ("option_data", "client_classes", *BOOT_FIELDS):
+                self.fields.pop(name, None)
 
     def _add_pki_record_picker(self):
         """Swap the PKI identity text field for a netbox_dns record picker.
@@ -521,6 +526,7 @@ class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
     keep_required = ("status",)
 
     log_severity, log_debuglevel = log_import_fields()
+    next_server_address = next_server_address_import_field()
 
     # The export writes the password only for a user who may see it
     export_secrets = {"ctrl_socket_auth_password": "netbox_dhcp_kea_plugin.view_secret_dhcpserver"}
@@ -619,6 +625,7 @@ class DHCPServerImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "log_to_stdout",
             "log_severity",
             "log_debuglevel",
+            *BOOT_FIELDS,
             "tags",
         )
 

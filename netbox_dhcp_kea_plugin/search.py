@@ -48,7 +48,11 @@ class DHCPHARelationshipIndex(SearchIndex):
 class SubnetIndex(SearchIndex):
     model = models.Subnet
     category = CATEGORY
-    fields = (("prefix", 100),)
+    fields = (
+        ("prefix", 100),
+        ("server_hostname", 1000),
+        ("boot_file_name", 1000),
+    )
     display_attrs = ("server", "client_class")
 
     @staticmethod

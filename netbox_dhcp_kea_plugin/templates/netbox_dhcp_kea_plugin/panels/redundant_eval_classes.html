@@ -1,4 +1,5 @@
 {% extends "ui/panels/_base.html" %}
+{% load helpers %}
 
 {% block panel_content %}
 <div class="card-body pb-0">
@@ -6,7 +7,8 @@
         <i class="mdi mdi-information"></i>
         <div>
             These classes in evaluate-additional-classes do not have "Only in additional list" enabled.
-            KEA already evaluates them globally for every packet, so listing them here is redundant.
+            KEA already evaluates them globally, for every client on every subnet, so listing them here is
+            redundant: their option data goes to every client they match, not only here.
             Enable "Only in additional list" on them, or remove them from evaluate-additional-classes.
         </div>
     </div>
@@ -16,6 +18,7 @@
         <tr>
             <th>Client Class</th>
             <th>Test Expression</th>
+            <th>Option Data</th>
         </tr>
     </thead>
     <tbody>
@@ -23,6 +26,13 @@
         <tr>
             <td><a href="{{ cc.get_absolute_url }}">{{ cc.name }}</a></td>
             <td class="font-monospace">{{ cc.test_expression|default:"(unconditional)" }}</td>
+            <td>
+                {% for od in cc.option_data.all %}
+                <a href="{{ od.get_absolute_url }}">{{ od.distinctive_name }}</a>{% if not forloop.last %}, {% endif %}
+                {% empty %}
+                {{ ''|placeholder }}
+                {% endfor %}
+            </td>
         </tr>
         {% endfor %}
     </tbody>

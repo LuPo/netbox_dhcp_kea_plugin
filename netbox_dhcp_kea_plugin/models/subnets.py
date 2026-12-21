@@ -10,6 +10,7 @@ from django.urls import reverse
 from ipam.models import IPAddress, IPRange, Prefix
 from netbox.models import NetBoxModel
 
+from .boot import BootFieldsModel
 from .client_classes import ClientClass
 from .common import (
     ddns_enabled,
@@ -50,6 +51,7 @@ def prefetch_for_config(subnets):
         subnets,
         models.Prefetch("prefix", queryset=Prefix.objects.select_related("vrf")),
         "ddns_policy",
+        "next_server_address",
         models.Prefetch("option_data", queryset=option_data),
         models.Prefetch("client_class", queryset=classes),
         models.Prefetch("evaluate_additional_classes", queryset=classes),
@@ -121,7 +123,7 @@ class PoolEntry:
     subnet_pool: object = None
 
 
-class Subnet(NetBoxModel):
+class Subnet(BootFieldsModel, NetBoxModel):
     """KEA subnet configuration linked to NetBox Prefixes"""
 
     prefix = models.OneToOneField(Prefix, on_delete=models.CASCADE, related_name="dhcp_config")
@@ -373,6 +375,10 @@ class Subnet(NetBoxModel):
         lease_problems = self.lease_problems()
         if lease_problems:
             raise ValidationError(lease_problems)
+
+        boot_problems = self.boot_problems()
+        if boot_problems:
+            raise ValidationError(boot_problems)
 
         # Validate routers_option_offset is within prefix range
         if self.routers_option_offset and self.prefix_id:  # type: ignore[attr-defined]
@@ -1121,6 +1127,8 @@ class Subnet(NetBoxModel):
 
         if self.user_context:
             result["user-context"] = self.user_context
+
+        self.render_boot_keys(result)
 
         # Add pools from available IPs or IP ranges (includes pool-level config)
         pools = self.get_pools()

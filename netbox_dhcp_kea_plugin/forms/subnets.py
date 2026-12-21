@@ -29,10 +29,18 @@ from ..models import (
     Subnet,
     SubnetPool,
 )
-from .common import ImportModelDefaultsMixin, redirect_servers_to_ha_primary, validate_unique_option_data_space_code
+from ..models.boot import BOOT_FIELDS
+from .common import (
+    ImportModelDefaultsMixin,
+    NextServerFormMixin,
+    next_server_address_field,
+    next_server_address_import_field,
+    redirect_servers_to_ha_primary,
+    validate_unique_option_data_space_code,
+)
 
 
-class SubnetForm(NetBoxModelForm):
+class SubnetForm(NextServerFormMixin, NetBoxModelForm):
     prefix = DynamicModelChoiceField(queryset=Prefix.objects.all())  # type: ignore[assignment]
     server = DynamicModelChoiceField(queryset=DHCPServer.objects.all())  # type: ignore[assignment]
     option_data = DynamicModelMultipleChoiceField(
@@ -82,6 +90,7 @@ class SubnetForm(NetBoxModelForm):
         required=False,
         help_text="Subnet-level DDNS policy overrides (ddns-* tunables)",
     )
+    next_server_address = next_server_address_field()
 
     fieldsets = (
         FieldSet("prefix", "server", name="Prefix Assignment"),
@@ -94,6 +103,7 @@ class SubnetForm(NetBoxModelForm):
         ),
         FieldSet("routers_option_offset", "option_data", name="DHCP Options"),
         FieldSet("client_class", "evaluate_additional_classes", name="Client Classes"),
+        FieldSet(*BOOT_FIELDS, name="Boot Options"),
         FieldSet(
             InlineFields(
                 "reservations_global",
@@ -128,6 +138,7 @@ class SubnetForm(NetBoxModelForm):
             "option_data",
             "client_class",
             "evaluate_additional_classes",
+            *BOOT_FIELDS,
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",
@@ -263,6 +274,7 @@ class SubnetImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
         required=False,
         help_text="Restricting client class name (KEA client-class)",
     )
+    next_server_address = next_server_address_import_field()
 
     class Meta:
         model = Subnet
@@ -283,6 +295,7 @@ class SubnetImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm):
             "reservations_out_of_pool",
             "reservations_only",
             "auto_reservations",
+            *BOOT_FIELDS,
             "tags",
         )
 

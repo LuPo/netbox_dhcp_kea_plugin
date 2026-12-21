@@ -89,7 +89,7 @@ One space serves every AP model whose suboption has the same code and type. `dhc
 
 All controller classes get the **same test**. What tells them apart is the subnets that list them.
 
-- **Only in additional list** is what keeps the classes apart. Without it, Kea checks every class for every client on every subnet, and an AP would match all of them. With it, Kea checks a class only on the subnets that list it.
+- **Only in additional list** is what keeps the classes apart. Without it, Kea checks every class for every client on every subnet, and an AP would match all of them. With it, Kea checks a class only on the subnets that list it. So the plugin refuses to switch it off while a subnet or pool lists the class.
 - **Servers** has to include the subnet's server. A subnet can only use the classes of its own server: the subnet form offers only those, and the form, CSV import and REST API refuse any other. For an HA pair, choose the primary; picking another member assigns the primary, which both members take their configuration from. When AP subnets sit on several servers, assign the class to each of them.
 - **The test** `substring(option[60].hex,0,13) == 'Access Point '` matches every vendor class identifier that starts with `Access Point ` (13 characters, the space included).
 

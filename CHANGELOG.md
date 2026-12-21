@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading from 1.0.3
+Run `python manage.py migrate` (migration `0028`) and restart NetBox. The rendered configurations stay the same until a server or subnet gets boot fields.
+
+### Added — next server, server hostname and boot file name on servers and subnets, and the next server from IPAM
+Kea takes these three header fields globally and on a subnet as well as on a client class, but the plugin had them on client classes only. A dhcpd global stanza or subnet that sets `next-server` and `filename` for every client needed a client class, listed in each subnet's *Evaluate additional classes*, just to carry them. DHCP servers and subnets have them now, in the form, the import, the REST API and GraphQL, and their lists can show them. A server's go in the global `Dhcp4` section. In HA every member renders the primary's, as with its global options, so the other members can't hold their own, and *Change primary* moves them.
+
+The next server of a subnet or a class can also come from IPAM: *Next server (IPAM)* links an IPv4 address, and the configuration follows the address when it changes there. The address can't be deleted while a server, subnet or class uses it, and the REST API filters all three by `next_server_address_id`. The typed *Next server* stays for an address outside IPAM: the edit form shows it only while no IPAM address is chosen, and the REST API and the import refuse both. Server hostname stays text: it holds at most 63 bytes, and a DNS record's name could grow past that unnoticed.
+
+### Fixed — switching off *Only in additional list* sent a class's options to every subnet
+A subnet or pool lists a client class in *Evaluate additional classes* so that Kea evaluates it there only, as for a WLAN controller sent through option 43 to one group of subnets. Without *Only in additional list*, Kea evaluates the class for every client on every subnet, so its option data goes to every client it matches. The flag could be switched off on a class that subnets list, in the form, an import or the REST API, and one group's controller then went to the access points of all of them. That is now refused while a subnet or pool lists the class, and the message names them. A class saved so before stays editable: the check runs only when the flag is switched off.
+
+The *Redundant Evaluate-Additional-Classes* panel of a subnet or pool, which shows such classes, says where their option data goes and lists it.
+
+### Fixed — switching on *Only in additional list* never warned
+The class edit view meant to warn when the flag was switched on for a class that no subnet or pool lists, which Kea then never evaluates, but the check never ran. It does now.
+
 ## 1.0.3 (2026-12-21)
 
 The plugin works with NetBox Branching: a stored secret is no longer lost in a merge or a sync, provisioning works in a branch, and a DHCP server created in a branch keeps its Application Service. The rendered configurations are the same as in 1.0.2.

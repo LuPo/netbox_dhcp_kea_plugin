@@ -1,5 +1,5 @@
 # see: https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/
-name: Publish Python 🐍 distribution 📦 to PyPI
+name: Release
 
 on:
   # Builds the package on main and on pull requests; a tag also tests and publishes it

@@ -138,6 +138,9 @@ class SubnetPoolEntryType:
         "min_valid_lifetime",
         "allocator",
         "adaptive_lease_time_threshold",
+        "next_server",
+        "server_hostname",
+        "boot_file_name",
     ],
     filters=DHCPServerFilter,
     pagination=True,
@@ -146,6 +149,7 @@ class DHCPServerType(NetBoxObjectType):
     name: str
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
     service: Annotated["ServiceType", strawberry.lazy("ipam.graphql.types")] | None
+    next_server_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
     subnet_items: list[Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
     ha_relationship: Annotated["DHCPHARelationshipType", strawberry.lazy(_PLUGIN_TYPES)] | None
     client_classes: list[Annotated["ClientClassType", strawberry.lazy(_PLUGIN_TYPES)]]
@@ -177,6 +181,7 @@ class ClientClassType(NetBoxObjectType):
     name: str
     servers: list[Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
     option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
+    next_server_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
 
 
 @strawberry_django.type(
@@ -194,6 +199,9 @@ class ClientClassType(NetBoxObjectType):
         "reservations_out_of_pool",
         "reservations_only",
         "auto_reservations",
+        "next_server",
+        "server_hostname",
+        "boot_file_name",
     ],
     filters=SubnetFilter,
     pagination=True,
@@ -202,6 +210,7 @@ class SubnetType(NetBoxObjectType):
     prefix: Annotated["PrefixType", strawberry.lazy("ipam.graphql.types")]
     server: Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
     client_class: Annotated["ClientClassType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")] | None
+    next_server_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
     subnet_pools: list[Annotated["SubnetPoolType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
     static_reservations: list[
         Annotated[

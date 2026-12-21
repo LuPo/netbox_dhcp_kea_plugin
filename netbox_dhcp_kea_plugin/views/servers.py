@@ -43,7 +43,7 @@ def _pki_dns_integration_active():
 
 @register_model_view(models.DHCPServer)
 class DHCPServerView(generic.ObjectView):
-    queryset = models.DHCPServer.objects.all()
+    queryset = models.DHCPServer.objects.select_related("next_server_address")
     # Extends generic/object.html only to add the HA standby badge.
     template_name = "netbox_dhcp_kea_plugin/dhcpserver.html"
     layout = layout.Layout(
@@ -67,6 +67,8 @@ class DHCPServerView(generic.ObjectView):
                 ui_panels.DHCPServerReservationDefaultsPanel(),
                 # A standby takes its subnets, classes and options from the primary.
                 ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _configures_itself),
+                # A non-primary member holds none: it renders the primary's
+                ui_panels.ConditionalPanel(ui_panels.DHCPServerBootPanel(), lambda server: server.has_boot_fields),
                 ui_panels.ConditionalPanel(
                     ui_panels.DHCPServerDDNSPanel(),
                     lambda server: ui_panels.ddns_enabled() and server.configures_itself(),

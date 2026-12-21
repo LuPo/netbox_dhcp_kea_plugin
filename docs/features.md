@@ -14,7 +14,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - **Option Definitions** — Custom DHCP option definitions (Kea `option-def`).
 - **Option Data** — DHCP option values (Kea `option-data`); attachable to servers, client classes, subnets, and subnet pools. Its page has a tab for each of the four, with a count, listing where the value is used.
 - **Client Classes** — Client classification rules expressed as Kea test expressions. A server's configuration lists its classes by name, except that a class whose test uses `member('X')` comes after class X: Kea evaluates classes in the order they are listed, and refuses a `member()` of a class listed later.
-- **Subnets** — Link NetBox `Prefix` rows to DHCP subnet configurations with pools and options.
+- **Subnets** — Link NetBox `Prefix` rows to DHCP subnet configurations with pools, options and [boot fields](#boot-fields).
 - **Subnet Pools** — Pool-level configuration attached to a NetBox `IPRange` inside a subnet, optionally class-restricted with its own option data.
 - **Static Reservations** — Explicit host reservations pairing a NetBox `IPAddress` with a `MACAddress`. See [DHCP reservations](#dhcp-reservations).
 - **HA Relationships** — High-availability groupings of DHCP servers (hot-standby, load-balancing, passive-backup).
@@ -28,7 +28,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - Modes supported: `hot-standby`, `load-balancing`, `passive-backup`.
 - Per-server roles: `primary`, `secondary`, `standby`, `backup`.
 - HA peer connection is split into discrete fields (address, port, TLS toggle); the full URL is reconstructed automatically for Kea config output.
-- One source of configuration — every member of a relationship that has a primary is configured from the primary's subnets, client classes and global options, so the members' generated configurations agree. Without a primary, each member is configured from its own, and its edit form, tabs and checks treat it as a server outside HA. Kea refuses an HA configuration without a primary, so the member's page shows what the relationship lacks.
+- One source of configuration — every member of a relationship that has a primary is configured from the primary's subnets, client classes, global options and [boot fields](#boot-fields), so the members' generated configurations agree. Without a primary, each member is configured from its own, and its edit form, tabs and checks treat it as a server outside HA. Kea refuses an HA configuration without a primary, so the member's page shows what the relationship lacks.
 - Subnets and client classes assigned to a non-primary member land on the relationship's primary — in the forms, the REST API and, for subnets, the CSV import. A member of a relationship that has no primary keeps them.
 - **PKI identity for peer pinning** — each server carries a `pki_fqdn`, the DNS name its certificate is issued for. The reverse-proxy plan publishes it per peer so each Envoy pins exactly the peers in its own relationship by SAN, which is what keeps one HA cluster from accepting another's members. Chosen from a netbox-plugin-dns record when `enable_netbox_dns` is on, typed otherwise.
 - **Relationship-level reverse proxy** — one toggle turns on the local Envoy sidecar pattern for every member (KEA binds loopback and dials local egress ports; the proxy owns TLS in both directions, so KEA never holds a certificate). It is deliberately all-or-nothing: a partly-proxied cluster cannot form an HA channel. Each server still sets its own **HA egress base port**, since loopback port availability is per host.
@@ -219,6 +219,23 @@ PLUGINS_CONFIG = {
     },
 }
 ```
+
+## Boot fields
+
+Next server (`siaddr`), server hostname (`sname`) and boot file name (`file`) are fields of the DHCPv4 packet's header, not options. Network-boot clients fetch the boot file from the next server over TFTP. Kea takes them globally, on a subnet and on a client class, and so does the plugin:
+
+- **On a DHCP server**, they go in the global `Dhcp4` section, as with dhcpd's global `next-server` and `filename`. In an HA relationship that has a primary, every member renders the primary's, as with its global options: a failover doesn't change where clients boot from. The edit form of the other members leaves them out, and the forms, the REST API and the import refuse them there. *Change primary* moves them to the new primary.
+- **On a subnet**, every client of the subnet gets them, and a subnet's value wins over the global one.
+- **On a client class**, only the clients that match it get them, e.g. PXE clients.
+
+Kea's manual doesn't say which value a client gets when its class and its subnet or the global section both set one, so set each field in one place.
+
+The next server is one of:
+
+- **Next server (IPAM)**: an IPv4 address in NetBox IPAM. The configuration follows the address when it changes there, and the address can't be deleted while a server, subnet or class uses it. The REST API filters servers, subnets and classes by it, with `next_server_address_id`.
+- **Next server**: a typed IPv4 address.
+
+The edit form shows the typed field only while no IPAM address is chosen, and choosing one replaces a typed address. The REST API and the import refuse both. The server hostname holds at most 63 bytes and the boot file name 127, as the packet's fields do.
 
 ## DHCP reservations
 

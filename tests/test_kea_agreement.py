@@ -15,7 +15,7 @@ fault, so a configuration Kea refuses for another reason does not pass.
 
 import pytest
 from django.conf import settings
-from ipam.models import IPRange, Prefix
+from ipam.models import IPAddress, IPRange, Prefix
 from netaddr import IPNetwork
 
 from netbox_dhcp_kea_plugin.models import (
@@ -435,6 +435,38 @@ def test_kea_accepts_what_a_server_with_an_ipv6_subnet_renders(dhcp_server, subn
 
     assert len(dhcp_server.config_problems()) == 1
     assert_kea_accepts(render(dhcp_server), tmp_path)
+
+
+def test_kea_accepts_the_boot_fields_a_subnet_renders(dhcp_server, subnet, secret_dir, tmp_path):
+    subnet.next_server_address = IPAddress.objects.create(address="192.0.2.10/24")
+    subnet.server_hostname = "a" * 63
+    subnet.boot_file_name = "a" * 127
+    subnet.save()
+
+    config = render(dhcp_server)
+
+    assert config["Dhcp4"]["subnet4"][0]["next-server"] == "192.0.2.10"
+    assert_kea_accepts(config, tmp_path)
+
+
+def test_kea_accepts_the_boot_fields_a_server_renders_globally(dhcp_server, subnet, secret_dir, tmp_path):
+    dhcp_server.next_server_address = IPAddress.objects.create(address="192.0.2.10/24")
+    dhcp_server.server_hostname = "a" * 63
+    dhcp_server.boot_file_name = "a" * 127
+    dhcp_server.save()
+
+    config = render(dhcp_server)
+
+    assert config["Dhcp4"]["next-server"] == "192.0.2.10"
+    assert_kea_accepts(config, tmp_path)
+
+
+def test_kea_refuses_a_subnets_boot_field_longer_than_the_packet_holds(dhcp_server, subnet, secret_dir, tmp_path):
+    subnet.server_hostname = "a" * 64
+
+    assert errors_of(subnet, "server_hostname")
+    Subnet.objects.filter(pk=subnet.pk).update(server_hostname="a" * 64)
+    assert_kea_refuses(render(dhcp_server), tmp_path, "server-hostname must be at most 63 bytes long")
 
 
 # --- Where the plugin is stricter than Kea ---------------------------------------------------------------

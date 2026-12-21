@@ -3,6 +3,9 @@
 from django import forms
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.utils.safestring import mark_safe
+from ipam.models import IPAddress
+from utilities.forms.fields import CSVModelChoiceField, DynamicModelChoiceField
+from utilities.forms.utils import get_field_value
 
 
 class ImportModelDefaultsMixin:
@@ -76,6 +79,61 @@ def log_import_fields():
             max_value=MAX_LOG_DEBUGLEVEL,
             help_text="0 to 99, only with DEBUG (default 0)",
         ),
+    )
+
+
+class NextServerFormMixin:
+    """An edit form's typed next server goes once an IPAM address is chosen.
+
+    The form is drawn again when the address changes, as NetBox's rack form is for
+    its rack type. Choosing an address clears a typed next server: the two can't
+    both be set, and the form no longer shows the typed one to empty.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "next_server_address" not in self.fields:
+            return
+        # Mimic HTMXSelect()
+        self.fields["next_server_address"].widget.attrs.update(
+            {
+                "hx-get": ".",
+                "hx-include": "#form_fields",
+                "hx-target": "#form_fields",
+            }
+        )
+        if get_field_value(self, "next_server_address"):
+            self.fields.pop("next_server", None)
+
+    def clean(self):
+        # NetBoxModelForm.clean() returns None, so read self.cleaned_data
+        super().clean()
+        if "next_server" not in self.fields and self.cleaned_data.get("next_server_address"):
+            self.instance.next_server = None
+        return self.cleaned_data
+
+
+def next_server_address_field():
+    """The edit form's next server from IPAM: IPv4 addresses only, as siaddr takes no other."""
+    return DynamicModelChoiceField(
+        queryset=IPAddress.objects.all(),
+        required=False,
+        query_params={"family": 4},
+        label="Next server (IPAM)",
+        help_text=(
+            "The boot server's IPv4 address in IPAM, sent as next server (siaddr). "
+            "The configuration follows the address when it changes in IPAM. Leave it empty to type an address."
+        ),
+    )
+
+
+def next_server_address_import_field():
+    """The import's next server from IPAM, by the address with its mask, as the export writes it."""
+    return CSVModelChoiceField(
+        queryset=IPAddress.objects.all(),
+        to_field_name="address",
+        required=False,
+        help_text="The boot server's address in IPAM, with its mask, e.g. 192.0.2.10/24",
     )
 
 

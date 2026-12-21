@@ -75,7 +75,7 @@ def test_change_primary_moves_everything_and_swaps_roles(loaded_pair, client_cla
 
     moved = relationship.change_primary(standby)
 
-    assert moved == {"prefixes": 1, "client_classes": 1, "options": 1}
+    assert moved == {"prefixes": 1, "client_classes": 1, "options": 1, "boot_fields": False}
     assert _fresh(standby).ha_role == "primary"
     assert _fresh(primary).ha_role == "standby"
 
@@ -440,7 +440,7 @@ def test_api_changes_the_primary(api_client, loaded_pair):
 
     assert resp.status_code == 200, resp.content
     body = resp.json()
-    assert body["moved"] == {"prefixes": 1, "client_classes": 1, "options": 1}
+    assert body["moved"] == {"prefixes": 1, "client_classes": 1, "options": 1, "boot_fields": False}
     assert body["relationship"]["id"] == relationship.pk
     assert _fresh(standby).ha_role == "primary"
     assert _fresh(primary).ha_role == "standby"

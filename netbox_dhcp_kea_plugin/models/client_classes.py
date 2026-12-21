@@ -5,11 +5,12 @@ from django.db import models
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
-from .common import MEMBER_REFERENCE, MaxBytesValidator, is_kea_builtin_class, name_changed, validate_user_context
+from .boot import BootFieldsModel
+from .common import MEMBER_REFERENCE, is_kea_builtin_class, name_changed, validate_user_context
 from .options import OptionData, OptionDefinition, VendorOptionSpace
 
 
-class ClientClass(NetBoxModel):
+class ClientClass(BootFieldsModel, NetBoxModel):
     """DHCP Client Classification (KEA client-classes)
 
     Client classes allow conditional assignment of options based on
@@ -70,26 +71,7 @@ class ClientClass(NetBoxModel):
         default=False,
         help_text="When enabled, this class is only evaluated when explicitly listed in a subnet's evaluate-additional-classes, not for every packet. The class is still defined in the server's global client-classes, but KEA won't auto-evaluate it.",
     )
-    # Additional KEA client-class fields
-    next_server = models.GenericIPAddressField(
-        null=True,
-        blank=True,
-        protocol="IPv4",
-        help_text="Next server IP for PXE boot (siaddr)",
-    )
-    # A DHCP packet's sname and file fields hold 64 and 128 bytes, with a closing zero byte
-    server_hostname = models.CharField(
-        max_length=255,
-        blank=True,
-        validators=[MaxBytesValidator(63)],
-        help_text="Server hostname for PXE boot (sname), at most 63 bytes",
-    )
-    boot_file_name = models.CharField(
-        max_length=255,
-        blank=True,
-        validators=[MaxBytesValidator(127)],
-        help_text="Boot file name for PXE boot (file), at most 127 bytes",
-    )
+    # Next server, server hostname and boot file name: BootFieldsModel
     # No ddns_policy here: KEA's client-class grammar has no ddns-* keys and
     # refuses the whole configuration on one. Scope DDNS to a pool instead.
 
@@ -111,6 +93,14 @@ class ClientClass(NetBoxModel):
         problem = self._member_problem()
         if problem:
             raise ValidationError({"test_expression": problem})
+
+        problem = self._flag_problem()
+        if problem:
+            raise ValidationError({"only_in_additional_list": problem})
+
+        problems = self.boot_problems()
+        if problems:
+            raise ValidationError(problems)
 
         if self.template_test and not self.test_expression:
             raise ValidationError(
@@ -144,6 +134,42 @@ class ClientClass(NetBoxModel):
         return (
             f"The test uses {listed}, but no client class has that name, nor does any of Kea's own classes. "
             "Kea refuses a test that uses a class it does not know."
+        )
+
+    # How many of the subnets and pools that list a class _flag_problem() names
+    LISTED_IN_MESSAGE = 5
+
+    def _flag_problem(self):
+        """Why 'Only in additional list' can't be switched off, or None.
+
+        Subnets and pools list a class in evaluate-additional-classes so that Kea
+        evaluates it there only. Without the flag Kea evaluates it for every client
+        on every subnet, and its option data goes to every client it matches: one
+        subnet's value would reach all of them. Checked only when the flag is
+        switched off, so a class saved without it before stays editable.
+        """
+        if self.only_in_additional_list or self.pk is None:
+            return None
+        if not name_changed(self, "only_in_additional_list"):
+            return None
+
+        subnets = self.subnet_evaluations.select_related("prefix").order_by("prefix__prefix")
+        pools = self.pool_evaluations.select_related("subnet__prefix", "ip_range").order_by(
+            "subnet__prefix__prefix", "ip_range__start_address"
+        )
+        total = subnets.count() + pools.count()
+        if not total:
+            return None
+
+        shown = [str(subnet) for subnet in subnets[: self.LISTED_IN_MESSAGE]]
+        shown += [str(pool) for pool in pools[: self.LISTED_IN_MESSAGE - len(shown)]]
+        listed = ", ".join(shown)
+        if total > len(shown):
+            listed += f" and {total - len(shown)} more"
+        return (
+            f"This class is in Evaluate additional classes of {listed}. Without 'Only in additional list', "
+            "Kea would evaluate it for every client on every subnet, and its option data would go to every "
+            "client it matches. Remove it from there first."
         )
 
     # KEA's own option 43 definition encapsulates this space, so a class using it needs none.
@@ -396,13 +422,7 @@ class ClientClass(NetBoxModel):
         if option_data:
             result["option-data"] = option_data
 
-        # Add PXE boot fields if set
-        if self.next_server:
-            result["next-server"] = str(self.next_server)
-        if self.server_hostname:
-            result["server-hostname"] = self.server_hostname
-        if self.boot_file_name:
-            result["boot-file-name"] = self.boot_file_name
+        self.render_boot_keys(result)
 
         return result
 

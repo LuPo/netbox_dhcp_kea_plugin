@@ -33,6 +33,9 @@
       <li>{% blocktrans trimmed with count=subnet_count %}{{ count }} subnet(s){% endblocktrans %}</li>
       <li>{% blocktrans trimmed with count=client_class_count %}{{ count }} client class(es){% endblocktrans %}</li>
       <li>{% blocktrans trimmed with count=option_data_count %}{{ count }} global option data{% endblocktrans %}</li>
+      {% if primary.has_boot_fields %}
+        <li>{% trans "its next server, server hostname and boot file name" %}</li>
+      {% endif %}
     </ul>
     {% render_field form.new_primary %}
   {% else %}
