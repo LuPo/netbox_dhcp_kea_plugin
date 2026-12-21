@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed — with NetBox Branching, a stored secret set in a branch was lost or broke the merge
+A merge rebuilds each object in main from the branch's change log, which since 1.0.1 holds a fingerprint in place of a stored secret. A TSIG key created in a branch reached main with another random secret, an HA relationship with basic auth could not be merged at all, a typed control socket password was replaced, and a secret changed alone in a branch was dropped. None of this showed until after the merge. A stored secret can no longer be set, changed or cleared in a branch, in the forms, the REST API or an import: do it in main, or keep the secret in OpenBao. A secret left empty is still generated, and generated again in main at the merge.
+
 ### Fixed — with NetBox Branching, provisioning failed in a branch and changing the primary was not one step
 The plugin opened its transactions on NetBox's main database, while in a branch NetBox Branching writes through the branch's own connection. Those writes ran outside any transaction. `static-reservations/provision/` answered 500 in a branch, since locking the prefix needs a transaction, and its rollback when the user's add permission did not cover what it created undid nothing. *Change primary*, and creating a DHCP server's Application Service, could stop part way. Each transaction now opens on the database the branch uses, and a test fails when one does not.
 

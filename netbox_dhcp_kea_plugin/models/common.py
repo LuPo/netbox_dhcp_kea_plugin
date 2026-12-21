@@ -322,6 +322,32 @@ class StoredSecretsMixin:
             data[f"{field}_fingerprint"] = self._secret_fingerprint(field)
         return data
 
+    def _refuse_secret_changes_in_a_branch(self):
+        """Refuse a stored secret set, changed or cleared in a NetBox Branching branch.
+
+        A merge rebuilds each object in main from the branch's change log, which
+        holds the fingerprint, not the secret. A TSIG key would reach main with
+        another secret, and an HA relationship with basic auth would not merge.
+        Called first in clean(), before a model generates a secret for an empty
+        field: a generated secret is generated again in main at the merge.
+        """
+        from netbox_dhcp_kea_plugin import branching
+
+        if branching.active_branch() is None:
+            return
+        stored = {}
+        if self.pk:
+            stored = type(self).objects.filter(pk=self.pk).values(*self.secret_fields).first() or {}
+        changed = [name for name in self.secret_fields if (getattr(self, name) or "") != (stored.get(name) or "")]
+        if changed:
+            raise ValidationError(
+                dict.fromkeys(
+                    changed,
+                    "A stored secret cannot be set, changed or cleared in a branch: merging the branch "
+                    "would not carry it to main. Do it in main, or keep the secret in OpenBao.",
+                )
+            )
+
     def _secret_fingerprint(self, field):
         """A short hash of a stored secret, keyed with NetBox's SECRET_KEY; empty when nothing is stored.
 
