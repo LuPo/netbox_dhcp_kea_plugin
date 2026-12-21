@@ -204,6 +204,7 @@ class TSIGKey(StoredSecretsMixin, NetBoxModel):
 
     def clean(self):
         super().clean()
+        self._secrets_follow_main_in_a_branch()
         errors = {}
 
         if self.secret_backend == "plaintext":

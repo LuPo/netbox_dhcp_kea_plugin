@@ -21,6 +21,8 @@ The rendered configuration is for Kea 3.0 and 3.2, and CI checks it with both. S
 
 [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns) is required since 0.8.0. Install the release that matches your NetBox version, and enable it alongside this plugin.
 
+[NetBox Branching](https://lupo.github.io/netbox_dhcp_kea_plugin/branching/) is optional. CI runs every test both without it and with netbox-branching 1.2, the release for NetBox 4.7.
+
 ## Quick install
 
 ```bash

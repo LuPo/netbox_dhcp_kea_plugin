@@ -35,7 +35,7 @@ jobs:
           --show-diff-on-failure
 
   test:
-    name: NetBox ${{ matrix.netbox }}, ${{ matrix.kea }}
+    name: NetBox ${{ matrix.netbox }}, ${{ matrix.kea }}, ${{ matrix.netbox-branching && 'with' || 'without' }} branching
     runs-on: ubuntu-latest
 
     strategy:
@@ -43,30 +43,36 @@ jobs:
       matrix:
         include:
           # netbox-plugin-dns tracks NetBox minor versions: 1.7 for 4.7.
-          # The whole suite. Its tests marked "kea" run Kea 3.0, the LTS, with every check on.
+          # So does netbox-branching: 1.2 for 4.7.
+          # The whole suite runs twice: without NetBox Branching, as most
+          # installations run, and with it. Its tests marked "kea", which check
+          # configurations with Kea itself, run on Kea 3.0, the LTS, and on
+          # Kea 3.2, the newer stable release. Only released stable versions
+          # are tested, not Kea's development series. Every check is on: on
+          # 3.2, secrets are files and the HTTP control socket has
+          # authentication.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
+            # Not installed
+            netbox-branching: ""
             python: "3.14"
             kea: kea-3-0
             kea-flags: ""
             tests: tests
             # pytest-xdist workers: a runner has four CPUs
             workers: 4
-            pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
+            pytest-args: ""
             check-migrations: true
-          # Only the tests marked "kea", which check configurations with Kea
-          # itself, on Kea 3.2, the newer stable release. Only released stable
-          # versions are tested, not Kea's development series. With its
-          # security checks on: secrets are files, and the HTTP control socket
-          # has authentication.
+          # With branching, so the coverage report includes what only a branch runs
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
+            netbox-branching: "~=1.2.5"
             python: "3.14"
             kea: kea-3-2
             kea-flags: ""
             tests: tests
-            workers: 0
-            pytest-args: "-m kea"
+            workers: 4
+            pytest-args: "--cov=netbox_dhcp_kea_plugin --cov-report=term-missing"
 
     services:
       postgres:
@@ -91,6 +97,8 @@ jobs:
     env:
       # Settings committed in this repository, not a developer's configuration.py
       NETBOX_CONFIGURATION: tests.netbox_configuration
+      # Read by those settings: "off" leaves NetBox Branching out
+      NETBOX_BRANCHING: ${{ matrix.netbox-branching && 'on' || 'off' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -101,6 +109,12 @@ jobs:
           repository: netbox-community/netbox
           ref: ${{ matrix.netbox }}
           path: netbox-src
+
+      # NetBox builds it from its documentation with mkdocs, and a checkout has
+      # none. Every manage.py command then warns staticfiles.W004 that it is
+      # missing. The tests serve no documentation, so an empty one will do.
+      - name: Create NetBox's documentation directory
+        run: mkdir -p netbox-src/netbox/project-static/docs
 
       - uses: actions/setup-python@v7
         with:
@@ -113,6 +127,10 @@ jobs:
 
       - name: Install netbox-plugin-dns
         run: pip install "netbox-plugin-dns${{ matrix.netbox-dns }}"
+
+      - name: Install netbox-branching
+        if: matrix.netbox-branching != ''
+        run: pip install "netboxlabs-netbox-branching${{ matrix.netbox-branching }}"
 
       - name: Install the plugin with its test extra
         run: pip install -e ".[test]"
@@ -131,14 +149,16 @@ jobs:
 
       # Building the test database runs every NetBox migration, which takes
       # about five minutes. A dump of it is cached under a key made of what
-      # decides the schema: NetBox's tag, the netbox-dns release pip installed,
-      # and this plugin's migrations.
+      # decides the schema: NetBox's tag, the netbox-dns and netbox-branching
+      # releases pip installed, and this plugin's migrations.
       - name: Name the test database's cache
         id: testdb
         run: |
           dns_version=$(pip show netbox-plugin-dns | sed -n 's/^Version: //p')
+          # Empty when it is not installed, and pip show fails
+          branching_version=$(pip show netboxlabs-netbox-branching 2>/dev/null | sed -n 's/^Version: //p' || true)
           migrations=${{ hashFiles('netbox_dhcp_kea_plugin/migrations/*.py') }}
-          echo "key=testdb-v1-netbox-${{ matrix.netbox }}-dns-${dns_version}-${migrations}" >> "$GITHUB_OUTPUT"
+          echo "key=testdb-v1-netbox-${{ matrix.netbox }}-dns-${dns_version}-branching-${branching_version:-none}-${migrations}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the cached test database
         id: testdb-cache

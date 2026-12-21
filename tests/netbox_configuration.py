@@ -17,6 +17,11 @@ def _env(name, default):
     return os.environ.get(name, default)
 
 
+# NetBox Branching is enabled unless NETBOX_BRANCHING=off. CI runs the suite
+# both ways, since most NetBox installations run without it.
+_branching = _env("NETBOX_BRANCHING", "on") != "off"
+
+
 ALLOWED_HOSTS = ["*"]
 
 DATABASES = {
@@ -30,6 +35,16 @@ DATABASES = {
         "CONN_MAX_AGE": 300,
     }
 }
+
+if _branching:
+    # As NetBox Branching asks: a branch gets a connection of its own, to its
+    # schema, and the router sends a branch's reads and writes there.
+    from netbox_branching.utilities import DynamicSchemaDict
+
+    DATABASES = DynamicSchemaDict(DATABASES)
+    DATABASE_ROUTERS = [
+        "netbox_branching.database.BranchAwareRouter",
+    ]
 
 
 def _redis(database):
@@ -58,10 +73,14 @@ API_TOKEN_PEPPERS = {
 }
 
 # Only what the suite imports: netbox_dns backs the DNS integration and DDNS.
+# With NetBox Branching, tests/test_branching.py also merges and syncs real
+# branches; without it, those tests are skipped.
 PLUGINS = [
     "netbox_dns",
     "netbox_dhcp_kea_plugin",
 ]
+if _branching:
+    PLUGINS.append("netbox_branching")
 
 # Both default to off. The DDNS and DNS-record tests exercise them, so the
 # suite runs with them on; tests that need them off say so with monkeypatch.

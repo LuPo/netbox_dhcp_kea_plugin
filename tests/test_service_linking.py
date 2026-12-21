@@ -244,3 +244,60 @@ def test_repair_creates_a_deleted_service_and_skips_an_ip_without_parent(vm_ip, 
     # Running it again finds only the server it can't repair, and creates nothing new
     assert "Done. 0 repaired, 1 skipped." in _repair()
     assert _service_count(service_template) == 1
+
+
+def _in_a_request():
+    """NetBox logs a change only while it handles a request."""
+    import uuid
+
+    from django.contrib.auth import get_user_model
+    from django.test import RequestFactory
+    from netbox.context_managers import event_tracking
+
+    request = RequestFactory().post("/")
+    request.id = uuid.uuid4()
+    request.user = get_user_model().objects.create_user(username=f"editor-{request.id.hex[:8]}")
+    return event_tracking(request)
+
+
+def _logged(obj):
+    from core.models import ObjectChange, ObjectType
+
+    return list(
+        ObjectChange.objects.filter(
+            changed_object_type=ObjectType.objects.get_for_model(type(obj)), changed_object_id=obj.pk
+        ).order_by("pk")
+    )
+
+
+def test_the_change_log_holds_a_new_servers_service(vm_ip, service_template):
+    """NetBox Branching merges a server by its logged data, without its save(), so a
+    link left out of the entry does not reach main. The Service is logged first, so
+    the merge creates it before the server that links it.
+    """
+    with _in_a_request():
+        server = _make_server("dhcp-logged", vm_ip, service_template)
+
+    (change,) = _logged(server)
+    assert server.service_id is not None
+    assert change.postchange_data["service"] == server.service_id
+    assert _logged(server.service)[0].pk < change.pk
+
+
+def test_the_change_log_holds_the_service_of_a_new_template(vm_ip, service_template):
+    from ipam.models import ServiceTemplate
+
+    from netbox_dhcp_kea_plugin.compat import service_port_fields
+
+    server = _make_server("dhcp-new-template", vm_ip, service_template)
+    relay = ServiceTemplate.objects.create(name="KEA DHCP Relay Listener", **service_port_fields("udp", [67]))
+
+    with _in_a_request():
+        server.snapshot()
+        server.service_template = relay
+        server.save()
+
+    (change,) = _logged(server)
+    assert server.service.name == "KEA DHCP Relay Listener"
+    assert change.prechange_data["service"] != server.service_id
+    assert change.postchange_data["service"] == server.service_id

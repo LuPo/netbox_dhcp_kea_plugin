@@ -219,7 +219,7 @@ The `kea-config/` endpoints and the configuration tabs need no secret permission
 **The change log.** NetBox's change log and the data an event rule sends never hold a stored secret, so reading them needs no secret permission. Each entry has a fingerprint in its place, such as `secret_plaintext_fingerprint`: a short hash keyed with NetBox's `SECRET_KEY`, which changes when the secret does and cannot be turned back into it. So the change log still shows who changed a secret and when.
 
 - **Older entries.** Entries written by a version before this still hold the secret. `python manage.py remove_logged_secrets` takes it out of them and keeps the rest of each entry; with `--dry-run` it only counts them. Replace a secret that was logged where others could read it.
-- **NetBox Branching.** A merge replays the change log, so a secret set in a branch does not reach main. Set it again after the merge, or keep it in OpenBao.
+- **NetBox Branching.** A merge rebuilds each object in main from the branch's change log, which holds the fingerprint, not the secret. So a stored secret cannot be set, changed or cleared in a branch: do it in main. See [NetBox Branching](branching.md#stored-secrets).
 
 ### Logging
 

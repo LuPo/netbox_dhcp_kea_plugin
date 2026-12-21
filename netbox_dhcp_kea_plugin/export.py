@@ -133,7 +133,10 @@ def import_csv_response(import_form_class, queryset, user, delimiter=None):
     """The objects in `queryset` as a CSV file their import reads."""
     export = ImportExport(import_form_class, user, queryset)
     select, prefetch = export.related_names(queryset.model)
-    queryset = queryset.select_related(*select).prefetch_related(*prefetch)
+    # Without names, select_related() would follow every foreign key
+    if select:
+        queryset = queryset.select_related(*select)
+    queryset = queryset.prefetch_related(*prefetch)
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=CSV_DELIMITERS.get(delimiter or "comma", ","), lineterminator="\n")

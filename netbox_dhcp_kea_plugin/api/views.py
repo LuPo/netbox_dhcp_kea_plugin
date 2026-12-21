@@ -1,5 +1,5 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import router, transaction
 from django.db.models import Prefetch
 from ipam.api.serializers import IPAddressSerializer
 from ipam.filtersets import IPAddressFilterSet
@@ -295,7 +295,7 @@ class StaticReservationViewSet(NetBoxModelViewSet):
 
         try:
             # In one transaction, so that what an add permission does not cover is not kept
-            with transaction.atomic():
+            with transaction.atomic(using=router.db_for_write(StaticReservation)):
                 reservation, created = data["subnet"].allocate_reservation(
                     data["mac_address"],
                     hostname=data.get("hostname", ""),

@@ -42,11 +42,12 @@ class TestGenerateKeaDemoDataCommand:
     def test_command_fails_when_disabled(self, db, settings):
         """Test that command fails when demo_data.enabled is False."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": False,
                 }
-            }
+            },
         }
 
         with pytest.raises(CommandError) as exc_info:
@@ -57,6 +58,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_command_runs_with_force_flag(self, db, settings):
         """Test that command runs with --force even when disabled."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": False,
@@ -68,7 +70,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -79,6 +81,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_dry_run_creates_nothing(self, db, settings):
         """Test that --dry-run doesn't create any objects."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -90,7 +93,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         initial_vendor_count = VendorOptionSpace.objects.count()
@@ -110,6 +113,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_creates_vendor_option_spaces(self, db, settings):
         """Test that command creates vendor option spaces."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -121,7 +125,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -134,6 +138,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_creates_option_definitions(self, db, settings):
         """Test that command creates option definitions for vendor spaces."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -145,7 +150,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -158,6 +163,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_creates_option_data(self, db, settings):
         """Test that command creates option data instances."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -169,7 +175,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -180,6 +186,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_creates_client_classes(self, db, settings):
         """Test that command creates client classes."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -191,7 +198,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -204,6 +211,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_creates_ha_relationships(self, db, settings):
         """Test that command creates HA relationships."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -215,7 +223,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 2,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -228,6 +236,7 @@ class TestGenerateKeaDemoDataCommand:
     ):
         """Test that --clear removes only demo-tagged plugin data, not user data."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -239,7 +248,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         # First, generate some demo data (this will create the demo tag and tagged objects)
@@ -270,6 +279,7 @@ class TestGenerateKeaDemoDataCommand:
     def test_idempotent_creation(self, db, settings):
         """Test that running command twice doesn't duplicate data."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -281,7 +291,7 @@ class TestGenerateKeaDemoDataCommand:
                     "ha_relationships": 1,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         # Run twice
@@ -303,12 +313,13 @@ class TestGenerateKeaDemoDataCommand:
     def test_uses_default_config_values(self, db, settings):
         """Test that command uses default values when not specified."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
                     # Not specifying other values - should use defaults
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -326,6 +337,7 @@ class TestGenerateKeaDemoDataTagging:
     def test_creates_demo_tag(self, db, settings):
         """Test that command creates the demo tag."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -337,7 +349,7 @@ class TestGenerateKeaDemoDataTagging:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         call_command("generate_kea_demo_data", stdout=StringIO())
@@ -349,6 +361,7 @@ class TestGenerateKeaDemoDataTagging:
     def test_tags_created_objects(self, db, settings):
         """Test that created objects are tagged with the demo tag."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -360,7 +373,7 @@ class TestGenerateKeaDemoDataTagging:
                     "ha_relationships": 1,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         call_command("generate_kea_demo_data", stdout=StringIO())
@@ -377,6 +390,7 @@ class TestGenerateKeaDemoDataTagging:
     def test_purge_demo_data_only_deletes(self, db, settings):
         """Test that --purge-demo-data only deletes demo data without generating new data."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -388,7 +402,7 @@ class TestGenerateKeaDemoDataTagging:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         # First generate some demo data
@@ -414,6 +428,7 @@ class TestGenerateKeaDemoDataTagging:
     def test_purge_demo_data_preserves_user_data(self, db, settings, vendor_option_space, client_class):
         """Test that --purge-demo-data preserves user-created data."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -425,7 +440,7 @@ class TestGenerateKeaDemoDataTagging:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         # Generate some demo data
@@ -445,11 +460,12 @@ class TestGenerateKeaDemoDataTagging:
     def test_purge_demo_data_without_enabled_flag(self, db, settings):
         """Test that --purge-demo-data works even when enabled is False."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": False,
                 }
-            }
+            },
         }
 
         # Should not raise CommandError even though enabled is False
@@ -461,6 +477,7 @@ class TestGenerateKeaDemoDataTagging:
     def test_clear_without_demo_tag_does_nothing(self, db, settings, vendor_option_space, client_class):
         """Test that --clear does nothing if no demo tag exists."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -472,7 +489,7 @@ class TestGenerateKeaDemoDataTagging:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         # Ensure no demo tag exists
@@ -498,6 +515,7 @@ class TestGenerateKeaDemoDataPrerequisites:
         from dcim.models import Manufacturer
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -509,7 +527,7 @@ class TestGenerateKeaDemoDataPrerequisites:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         call_command("generate_kea_demo_data", stdout=StringIO())
@@ -521,6 +539,7 @@ class TestGenerateKeaDemoDataPrerequisites:
         from ipam.models import ServiceTemplate
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -532,7 +551,7 @@ class TestGenerateKeaDemoDataPrerequisites:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         call_command("generate_kea_demo_data", stdout=StringIO())
@@ -611,6 +630,7 @@ class TestGenerateKeaDemoDataDHCPServers:
         from virtualization.models import VirtualMachine, VMInterface
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -622,7 +642,7 @@ class TestGenerateKeaDemoDataDHCPServers:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -650,6 +670,7 @@ class TestGenerateKeaDemoDataDHCPServers:
         from virtualization.models import Cluster, ClusterType
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -661,7 +682,7 @@ class TestGenerateKeaDemoDataDHCPServers:
                     "ha_relationships": 0,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()
@@ -681,6 +702,7 @@ class TestGenerateKeaDemoDataHAAssignment:
     def test_assigns_servers_to_ha_relationship(self, db, settings):
         """Test that servers are assigned to HA relationships after creation."""
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "demo_data": {
                     "enabled": True,
@@ -692,7 +714,7 @@ class TestGenerateKeaDemoDataHAAssignment:
                     "ha_relationships": 1,
                     "dhcp_subnets": 0,
                 }
-            }
+            },
         }
 
         out = StringIO()

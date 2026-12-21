@@ -52,8 +52,11 @@ class Command(BaseCommand):
                 continue
 
             with transaction.atomic():
-                server._create_service_from_template()
-                server.refresh_from_db(fields=["service"])
+                server._link_service_from_template()
+                if server.service_id is not None:
+                    # The link alone: a save without fields would also store
+                    # what save() fills in, such as a control socket password
+                    server.save(update_fields=["service"])
 
             if server.service_id is None:
                 self.stdout.write(

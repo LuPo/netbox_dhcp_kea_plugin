@@ -83,6 +83,12 @@ Ready to contribute? Here's how to set up `netbox-dhcp-kea-plugin` for local dev
     $ pip install "netbox-plugin-dns~=1.7.0"
     ```
 
+    The tests run with NetBox Branching, which `tests/netbox_configuration.py` enables unless `NETBOX_BRANCHING=off`:
+
+    ```
+    $ pip install "netboxlabs-netbox-branching~=1.2.5"
+    ```
+
 5. Create a branch for local development:
 
     ```
@@ -107,11 +113,17 @@ $ make test-cov                      # with a coverage report in htmlcov/
 
 The test database is kept between runs, because building it runs every NetBox migration and takes minutes. Rebuild it with `make test-fresh` after a migration changes, or after switching to a branch whose migrations differ. With `N=`, each worker has a database of its own, which it builds on its first run.
 
-`make test` runs under the `configuration.py` of your NetBox checkout, so every plugin enabled there takes part. `make test-ci` runs the suite the way CI does: under `tests/netbox_configuration.py`, with only netbox-plugin-dns and this plugin enabled, in a database of its own (`test_netbox_ci`). It reads the connection from `NETBOX_DB_USER`, `NETBOX_DB_PASSWORD`, `NETBOX_DB_HOST`, `NETBOX_DB_PORT`, `NETBOX_REDIS_HOST`, `NETBOX_REDIS_PORT` and `NETBOX_REDIS_PASSWORD`, which default to user and password `netbox` on `localhost` with no Redis password:
+`make test` runs under the `configuration.py` of your NetBox checkout, so every plugin enabled there takes part. `make test-ci` runs the suite the way CI does: under `tests/netbox_configuration.py`, with only netbox-plugin-dns, NetBox Branching and this plugin enabled, in a database of its own (`test_netbox_ci`). It reads the connection from `NETBOX_DB_USER`, `NETBOX_DB_PASSWORD`, `NETBOX_DB_HOST`, `NETBOX_DB_PORT`, `NETBOX_REDIS_HOST`, `NETBOX_REDIS_PORT` and `NETBOX_REDIS_PASSWORD`, which default to user and password `netbox` on `localhost` with no Redis password:
 
 ```
 $ export NETBOX_REDIS_PASSWORD=...
 $ make test-ci
+```
+
+CI runs the whole suite twice: without NetBox Branching on Kea 3.0, as most installations run, and with it on Kea 3.2. `NETBOX_BRANCHING=off` runs it without, and the tests that make real branches are skipped. Give that run a database of its own, since one built with NetBox Branching keeps its tables:
+
+```
+$ NETBOX_BRANCHING=off make test-ci CI_DB_NAME=netbox_ci_nobranching
 ```
 
 Some tests check a configuration with Kea itself, using `kea-dhcp4 -T` and `kea-dhcp-ddns -t`. They are marked `kea` and are skipped unless Kea is installed. `make kea-image` builds a container image with Kea, and `make test-kea` runs the marked tests against it:
@@ -167,6 +179,7 @@ Before you submit a pull request, check that it meets these guidelines:
 2. If the pull request adds functionality, the docs should be updated, and the change described under `Unreleased` in `CHANGELOG.md`.
 3. The pull request should work on every NetBox 4.7 release, with Python 3.12 or later. The [tests workflow](https://github.com/LuPo/netbox_dhcp_kea_plugin/actions/workflows/tests.yaml) runs the suite against the latest one; make sure it passes.
 4. A model change comes with its migration. The tests workflow fails when `makemigrations --check` finds a change without one.
+5. A migration that renames or removes a field, or changes what a field holds, declares `objectchange_migrators` for NetBox Branching. A branch made before the migration keeps change log entries with the old field, and its merge fails on them otherwise. Each one maps a model, such as `netbox_dhcp_kea_plugin.subnet`, to a function that rewrites an entry's `prechange_data` and `postchange_data`; NetBox's own `circuits/migrations/0051_virtualcircuit_group_assignment.py` has one.
 
 ## Deploying
 

@@ -21,6 +21,8 @@ The plugin declares NetBox 4.7 as its minimum. An older NetBox starts without it
 
 [netbox-plugin-dns](https://github.com/peteeckel/netbox-plugin-dns) is required since 0.8.0: the DDNS models reference its zones, and a migration depends on it, so NetBox neither starts nor migrates without it. Install the release that matches your NetBox version from the table. Its integration features stay off until you turn them on; see `enable_netbox_dns` in [Configuration](configuration.md).
 
+[NetBox Branching](branching.md) is optional. CI runs every test both without it and with netbox-branching 1.2, the release for NetBox 4.7.
+
 ## Install
 
 ### With pip
