@@ -16,6 +16,9 @@ A server was linked to the Service its template creates after its change log ent
 ### Added — a NetBox Branching page, and the tests run with NetBox Branching
 The documentation has a *NetBox Branching* page: what follows a branch, how stored secrets behave, and that existing branches need migrating after an upgrade that brings migrations. CI runs every test twice: without NetBox Branching on Kea 3.0, and with netbox-branching 1.2 on Kea 3.2, where it used to run only the tests that check configurations with Kea. `tests/test_branching.py` makes real branches, merges and syncs them, and checks that the plugin never imports NetBox Branching when it is not installed. The test settings enable it unless `NETBOX_BRANCHING=off`, so install it next to netbox-plugin-dns to run the tests, as CONTRIBUTING.md says.
 
+### Changed — the client class warnings sit above a DHCP server's panels
+The cards on unreachable subnets and pools, unused and unconditional client classes, and the HA standby note were at the top of the right column, where they pushed the server's own panels down. They now span the page above both columns, under the HA and PKI alerts, and still show only when they apply.
+
 ## 1.0.2 (2026-12-18)
 
 Lists, client classes, NetBox's prefix API and the server API take far fewer queries. Every object of the plugin is in GraphQL, and subnets, pools and DDNS domains are in the search. The rendered configurations are the same as in 1.0.1, except that two options of one client class with the same code now always come in the same order.

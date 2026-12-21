@@ -52,6 +52,8 @@ class DHCPServerView(generic.ObjectView):
                 # Kea refuses the HA hook's configuration, so the member's page says why
                 ui_panels.ErrorListPanel("ha_errors", _("This server's HA relationship can't work as it is:")),
                 ui_panels.ContextAlertsPanel("pki_identity_advisories"),
+                # Client-class problems and the HA standby note; each card shows only when it applies.
+                TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
             )
         ),
         layout.Row(
@@ -62,8 +64,6 @@ class DHCPServerView(generic.ObjectView):
                 PluginContentPanel("left_page"),
             ),
             layout.Column(
-                # Client-class problems and the HA standby note; each card shows only when it applies.
-                TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
                 ui_panels.DHCPServerReservationDefaultsPanel(),
                 # A standby takes its subnets, classes and options from the primary.
                 ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _configures_itself),
