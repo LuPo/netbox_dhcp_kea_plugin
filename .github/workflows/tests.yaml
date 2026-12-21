@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - main
+  # A draft pull request runs nothing: CI starts once it is marked ready for review
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   # publish-pypi.yaml runs this before publishing a tag
   workflow_call:
@@ -17,6 +19,7 @@ jobs:
   # ruff check and ruff format, on every file
   lint:
     name: Lint
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +39,7 @@ jobs:
 
   test:
     name: NetBox ${{ matrix.netbox }}, ${{ matrix.kea }}, ${{ matrix.netbox-branching && 'with' || 'without' }} branching
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
 
     strategy:

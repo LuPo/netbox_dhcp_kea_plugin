@@ -19,6 +19,9 @@ The documentation has a *NetBox Branching* page: what follows a branch, how stor
 ### Changed — the client class warnings sit above a DHCP server's panels
 The cards on unreachable subnets and pools, unused and unconditional client classes, and the HA standby note were at the top of the right column, where they pushed the server's own panels down. They now span the page above both columns, under the HA and PKI alerts, and still show only when they apply.
 
+### Development — CI waits until a pull request is ready for review
+The tests, the documentation build and the package build skip a draft pull request. Marking it ready for review starts them, and they run on every push after that. The package is built on pushes to main, on tags and on pull requests, no longer on a push to any branch.
+
 ## 1.0.2 (2026-12-18)
 
 Lists, client classes, NetBox's prefix API and the server API take far fewer queries. Every object of the plugin is in GraphQL, and subnets, pools and DDNS domains are in the search. The rendered configurations are the same as in 1.0.1, except that two options of one client class with the same code now always come in the same order.

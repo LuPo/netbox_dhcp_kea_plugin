@@ -1,7 +1,16 @@
 # see: https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/
 name: Publish Python 🐍 distribution 📦 to PyPI
 
-on: push
+on:
+  # Builds the package on main and on pull requests; a tag also tests and publishes it
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+  # A draft pull request runs nothing: CI starts once it is marked ready for review
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Read-only by default; the publish job adds the OIDC token it needs
 permissions:
@@ -10,6 +19,7 @@ permissions:
 jobs:
   build:
     name: Build distribution 📦
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
 
     steps:
