@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 (2026-12-21)
+
+The plugin works with NetBox Branching: a stored secret is no longer lost in a merge or a sync, provisioning works in a branch, and a DHCP server created in a branch keeps its Application Service. The rendered configurations are the same as in 1.0.2.
+
+### Upgrading from 1.0.2
+No migration, so NetBox Branching's existing branches need no migrating either. Restart NetBox. With NetBox Branching, a stored secret is now set, changed or cleared in main only: a branch refuses it.
 
 ### Fixed — with NetBox Branching, a stored secret was lost in a merge, and could stop a merge or a sync
 A merge rebuilds each object in main from the branch's change log, which since 1.0.1 holds a fingerprint in place of a stored secret. A TSIG key created in a branch reached main with another random secret, an HA relationship with basic auth could not be merged at all, a typed control socket password was replaced, and a secret changed alone in a branch was dropped. None of this showed until after the merge. A stored secret can no longer be set, changed or cleared in a branch, in the forms, the REST API or an import: do it in main, or keep the secret in OpenBao. A secret left empty is still generated, and generated again in main at the merge.
