@@ -1,7 +1,7 @@
 """High availability relationships between DHCP servers."""
 
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
 
@@ -589,7 +589,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         if new_primary.pk == current_primary.pk:
             raise ValidationError(f"Server '{new_primary.name}' already is the primary of '{self.name}'.")
 
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(DHCPServer)):
             migrated = self.migrate_configs_to_new_primary(new_primary)
 
             # Reload both: the caller's instances may be stale, and the role each takes depends on the other's

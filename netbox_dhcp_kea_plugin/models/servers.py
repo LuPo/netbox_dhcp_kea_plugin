@@ -6,7 +6,7 @@ from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models import Prefetch, prefetch_related_objects
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
@@ -595,7 +595,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         if not parent_object:
             return
 
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(DHCPServer)):
             # Link the matching Service if it already exists; otherwise create it.
             service = find_service_for_template(parent_object, self.service_template)
             if service is None:

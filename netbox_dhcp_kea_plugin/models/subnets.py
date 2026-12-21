@@ -5,7 +5,7 @@ import dataclasses
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.prefetch import GenericPrefetch
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.urls import reverse
 from ipam.models import IPAddress, IPRange, Prefix
 from netbox.models import NetBoxModel
@@ -690,7 +690,7 @@ class Subnet(NetBoxModel):
 
         external_id = external_id or None
 
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(Prefix)):
             # Serialise allocations on this prefix so two requests can't be
             # handed the same next address.
             Prefix.objects.select_for_update().get(pk=self.prefix_id)
