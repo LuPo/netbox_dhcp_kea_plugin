@@ -110,6 +110,12 @@ jobs:
           ref: ${{ matrix.netbox }}
           path: netbox-src
 
+      # NetBox builds it from its documentation with mkdocs, and a checkout has
+      # none. Every manage.py command then warns staticfiles.W004 that it is
+      # missing. The tests serve no documentation, so an empty one will do.
+      - name: Create NetBox's documentation directory
+        run: mkdir -p netbox-src/netbox/project-static/docs
+
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
