@@ -95,7 +95,7 @@ Ready to contribute? Here's how to set up `netbox-dhcp-kea-plugin` for local dev
     $ git checkout -b name-of-your-bugfix-or-feature
     ```
 
-6. Commit your changes, push your branch to GitHub, and open a pull request through the GitHub website.
+6. Commit your changes, push your branch to GitHub, and open a pull request through the GitHub website. Open it as a draft while you are still pushing to it: the workflows skip a draft. Mark it ready for review to run them, and from then on they run on every push.
 
 ## Running the tests
 
@@ -156,7 +156,7 @@ The documentation site is built with [Zensical](https://zensical.org) from `docs
 
 ```
 $ make docs          # live preview at http://localhost:8000
-$ make docs-check    # strict build that fails on broken links, as CI does on every pull request
+$ make docs-check    # strict build that fails on broken links, as CI does on every pull request that is ready for review
 ```
 
 ## Formatting and lint
