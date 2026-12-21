@@ -5,6 +5,9 @@
 ### Fixed — with NetBox Branching, provisioning failed in a branch and changing the primary was not one step
 The plugin opened its transactions on NetBox's main database, while in a branch NetBox Branching writes through the branch's own connection. Those writes ran outside any transaction. `static-reservations/provision/` answered 500 in a branch, since locking the prefix needs a transaction, and its rollback when the user's add permission did not cover what it created undid nothing. *Change primary*, and creating a DHCP server's Application Service, could stop part way. Each transaction now opens on the database the branch uses, and a test fails when one does not.
 
+### Fixed — a DHCP server's link to its Application Service was missing from the change log
+A server was linked to the Service its template creates after its change log entry had been written, so no entry showed the link. NetBox Branching merges a server by that entry, so a server created in a branch reached main without its Service, until it was saved again or `repair_dhcp_services` ran. The Service is now found or created first, and the server's own entry holds the link.
+
 ## 1.0.2 (2026-12-18)
 
 Lists, client classes, NetBox's prefix API and the server API take far fewer queries. Every object of the plugin is in GraphQL, and subnets, pools and DDNS domains are in the search. The rendered configurations are the same as in 1.0.1, except that two options of one client class with the same code now always come in the same order.

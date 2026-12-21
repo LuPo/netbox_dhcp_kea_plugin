@@ -569,22 +569,25 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
             if old_instance:
                 old_template = old_instance.service_template
 
-        super().save(*args, **kwargs)
+        with transaction.atomic(using=router.db_for_write(DHCPServer)):
+            # Reconcile the auto-created Application Service whenever a template is
+            # set. This covers three cases: a fresh server, a template change, and
+            # recovery when the back-reference was nulled (Service deleted with
+            # on_delete=SET_NULL) but the template is still present. Before the
+            # server's own save, so that its change log entry holds the link:
+            # NetBox Branching merges a server by that entry, without this save().
+            if self.service_template and (self.service_template != old_template or self.service_id is None):
+                self._link_service_from_template()
+            super().save(*args, **kwargs)
 
-        # Reconcile the auto-created Application Service whenever a template is
-        # set. This covers three cases: a fresh server, a template change, and
-        # recovery when the back-reference was nulled (Service deleted with
-        # on_delete=SET_NULL) but the template is still present.
-        if self.service_template and (self.service_template != old_template or self.service_id is None):
-            self._create_service_from_template()
-
-    def _create_service_from_template(self):
-        """Ensure ``self.service`` points at the Application Service for this
-        server's IP parent object, creating it from the template if needed.
+    def _link_service_from_template(self):
+        """Point ``self.service`` at the Application Service for this server's
+        IP parent object, creating it from the template if needed. The caller
+        saves the server.
 
         Idempotent: links an existing matching Service rather than duplicating
-        it, and guarantees the FK is populated whenever a template is set and
-        the IP has a parent object.
+        it, and sets the FK whenever a template is set and the IP has a parent
+        object.
         """
         if not self.ip_address or not self.ip_address.assigned_object:
             return  # IP not assigned to anything
@@ -595,24 +598,19 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
         if not parent_object:
             return
 
-        with transaction.atomic(using=router.db_for_write(DHCPServer)):
-            # Link the matching Service if it already exists; otherwise create it.
-            service = find_service_for_template(parent_object, self.service_template)
-            if service is None:
-                service = Service.objects.create(
-                    parent_object_type=ContentType.objects.get_for_model(parent_object),
-                    parent_object_id=parent_object.pk,
-                    name=self.service_template.name,
-                    description=self.service_template.description or f"DHCP Server: {self.name}",
-                    **port_fields_from(self.service_template),
-                )
-            if self.ip_address not in service.ipaddresses.all():
-                service.ipaddresses.add(self.ip_address)
-
-            # Populate the back-reference in the same transaction so we can
-            # never end up with a Service but a null FK.
-            DHCPServer.objects.filter(pk=self.pk).update(service=service)
-            self.service = service
+        # Link the matching Service if it already exists; otherwise create it.
+        service = find_service_for_template(parent_object, self.service_template)
+        if service is None:
+            service = Service.objects.create(
+                parent_object_type=ContentType.objects.get_for_model(parent_object),
+                parent_object_id=parent_object.pk,
+                name=self.service_template.name,
+                description=self.service_template.description or f"DHCP Server: {self.name}",
+                **port_fields_from(self.service_template),
+            )
+        if self.ip_address not in service.ipaddresses.all():
+            service.ipaddresses.add(self.ip_address)
+        self.service = service
 
     def delete(self, *args, **kwargs):
         """Delete the auto-created Application Service when DHCPServer is deleted."""
