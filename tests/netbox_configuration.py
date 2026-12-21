@@ -12,6 +12,8 @@ containers in ``.github/workflows/tests.yaml``.
 
 import os
 
+from netbox_branching.utilities import DynamicSchemaDict
+
 
 def _env(name, default):
     return os.environ.get(name, default)
@@ -19,17 +21,25 @@ def _env(name, default):
 
 ALLOWED_HOSTS = ["*"]
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": _env("NETBOX_DB_NAME", "netbox"),
-        "USER": _env("NETBOX_DB_USER", "netbox"),
-        "PASSWORD": _env("NETBOX_DB_PASSWORD", "netbox"),
-        "HOST": _env("NETBOX_DB_HOST", "localhost"),
-        "PORT": _env("NETBOX_DB_PORT", ""),
-        "CONN_MAX_AGE": 300,
+# As NetBox Branching asks: a branch gets a connection of its own, to its
+# schema, and the router sends a branch's reads and writes there.
+DATABASES = DynamicSchemaDict(
+    {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": _env("NETBOX_DB_NAME", "netbox"),
+            "USER": _env("NETBOX_DB_USER", "netbox"),
+            "PASSWORD": _env("NETBOX_DB_PASSWORD", "netbox"),
+            "HOST": _env("NETBOX_DB_HOST", "localhost"),
+            "PORT": _env("NETBOX_DB_PORT", ""),
+            "CONN_MAX_AGE": 300,
+        }
     }
-}
+)
+
+DATABASE_ROUTERS = [
+    "netbox_branching.database.BranchAwareRouter",
+]
 
 
 def _redis(database):
@@ -57,10 +67,13 @@ API_TOKEN_PEPPERS = {
     1: "TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE-TEST-VALUE-DO-NOT-USE",
 }
 
-# Only what the suite imports: netbox_dns backs the DNS integration and DDNS.
+# Only what the suite imports: netbox_dns backs the DNS integration and DDNS,
+# and NetBox Branching is there so that every test runs with it, as many
+# NetBox installations do. tests/test_branching.py merges and syncs branches.
 PLUGINS = [
     "netbox_dns",
     "netbox_dhcp_kea_plugin",
+    "netbox_branching",
 ]
 
 # Both default to off. The DDNS and DNS-record tests exercise them, so the

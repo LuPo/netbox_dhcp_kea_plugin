@@ -240,3 +240,254 @@ def test_without_netbox_branching_no_branch_is_active():
     from netbox_dhcp_kea_plugin import branching
 
     assert branching.active_branch() is None
+
+
+# --- A real branch ---------------------------------------------------------------
+#
+# Provisioning copies main's tables into the branch's schema over other
+# connections, so these tests commit their data: transaction=True. Each one ends
+# by emptying the database, and serialized_rollback brings back what the
+# migrations made, such as the standard option definitions.
+
+REAL_BRANCH = pytest.mark.django_db(transaction=True, serialized_rollback=True)
+
+
+@pytest.fixture
+def make_branch(admin_user):
+    """A function that makes a branch of main as it is now, ready for use."""
+    from netbox_branching.models import Branch
+
+    made = []
+
+    def make(name="lab-changes"):
+        branch = Branch(name=name)
+        branch.save(provision=False)
+        branch.provision(admin_user)
+        branch.refresh_from_db()
+        made.append(branch)
+        return branch
+
+    yield make
+    for branch in made:
+        branch.deprovision()
+
+
+def _in_a_request(user, branch=None):
+    """NetBox logs a change only while it handles a request; in ``branch`` if given."""
+    import uuid
+    from contextlib import ExitStack
+
+    from django.test import RequestFactory
+    from netbox.context_managers import event_tracking
+    from netbox_branching.utilities import activate_branch
+
+    request = RequestFactory().post("/")
+    request.id = uuid.uuid4()
+    request.user = user
+    stack = ExitStack()
+    stack.enter_context(activate_branch(branch))
+    stack.enter_context(event_tracking(request))
+    return stack
+
+
+def _provision_subnet(dhcp_server_factory, prefix):
+    """A subnet in which every free address can be reserved; .1 is the gateway."""
+    from ipam.models import Prefix
+
+    from netbox_dhcp_kea_plugin.models import Subnet
+
+    return Subnet.objects.create(
+        prefix=Prefix.objects.create(prefix=prefix),
+        server=dhcp_server_factory(),
+        routers_option_offset=1,
+        reservations_out_of_pool=False,
+    )
+
+
+def _grant(user, model, *actions, constraints=None):
+    from core.models import ObjectType
+    from users.models import ObjectPermission
+
+    permission = ObjectPermission.objects.create(
+        name=f"{user.username}-{model.__name__}-{'-'.join(actions)}", actions=list(actions), constraints=constraints
+    )
+    permission.users.add(user)
+    permission.object_types.add(ObjectType.objects.get_for_model(model))
+
+
+def _in_branch(branch, model, pk):
+    from netbox_branching.utilities import activate_branch
+
+    with activate_branch(branch):
+        return model.objects.get(pk=pk)
+
+
+@REAL_BRANCH
+class TestARealBranch:
+    def test_a_key_made_in_a_branch_gets_a_secret_in_main(self, make_branch, admin_user):
+        from netbox_dhcp_kea_plugin.models import TSIGKey
+
+        branch = make_branch()
+        with _in_a_request(admin_user, branch):
+            key = TSIGKey(name="lab-key.example.com.", secret_backend="plaintext")
+            key.full_clean()
+            key.save()
+
+        branch.merge(admin_user)
+
+        assert TSIGKey.objects.get(pk=key.pk).secret_plaintext
+
+    def test_a_pasted_secret_is_refused_over_the_api(self, make_branch, api_client):
+        from django.urls import reverse
+
+        branch = make_branch()
+
+        resp = api_client.post(
+            reverse("plugins-api:netbox_dhcp_kea_plugin-api:tsigkey-list"),
+            {"name": "lab-key.example.com.", "secret_backend": "plaintext", "secret_plaintext": TSIG_SECRET},
+            format="json",
+            HTTP_X_NETBOX_BRANCH=branch.schema_id,
+        )
+
+        assert resp.status_code == 400, resp.data
+        assert REFUSED in str(resp.data["secret_plaintext"])
+
+    def test_a_relationship_with_a_password_made_in_main_syncs(self, make_branch, admin_user):
+        """A sync replays main's change log, which holds no secret either."""
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        branch = make_branch()
+        with _in_a_request(admin_user):
+            pair = DHCPHARelationship.objects.create(
+                name="new-pair", mode="hot-standby", ha_basic_auth_user="kea", ha_basic_auth_password=PASSWORD
+            )
+
+        branch.sync(admin_user)
+
+        assert _in_branch(branch, DHCPHARelationship, pair.pk).ha_basic_auth_password == PASSWORD
+
+    def test_a_password_moved_to_openbao_in_main_syncs(self, make_branch, admin_user, relationship):
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        branch = make_branch()
+        with _in_a_request(admin_user):
+            relationship.snapshot()
+            relationship.ha_basic_auth_password_backend = "vault"
+            relationship.ha_basic_auth_password_ref = "dhcp/lab/ha#password"
+            relationship.ha_basic_auth_password = ""
+            relationship.full_clean()
+            relationship.save()
+
+        branch.sync(admin_user)
+
+        synced = _in_branch(branch, DHCPHARelationship, relationship.pk)
+        assert synced.ha_basic_auth_password_ref == "dhcp/lab/ha#password"
+        assert synced.ha_basic_auth_password == ""
+
+    def test_a_secret_changed_in_main_reaches_the_branch(self, make_branch, admin_user):
+        from netbox_dhcp_kea_plugin.models import TSIGKey
+
+        key = TSIGKey.objects.create(
+            name="lab-key.example.com.", secret_backend="plaintext", secret_plaintext=TSIG_SECRET
+        )
+        branch = make_branch()
+        with _in_a_request(admin_user):
+            key.snapshot()
+            key.secret_plaintext = NEW_SECRET
+            key.save()
+
+        branch.sync(admin_user)
+
+        assert _in_branch(branch, TSIGKey, key.pk).secret_plaintext == NEW_SECRET
+
+    def test_provisioning_a_reservation_works_in_a_branch(self, make_branch, api_client, dhcp_server_factory):
+        from django.urls import reverse
+
+        from netbox_dhcp_kea_plugin.models import StaticReservation
+
+        subnet = _provision_subnet(dhcp_server_factory, "10.30.0.0/24")
+        branch = make_branch()
+
+        resp = api_client.post(
+            reverse("plugins-api:netbox_dhcp_kea_plugin-api:staticreservation-provision"),
+            {"subnet": subnet.pk, "mac_address": "AA:BB:CC:00:00:01"},
+            format="json",
+            HTTP_X_NETBOX_BRANCH=branch.schema_id,
+        )
+
+        assert resp.status_code == 201, resp.data
+        assert not StaticReservation.objects.filter(pk=resp.data["id"]).exists()
+        assert _in_branch(branch, StaticReservation, resp.data["id"]).ip_address.address.ip.format() == "10.30.0.2"
+
+    def test_a_reservation_is_allocated_in_a_branch(self, make_branch, admin_user, dhcp_server_factory):
+        """Called on its own, outside the endpoint's transaction: the prefix lock needs one."""
+        from netbox_dhcp_kea_plugin.models import StaticReservation
+
+        subnet = _provision_subnet(dhcp_server_factory, "10.30.0.0/24")
+        branch = make_branch()
+        with _in_a_request(admin_user, branch):
+            reservation, created = subnet.allocate_reservation("AA:BB:CC:00:00:01")
+
+        assert created
+        assert not StaticReservation.objects.filter(pk=reservation.pk).exists()
+        assert _in_branch(branch, StaticReservation, reservation.pk).subnet_id == subnet.pk
+
+    def test_a_refused_provisioning_leaves_nothing_in_the_branch(self, make_branch, dhcp_server_factory):
+        """The add permission covers another subnet only: what was created is rolled back."""
+        from dcim.models import MACAddress
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from ipam.models import IPAddress
+        from netbox_branching.utilities import activate_branch
+        from rest_framework.test import APIClient
+
+        from netbox_dhcp_kea_plugin.models import StaticReservation, Subnet
+
+        subnet = _provision_subnet(dhcp_server_factory, "10.30.0.0/24")
+        other = _provision_subnet(dhcp_server_factory, "10.31.0.0/24")
+        user = get_user_model().objects.create_user(username="provisioner")
+        _grant(user, StaticReservation, "view")
+        _grant(user, StaticReservation, "add", constraints={"subnet_id": other.pk})
+        _grant(user, IPAddress, "add")
+        _grant(user, MACAddress, "add")
+        _grant(user, Subnet, "view")
+        branch = make_branch()
+        api = APIClient()
+        api.force_authenticate(user=user)
+
+        def created():
+            with activate_branch(branch):
+                return StaticReservation.objects.count(), IPAddress.objects.count(), MACAddress.objects.count()
+
+        before = created()
+
+        resp = api.post(
+            reverse("plugins-api:netbox_dhcp_kea_plugin-api:staticreservation-provision"),
+            {"subnet": subnet.pk, "mac_address": "AA:BB:CC:00:00:01"},
+            format="json",
+            HTTP_X_NETBOX_BRANCH=branch.schema_id,
+        )
+
+        assert resp.status_code == 403, resp.data
+        assert created() == before
+
+    def test_a_server_made_in_a_branch_keeps_its_service(self, make_branch, admin_user, service_template):
+        from ipam.models import IPAddress
+        from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
+
+        from netbox_dhcp_kea_plugin.models import DHCPServer
+
+        cluster = Cluster.objects.create(name="lab", type=ClusterType.objects.create(name="lab", slug="lab"))
+        vm = VirtualMachine.objects.create(name="dhcp-lab", cluster=cluster)
+        ip = IPAddress.objects.create(
+            address="10.50.0.10/24", assigned_object=VMInterface.objects.create(virtual_machine=vm, name="eth0")
+        )
+        branch = make_branch()
+        with _in_a_request(admin_user, branch):
+            server = DHCPServer.objects.create(name="dhcp-lab", ip_address=ip, service_template=service_template)
+
+        branch.merge(admin_user)
+
+        merged = DHCPServer.objects.get(pk=server.pk)
+        assert merged.service_id == server.service_id
+        assert merged.service.name == service_template.name

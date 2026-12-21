@@ -393,6 +393,7 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import get_model_default
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {
@@ -400,7 +401,7 @@ class TestModelDefaults:
                         "max_lifetime": 1800,
                     },
                 },
-            }
+            },
         }
 
         assert get_model_default("Subnet", "valid_lifetime") == 900
@@ -411,9 +412,10 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import get_model_default
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {},
-            }
+            },
         }
 
         assert get_model_default("Subnet", "valid_lifetime", 3600) == 3600
@@ -423,7 +425,7 @@ class TestModelDefaults:
         """get_model_default returns fallback when model_defaults is not set at all."""
         from netbox_dhcp_kea_plugin.models import get_model_default
 
-        settings.PLUGINS_CONFIG = {"netbox_dhcp_kea_plugin": {}}
+        settings.PLUGINS_CONFIG = {**settings.PLUGINS_CONFIG, "netbox_dhcp_kea_plugin": {}}
 
         assert get_model_default("Subnet", "valid_lifetime", 3600) == 3600
 
@@ -432,9 +434,10 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import get_model_default
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {},
-            }
+            },
         }
 
         assert get_model_default("Subnet", "nonexistent") is None
@@ -444,11 +447,12 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import get_model_default
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {"valid_lifetime": 900},
                 },
-            }
+            },
         }
 
         assert get_model_default("UnknownModel", "some_field", 42) == 42
@@ -458,6 +462,7 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import Subnet
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {
@@ -465,7 +470,7 @@ class TestModelDefaults:
                         "max_lifetime": 2400,
                     },
                 },
-            }
+            },
         }
 
         subnet = Subnet.objects.create(
@@ -482,6 +487,7 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.models import Subnet
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {
@@ -489,7 +495,7 @@ class TestModelDefaults:
                         "max_lifetime": 2400,
                     },
                 },
-            }
+            },
         }
 
         subnet = Subnet.objects.create(
@@ -508,6 +514,7 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.forms import SubnetForm
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {
@@ -515,7 +522,7 @@ class TestModelDefaults:
                         "max_lifetime": 1200,
                     },
                 },
-            }
+            },
         }
 
         form = SubnetForm()
@@ -528,6 +535,7 @@ class TestModelDefaults:
         from netbox_dhcp_kea_plugin.forms import SubnetForm
 
         settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
             "netbox_dhcp_kea_plugin": {
                 "model_defaults": {
                     "Subnet": {
@@ -535,7 +543,7 @@ class TestModelDefaults:
                         "max_lifetime": 1200,
                     },
                 },
-            }
+            },
         }
 
         subnet = subnet_factory()

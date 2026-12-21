@@ -731,7 +731,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, NetBoxModel):
     def clean(self):
         """Validate HA and control socket configuration."""
         super().clean()
-        self._refuse_secret_changes_in_a_branch()
+        self._secrets_follow_main_in_a_branch()
 
         # The control socket's credentials go into a directory named after the server
         problem = secret_file_name_problem(self, "DHCP server")

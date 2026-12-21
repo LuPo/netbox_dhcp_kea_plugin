@@ -234,7 +234,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         empty too, and "password required" alone would point the wrong way.
         """
         super().clean()
-        self._refuse_secret_changes_in_a_branch()
+        self._secrets_follow_main_in_a_branch()
 
         errors = self._credential_problems()
         # The basic-auth password goes into a file named after the relationship

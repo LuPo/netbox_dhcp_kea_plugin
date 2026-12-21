@@ -13,6 +13,7 @@ nav = [
   { "Features" = "features.md" },
   { "Usage" = "usage.md" },
   { "GraphQL" = "graphql.md" },
+  { "NetBox Branching" = "branching.md" },
   { "Guides" = [
       "guides/index.md",
       { "Class-conditional option delivery" = "guides/class-conditional-option-delivery.md" },

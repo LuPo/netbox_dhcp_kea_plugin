@@ -55,6 +55,30 @@ def enable_db_access_for_all_tests(db):
     pass
 
 
+@pytest.fixture(scope="session", autouse=True)
+def restore_the_database_after_transactional_tests(django_db_setup, django_db_blocker):
+    """Leave the test database with the rows the migrations made.
+
+    A test marked ``transaction=True`` empties every table when it ends, and
+    ``serialized_rollback`` puts the rows back only before the next such test.
+    pytest-django runs those last, so the session would end on an empty
+    database, and with ``--reuse-db`` the next one would start without the
+    standard option definitions and hooks. tests/test_branching.py has such
+    tests.
+    """
+    yield
+    from django.db import connections
+
+    connection = connections["default"]
+    contents = getattr(connection, "_test_serialized_contents", None)
+    if not contents:
+        return
+    # Still the test database: django_db_setup is torn down after this fixture
+    assert connection.settings_dict["NAME"].startswith("test_")
+    with django_db_blocker.unblock():
+        connection.creation.deserialize_db_from_string(contents)
+
+
 @pytest.fixture
 def manufacturer(db):
     """Create a test Manufacturer."""

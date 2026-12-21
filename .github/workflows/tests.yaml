@@ -43,9 +43,11 @@ jobs:
       matrix:
         include:
           # netbox-plugin-dns tracks NetBox minor versions: 1.7 for 4.7.
+          # So does netbox-branching: 1.2 for 4.7.
           # The whole suite. Its tests marked "kea" run Kea 3.0, the LTS, with every check on.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
+            netbox-branching: "~=1.2.5"
             python: "3.14"
             kea: kea-3-0
             kea-flags: ""
@@ -61,6 +63,7 @@ jobs:
           # has authentication.
           - netbox: v4.7.7
             netbox-dns: "~=1.7.0"
+            netbox-branching: "~=1.2.5"
             python: "3.14"
             kea: kea-3-2
             kea-flags: ""
@@ -114,6 +117,10 @@ jobs:
       - name: Install netbox-plugin-dns
         run: pip install "netbox-plugin-dns${{ matrix.netbox-dns }}"
 
+      # tests/netbox_configuration.py enables it, so every test runs with it
+      - name: Install netbox-branching
+        run: pip install "netboxlabs-netbox-branching${{ matrix.netbox-branching }}"
+
       - name: Install the plugin with its test extra
         run: pip install -e ".[test]"
 
@@ -131,14 +138,15 @@ jobs:
 
       # Building the test database runs every NetBox migration, which takes
       # about five minutes. A dump of it is cached under a key made of what
-      # decides the schema: NetBox's tag, the netbox-dns release pip installed,
-      # and this plugin's migrations.
+      # decides the schema: NetBox's tag, the netbox-dns and netbox-branching
+      # releases pip installed, and this plugin's migrations.
       - name: Name the test database's cache
         id: testdb
         run: |
           dns_version=$(pip show netbox-plugin-dns | sed -n 's/^Version: //p')
+          branching_version=$(pip show netboxlabs-netbox-branching | sed -n 's/^Version: //p')
           migrations=${{ hashFiles('netbox_dhcp_kea_plugin/migrations/*.py') }}
-          echo "key=testdb-v1-netbox-${{ matrix.netbox }}-dns-${dns_version}-${migrations}" >> "$GITHUB_OUTPUT"
+          echo "key=testdb-v1-netbox-${{ matrix.netbox }}-dns-${dns_version}-branching-${branching_version}-${migrations}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the cached test database
         id: testdb-cache

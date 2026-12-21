@@ -2,14 +2,19 @@
 
 ## Unreleased
 
-### Fixed — with NetBox Branching, a stored secret set in a branch was lost or broke the merge
+### Fixed — with NetBox Branching, a stored secret was lost in a merge, and could stop a merge or a sync
 A merge rebuilds each object in main from the branch's change log, which since 1.0.1 holds a fingerprint in place of a stored secret. A TSIG key created in a branch reached main with another random secret, an HA relationship with basic auth could not be merged at all, a typed control socket password was replaced, and a secret changed alone in a branch was dropped. None of this showed until after the merge. A stored secret can no longer be set, changed or cleared in a branch, in the forms, the REST API or an import: do it in main, or keep the secret in OpenBao. A secret left empty is still generated, and generated again in main at the merge.
+
+A sync, which brings main's changes into a branch the same way, had the same gap. A branch could not be synced once main had an HA relationship with a stored password that the branch did not, nor after a stored password was moved to OpenBao in main, and a secret changed in main stayed old in the branch. In a branch, an object that main has now takes main's secret, when the branch is synced or the object is saved there.
 
 ### Fixed — with NetBox Branching, provisioning failed in a branch and changing the primary was not one step
 The plugin opened its transactions on NetBox's main database, while in a branch NetBox Branching writes through the branch's own connection. Those writes ran outside any transaction. `static-reservations/provision/` answered 500 in a branch, since locking the prefix needs a transaction, and its rollback when the user's add permission did not cover what it created undid nothing. *Change primary*, and creating a DHCP server's Application Service, could stop part way. Each transaction now opens on the database the branch uses, and a test fails when one does not.
 
 ### Fixed — a DHCP server's link to its Application Service was missing from the change log
 A server was linked to the Service its template creates after its change log entry had been written, so no entry showed the link. NetBox Branching merges a server by that entry, so a server created in a branch reached main without its Service, until it was saved again or `repair_dhcp_services` ran. The Service is now found or created first, and the server's own entry holds the link.
+
+### Added — a NetBox Branching page, and the tests run with NetBox Branching
+The documentation has a *NetBox Branching* page: what follows a branch, how stored secrets behave, and that existing branches need migrating after an upgrade that brings migrations. The test settings enable netbox-branching 1.2, so CI runs every test with it, and `tests/test_branching.py` makes real branches, merges and syncs them. To run the tests, install it next to netbox-plugin-dns, as CONTRIBUTING.md says.
 
 ## 1.0.2 (2026-12-18)
 
