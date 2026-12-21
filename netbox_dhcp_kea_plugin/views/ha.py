@@ -134,12 +134,19 @@ class DHCPHARelationshipChangePrimaryView(generic.ObjectEditView):
             except ValidationError as error:
                 form.add_error(None, error.messages)
             else:
-                messages.success(
-                    request,
-                    _(
+                if moved["boot_fields"]:
+                    text = _(
+                        "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data, and the boot fields."
+                    )
+                else:
+                    text = _(
                         "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
                         "{subnets} subnet(s), {classes} client class(es), {options} option data."
-                    ).format(
+                    )
+                messages.success(
+                    request,
+                    text.format(
                         new_primary=new_primary.name,
                         relationship=relationship.name,
                         former_primary=former_primary.name,

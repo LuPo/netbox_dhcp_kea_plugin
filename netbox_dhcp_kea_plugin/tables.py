@@ -234,6 +234,10 @@ class DHCPServerTable(NetBoxTable):
     adaptive_lease_time_threshold = tables.Column(verbose_name="Adaptive Lease Threshold")
 
     pki_fqdn = tables.Column(verbose_name="PKI FQDN")
+    next_server_address = tables.Column(linkify=True, verbose_name="Next Server (IPAM)")
+    next_server = tables.Column(verbose_name="Next Server")
+    server_hostname = tables.Column(verbose_name="Server Hostname")
+    boot_file_name = tables.Column(verbose_name="Boot File Name")
 
     class Meta(NetBoxTable.Meta):
         model = DHCPServer
@@ -262,6 +266,10 @@ class DHCPServerTable(NetBoxTable):
             "log_severity",
             "allocator",
             "adaptive_lease_time_threshold",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
             "actions",
         )
         default_columns = ("name", "description", "ip_address", "status", "ha_relationship", "ha_role")
@@ -272,6 +280,7 @@ class ClientClassTable(NetBoxTable):
     id = tables.Column(verbose_name="ID")
     test_expression = tables.Column(verbose_name="Test Expression")
     only_in_additional_list = BooleanColumn(verbose_name="Only in Additional List")
+    next_server_address = tables.Column(linkify=True, verbose_name="Next Server (IPAM)")
     next_server = tables.Column(verbose_name="Next Server")
     server_hostname = tables.Column(verbose_name="Server Hostname")
     boot_file_name = tables.Column(verbose_name="Boot File Name")
@@ -287,6 +296,7 @@ class ClientClassTable(NetBoxTable):
             "test_expression",
             "template_test",
             "only_in_additional_list",
+            "next_server_address",
             "next_server",
             "server_hostname",
             "boot_file_name",
@@ -335,6 +345,10 @@ class SubnetTable(NetBoxTable):
     reservations_out_of_pool = tables.BooleanColumn(verbose_name="Res. Out-of-Pool")
     reservations_only = tables.BooleanColumn(verbose_name="Res. Only")
     auto_reservations = tables.BooleanColumn(verbose_name="Auto Res.")
+    next_server_address = tables.Column(linkify=True, verbose_name="Next Server (IPAM)")
+    next_server = tables.Column(verbose_name="Next Server")
+    server_hostname = tables.Column(verbose_name="Server Hostname")
+    boot_file_name = tables.Column(verbose_name="Boot File Name")
 
     class Meta(NetBoxTable.Meta):
         model = Subnet
@@ -354,6 +368,10 @@ class SubnetTable(NetBoxTable):
             "reservations_out_of_pool",
             "reservations_only",
             "auto_reservations",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
             "id",
             "actions",
         )

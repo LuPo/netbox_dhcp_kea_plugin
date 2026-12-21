@@ -545,6 +545,8 @@ class DHCPServerSerializer(NetBoxModelSerializer):
     ddns_policy = serializers.SerializerMethodField()
     # kea_version as stored (blank follows the setting); this is what the server runs.
     effective_kea_version = serializers.CharField(read_only=True)
+    # Written as an IP address ID (or null to clear), read back as a brief object.
+    next_server_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
 
     class Meta:
         model = DHCPServer
@@ -561,6 +563,10 @@ class DHCPServerSerializer(NetBoxModelSerializer):
             "service_template",
             "service",
             "option_data",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",
@@ -700,6 +706,8 @@ class ClientClassSerializer(NetBoxModelSerializer):
         required=False,
         many=True,
     )
+    # Written as an IP address ID (or null to clear), read back as a brief object.
+    next_server_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
 
     def validate_option_data(self, value):
         """Hold API writes to the same option data rules as the client class form."""
@@ -730,6 +738,7 @@ class ClientClassSerializer(NetBoxModelSerializer):
             "servers",
             "option_data",
             "only_in_additional_list",
+            "next_server_address",
             "next_server",
             "server_hostname",
             "boot_file_name",
@@ -773,6 +782,8 @@ class SubnetSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
     )
     router_ip = serializers.SerializerMethodField()
     ddns_policy = serializers.SerializerMethodField()
+    # Written as an IP address ID (or null to clear), read back as a brief object.
+    next_server_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
 
     class Meta:
         model = Subnet
@@ -795,6 +806,10 @@ class SubnetSerializer(UniqueOptionDataMixin, NetBoxModelSerializer):
             "option_data",
             "client_class",
             "evaluate_additional_classes",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",

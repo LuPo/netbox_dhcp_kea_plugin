@@ -564,8 +564,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
     def change_primary(self, new_primary):
         """Make ``new_primary`` the primary of this relationship, in one step.
 
-        The current primary's subnets, client classes and global option data move to
-        the new one, and the two servers swap roles: the former primary takes the role
+        The current primary's subnets, client classes, global option data and boot
+        fields move to the new one, and the two servers swap roles: the former primary takes the role
         the new primary had. Done as a whole or not at all, since a primary cannot give
         up its role while it holds anything, and nothing can be assigned to a
         non-primary member.
@@ -574,7 +574,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             new_primary: The member DHCPServer that becomes the primary.
 
         Returns:
-            dict: What moved, as from migrate_configs_to_new_primary().
+            dict: What moved, as from migrate_configs_to_new_primary(), and ``boot_fields``:
+                whether the former primary had any.
 
         Raises:
             ValidationError: If the relationship has no primary, the server is not a
@@ -597,10 +598,19 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             former_primary = DHCPServer.objects.get(pk=current_primary.pk)
             promoted = DHCPServer.objects.get(pk=new_primary.pk)
             former_role = promoted.ha_role
+            promoted.snapshot()
+
+            # The boot fields too. The new primary takes them with its role below, as a
+            # non-primary member can't hold them.
+            migrated["boot_fields"] = former_primary.has_boot_fields
+            if former_primary.has_boot_fields:
+                former_primary.snapshot()
+                former_primary.move_boot_fields_to(promoted)
+                former_primary.full_clean()
+                former_primary.save()
 
             # The new primary first, so the relationship is never without one in between.
             # The former primary holds nothing by now, which lets both changes through.
-            promoted.snapshot()
             promoted.ha_role = "primary"
             promoted.full_clean()
             promoted.save()

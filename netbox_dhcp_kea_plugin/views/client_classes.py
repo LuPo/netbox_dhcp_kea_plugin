@@ -17,7 +17,7 @@ from ..ui import panels as ui_panels
 # ClientClass Views
 @register_model_view(models.ClientClass)
 class ClientClassView(generic.ObjectView):
-    queryset = models.ClientClass.objects.all()
+    queryset = models.ClientClass.objects.select_related("next_server_address")
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -40,7 +40,9 @@ class ClientClassView(generic.ObjectView):
 @register_model_view(models.ClientClass, "list", path="", detail=False)
 class ClientClassListView(ImportReadyExportMixin, generic.ObjectListView):
     import_form = forms.ClientClassImportForm
-    queryset = models.ClientClass.objects.annotate(option_data_count=Count("option_data"))
+    queryset = models.ClientClass.objects.select_related("next_server_address").annotate(
+        option_data_count=Count("option_data")
+    )
     table = tables.ClientClassTable
     filterset = filtersets.ClientClassFilterSet
     filterset_form = forms.ClientClassFilterForm

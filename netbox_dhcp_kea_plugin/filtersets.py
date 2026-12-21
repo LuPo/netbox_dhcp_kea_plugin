@@ -2,6 +2,7 @@ import django_filters
 from dcim.choices import DeviceStatusChoices
 from dcim.models import Manufacturer
 from django.db.models import Q
+from ipam.models import IPAddress
 from netbox.filtersets import NetBoxModelFilterSet
 from netbox.plugins.utils import get_plugin_config
 from utilities.filtersets import register_filterset
@@ -28,6 +29,15 @@ from .models import (
 )
 
 
+def next_server_address_filter():
+    """The client classes or subnets whose next server is one of these IPAM addresses."""
+    return django_filters.ModelMultipleChoiceFilter(
+        field_name="next_server_address",
+        queryset=IPAddress.objects.all(),
+        label="Next server (IPAM)",
+    )
+
+
 @register_filterset
 class DHCPServerFilterSet(NetBoxModelFilterSet):
     status = django_filters.MultipleChoiceFilter(choices=DeviceStatusChoices, label="Status")
@@ -42,6 +52,7 @@ class DHCPServerFilterSet(NetBoxModelFilterSet):
     ctrl_socket_type = django_filters.ChoiceFilter(
         choices=DHCPServer.CTRL_SOCKET_TYPE_CHOICES, label="Control Socket Type"
     )
+    next_server_address_id = next_server_address_filter()
     stork_agent_group = django_filters.ModelChoiceFilter(
         queryset=StorkAgentGroup.objects.all(), label="Stork Agent Group"
     )
@@ -212,10 +223,19 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
         method="filter_subnet",
         label="Server of subnet",
     )
+    next_server_address_id = next_server_address_filter()
 
     class Meta:
         model = ClientClass
-        fields = ["id", "name", "only_in_additional_list", "template_test", "server_id", "subnet_id"]
+        fields = [
+            "id",
+            "name",
+            "only_in_additional_list",
+            "template_test",
+            "server_id",
+            "subnet_id",
+            "next_server_address_id",
+        ]
 
     def filter_subnet(self, queryset, name, value):
         if not value:
@@ -239,6 +259,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
     reservations_out_of_pool = django_filters.BooleanFilter(label="Reservations Out-of-Pool")
     reservations_only = django_filters.BooleanFilter(label="Reservations Only")
     auto_reservations = django_filters.BooleanFilter(label="Auto Reservations")
+    next_server_address_id = next_server_address_filter()
 
     class Meta:
         model = Subnet
@@ -247,6 +268,7 @@ class SubnetFilterSet(NetBoxModelFilterSet):
             "prefix",
             "server",
             "client_class",
+            "next_server_address_id",
             "reservations_global",
             "reservations_in_subnet",
             "reservations_out_of_pool",

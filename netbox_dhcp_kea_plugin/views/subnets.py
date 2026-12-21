@@ -19,9 +19,9 @@ from ..ui import panels as ui_panels
 # Subnet Views
 @register_model_view(models.Subnet)
 class SubnetView(generic.ObjectView):
-    queryset = models.Subnet.objects.select_related("prefix", "server", "client_class").prefetch_related(
-        "option_data", "evaluate_additional_classes"
-    )
+    queryset = models.Subnet.objects.select_related(
+        "prefix", "server", "client_class", "next_server_address"
+    ).prefetch_related("option_data", "evaluate_additional_classes")
     template_name = "generic/object.html"
     layout = layout.SimpleLayout(
         left_panels=[
@@ -51,7 +51,7 @@ class SubnetView(generic.ObjectView):
 @register_model_view(models.Subnet, "list", path="", detail=False)
 class SubnetListView(ImportReadyExportMixin, generic.ObjectListView):
     import_form = forms.SubnetImportForm
-    queryset = models.Subnet.objects.select_related("prefix", "server").annotate(
+    queryset = models.Subnet.objects.select_related("prefix", "server", "next_server_address").annotate(
         pool_count=Count("subnet_pools"),
     )
     table = tables.SubnetTable

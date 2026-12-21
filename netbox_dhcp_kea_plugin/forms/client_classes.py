@@ -18,7 +18,14 @@ from ..models import (
     DHCPServer,
     OptionData,
 )
-from .common import redirect_servers_to_ha_primary, validate_unique_option_data_space_code
+from ..models.boot import BOOT_FIELDS
+from .common import (
+    NextServerFormMixin,
+    next_server_address_field,
+    next_server_address_import_field,
+    redirect_servers_to_ha_primary,
+    validate_unique_option_data_space_code,
+)
 
 
 def validate_single_option43_space(option_data):
@@ -51,7 +58,7 @@ def validate_single_option43_space(option_data):
         )
 
 
-class ClientClassForm(NetBoxModelForm):
+class ClientClassForm(NextServerFormMixin, NetBoxModelForm):
     servers = DynamicModelMultipleChoiceField(
         queryset=DHCPServer.objects.all(),
         required=False,
@@ -62,6 +69,7 @@ class ClientClassForm(NetBoxModelForm):
         required=False,
         help_text="Option data to send to clients matching this class",
     )
+    next_server_address = next_server_address_field()
 
     class Meta:
         model = ClientClass
@@ -78,9 +86,7 @@ class ClientClassForm(NetBoxModelForm):
             "servers",
             "option_data",
             "only_in_additional_list",
-            "next_server",
-            "server_hostname",
-            "boot_file_name",
+            *BOOT_FIELDS,
             "tags",
         )
         widgets = {
@@ -96,7 +102,7 @@ class ClientClassForm(NetBoxModelForm):
         FieldSet("user_context", name="User Context"),
         FieldSet("servers", "option_data", name="Assignments"),
         FieldSet("only_in_additional_list", name="Evaluation"),
-        FieldSet("next_server", "server_hostname", "boot_file_name", name="Boot Options"),
+        FieldSet(*BOOT_FIELDS, name="Boot Options"),
     )
 
     def __init__(self, *args, **kwargs):
@@ -163,6 +169,8 @@ class ClientClassFilterForm(NetBoxModelFilterSetForm):
 
 
 class ClientClassImportForm(NetBoxModelImportForm):
+    next_server_address = next_server_address_import_field()
+
     class Meta:
         model = ClientClass
         fields = (
@@ -170,8 +178,6 @@ class ClientClassImportForm(NetBoxModelImportForm):
             "test_expression",
             "description",
             "only_in_additional_list",
-            "next_server",
-            "server_hostname",
-            "boot_file_name",
+            *BOOT_FIELDS,
             "tags",
         )

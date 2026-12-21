@@ -148,6 +148,7 @@ class DHCPServerViewSet(NetBoxModelViewSet):
         "ddns_policy",
         "ha_relationship__d2_daemon",
         "ha_relationship__ddns_policy",
+        "next_server_address",
     ).prefetch_related(
         Prefetch("option_data", queryset=OptionData.for_lists()),
         "ha_relationship__servers",
@@ -211,15 +212,15 @@ class DHCPServerViewSet(NetBoxModelViewSet):
 
 
 class ClientClassViewSet(NetBoxModelViewSet):
-    queryset = ClientClass.objects.prefetch_related("option_data")
+    queryset = ClientClass.objects.select_related("next_server_address").prefetch_related("option_data")
     serializer_class = ClientClassSerializer
     filterset_class = filtersets.ClientClassFilterSet
 
 
 class SubnetViewSet(NetBoxModelViewSet):
-    queryset = Subnet.objects.select_related("prefix", "server", "client_class").prefetch_related(
-        "option_data", "evaluate_additional_classes"
-    )
+    queryset = Subnet.objects.select_related(
+        "prefix", "server", "client_class", "next_server_address"
+    ).prefetch_related("option_data", "evaluate_additional_classes")
     serializer_class = SubnetSerializer
     filterset_class = filtersets.SubnetFilterSet
 
