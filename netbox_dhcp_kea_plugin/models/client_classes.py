@@ -112,6 +112,10 @@ class ClientClass(NetBoxModel):
         if problem:
             raise ValidationError({"test_expression": problem})
 
+        problem = self._flag_problem()
+        if problem:
+            raise ValidationError({"only_in_additional_list": problem})
+
         if self.template_test and not self.test_expression:
             raise ValidationError(
                 {
@@ -144,6 +148,42 @@ class ClientClass(NetBoxModel):
         return (
             f"The test uses {listed}, but no client class has that name, nor does any of Kea's own classes. "
             "Kea refuses a test that uses a class it does not know."
+        )
+
+    # How many of the subnets and pools that list a class _flag_problem() names
+    LISTED_IN_MESSAGE = 5
+
+    def _flag_problem(self):
+        """Why 'Only in additional list' can't be switched off, or None.
+
+        Subnets and pools list a class in evaluate-additional-classes so that Kea
+        evaluates it there only. Without the flag Kea evaluates it for every client
+        on every subnet, and its option data goes to every client it matches: one
+        subnet's value would reach all of them. Checked only when the flag is
+        switched off, so a class saved without it before stays editable.
+        """
+        if self.only_in_additional_list or self.pk is None:
+            return None
+        if not name_changed(self, "only_in_additional_list"):
+            return None
+
+        subnets = self.subnet_evaluations.select_related("prefix").order_by("prefix__prefix")
+        pools = self.pool_evaluations.select_related("subnet__prefix", "ip_range").order_by(
+            "subnet__prefix__prefix", "ip_range__start_address"
+        )
+        total = subnets.count() + pools.count()
+        if not total:
+            return None
+
+        shown = [str(subnet) for subnet in subnets[: self.LISTED_IN_MESSAGE]]
+        shown += [str(pool) for pool in pools[: self.LISTED_IN_MESSAGE - len(shown)]]
+        listed = ", ".join(shown)
+        if total > len(shown):
+            listed += f" and {total - len(shown)} more"
+        return (
+            f"This class is in Evaluate additional classes of {listed}. Without 'Only in additional list', "
+            "Kea would evaluate it for every client on every subnet, and its option data would go to every "
+            "client it matches. Remove it from there first."
         )
 
     # KEA's own option 43 definition encapsulates this space, so a class using it needs none.

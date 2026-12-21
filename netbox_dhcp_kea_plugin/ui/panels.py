@@ -475,7 +475,11 @@ class RedundantEvaluationClassesPanel(panels.ObjectPanel):
 
     def get_context(self, context):
         ctx = super().get_context(context)
-        redundant = list(ctx["object"].evaluate_additional_classes.filter(only_in_additional_list=False))
+        redundant = list(
+            ctx["object"]
+            .evaluate_additional_classes.filter(only_in_additional_list=False)
+            .prefetch_related("option_data")
+        )
         return {**ctx, "redundant_eval_classes": redundant}
 
     def should_render(self, context):

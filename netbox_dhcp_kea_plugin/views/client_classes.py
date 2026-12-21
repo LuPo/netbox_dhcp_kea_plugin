@@ -105,18 +105,18 @@ class ClientClassEditView(generic.ObjectEditView):
                 f"All HA peers will automatically use this client class.",
             )
 
-        # Check if we need to show warning for only_in_additional_list (only if form saved successfully)
-        if form and hasattr(form, "instance") and form.instance.pk:
-            is_now_enabled = form.instance.only_in_additional_list
-            if not was_enabled and is_now_enabled:
-                prefix_count = form.instance.subnet_items.count()
-                if prefix_count == 0:
-                    messages.warning(
-                        request,
-                        f"Warning: '{form.instance.name}' now has 'Only in additional list' enabled but is not assigned to any "
-                        f"prefixes. The class will be defined in the KEA configuration but never evaluated. "
-                        f"No clients will match this class until you assign it to subnets via Prefix DHCP Config.",
-                    )
+        # The flag switched on in a saved edit, on a class nothing lists. The form
+        # above is rebuilt on a new instance, so the saved class is read again.
+        if kwargs.get("pk") and not was_enabled and response.status_code == 302:
+            saved = models.ClientClass.objects.filter(pk=kwargs["pk"]).first()
+            listed = saved and (saved.subnet_evaluations.exists() or saved.pool_evaluations.exists())
+            if saved and saved.only_in_additional_list and not listed:
+                messages.warning(
+                    request,
+                    f"'{saved.name}' now has 'Only in additional list', and no subnet or pool lists it in "
+                    "Evaluate additional classes: Kea never evaluates it, so no client matches it. "
+                    "List it on the subnets or pools it is for.",
+                )
 
         return response
 

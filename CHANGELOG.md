@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed — switching off *Only in additional list* sent a class's options to every subnet
+A subnet or pool lists a client class in *Evaluate additional classes* so that Kea evaluates it there only, as for a WLAN controller sent through option 43 to one group of subnets. Without *Only in additional list*, Kea evaluates the class for every client on every subnet, so its option data goes to every client it matches. The flag could be switched off on a class that subnets list, in the form, an import or the REST API, and one group's controller then went to the access points of all of them. That is now refused while a subnet or pool lists the class, and the message names them. A class saved so before stays editable: the check runs only when the flag is switched off.
+
+The *Redundant Evaluate-Additional-Classes* panel of a subnet or pool, which shows such classes, says where their option data goes and lists it.
+
+### Fixed — switching on *Only in additional list* never warned
+The class edit view meant to warn when the flag was switched on for a class that no subnet or pool lists, which Kea then never evaluates, but the check never ran. It does now.
+
 ## 1.0.3 (2026-12-21)
 
 The plugin works with NetBox Branching: a stored secret is no longer lost in a merge or a sync, provisioning works in a branch, and a DHCP server created in a branch keeps its Application Service. The rendered configurations are the same as in 1.0.2.
