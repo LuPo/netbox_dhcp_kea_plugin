@@ -97,6 +97,22 @@ def test_reservation_defaults_are_on_the_right_and_there_is_no_summary():
     assert "Reservation Mode Defaults" in right_titles
 
 
+def test_the_warnings_span_both_columns_above_the_panels():
+    """In the right column they pushed the server's own panels down."""
+    from netbox_dhcp_kea_plugin.views.servers import DHCPServerView
+
+    warnings = "netbox_dhcp_kea_plugin/panels/server_class_warnings.html"
+
+    def templates(row):
+        return [getattr(panel, "template_name", None) for column in row.columns for panel in column.panels]
+
+    top, *below = DHCPServerView.layout.rows
+
+    assert len(top.columns) == 1
+    assert warnings in templates(top)
+    assert not any(warnings in templates(row) for row in below)
+
+
 def test_the_server_page_does_not_render_the_configuration(logged_in, server, monkeypatch):
     """It did, to count five lists, which took seconds on a server with many reservations."""
     from netbox_dhcp_kea_plugin.models import DHCPServer
