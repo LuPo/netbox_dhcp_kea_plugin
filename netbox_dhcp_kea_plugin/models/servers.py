@@ -1397,6 +1397,15 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         source = self.config_source()
         return source if source.pk != self.pk else None
 
+    def get_unconditional_classes(self):
+        """The server's classes without a test that no subnet or pool has to list, for its checks.
+
+        A class that a reservation profile gives is left out: its reservations assign it.
+        """
+        return self.client_classes.filter(
+            test_expression="", only_in_additional_list=False, reservation_profiles__isnull=True
+        )
+
     def get_unused_only_in_additional_list_classes(self):
         """Get client classes with only_in_additional_list=True that are not used in any subnet or pool.
 
@@ -1413,8 +1422,12 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if not self.configures_itself():
             return []
 
-        # Get all classes with only_in_additional_list=True assigned to this server
-        only_in_list_classes = list(self.client_classes.filter(only_in_additional_list=True))
+        # Get all classes with only_in_additional_list=True assigned to this server.
+        # One that a reservation profile gives is used: a reservation assigns a class
+        # whatever lists it.
+        only_in_list_classes = list(
+            self.client_classes.filter(only_in_additional_list=True, reservation_profiles__isnull=True)
+        )
 
         if not only_in_list_classes:
             return []
@@ -1628,7 +1641,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 )
             )
         if self.configures_itself():
-            for cc in self.client_classes.filter(test_expression="", only_in_additional_list=False):
+            for cc in self.get_unconditional_classes():
                 problems.append(
                     ConfigProblem(
                         WARNING, "The class has no test and is evaluated for every packet: it matches all.", cc
@@ -1740,20 +1753,42 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return sockets
 
     def _config_sources(self):
-        """The subnets, client classes and global options the configuration is built from, as lists.
+        """The subnets, client classes and global options the configuration is built from, as lists,
+        and what reservation profiles give the subnets' reservations.
 
         In HA they are the primary's. What rendering reads from each is loaded
         for all of them in a few queries; left to the loops in to_kea_dict, every
         subnet, class and option looked it up one query at a time.
+
+        The classes are the server's, then the ones its reservations name through
+        their profiles. Kea takes a reservation that names a class it has no definition
+        of, and gives its host nothing for it: the definition holds the options. A class
+        that is here for its reservations only comes without its test: see
+        ClientClass.assigned_by_reservation().
         """
         from .options import OptionData
-        from .subnets import load_reservation_addresses, prefetch_for_config  # subnets imports this module
+        from .subnets import (  # subnets imports this module
+            load_reservation_addresses,
+            load_reservation_profiles,
+            prefetch_for_config,
+        )
 
         subnets = list(self.get_effective_subnet_items())
         prefetch_for_config(subnets)
         # Only IPv4 prefixes are rendered, so only they need their reservations
-        load_reservation_addresses([subnet for subnet in subnets if subnet.prefix.prefix.version == 4])
+        rendered_subnets = [subnet for subnet in subnets if subnet.prefix.prefix.version == 4]
+        load_reservation_addresses(rendered_subnets)
+        reservation_profiles = load_reservation_profiles(rendered_subnets)
         client_classes = list(self.get_effective_client_classes())
+        own = {client_class.pk for client_class in client_classes}
+        client_classes += sorted(
+            (
+                client_class.assigned_by_reservation()
+                for client_class in reservation_profiles.classes_in_use()
+                if client_class.pk not in own
+            ),
+            key=lambda client_class: client_class.name,
+        )
         prefetch_related_objects(
             client_classes, Prefetch("option_data", queryset=OptionData.for_config()), "next_server_address"
         )
@@ -1765,7 +1800,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "definition__vendor_option_space",
             "ip_sources__ip_source",
         )
-        return subnets, client_classes, global_option_data
+        return subnets, client_classes, global_option_data, reservation_profiles
 
     def to_kea_dict(self, problems=None):
         """Return a complete KEA Dhcp4 configuration dictionary for this server.
@@ -1789,7 +1824,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         self.config_source().render_boot_keys(dhcp4)
 
         # The effective items, which respect HA configuration
-        subnet_items, client_classes, option_data = self._config_sources()
+        subnet_items, client_classes, option_data, reservation_profiles = self._config_sources()
         used_options, vendor_spaces = self._options_in_use(subnet_items, client_classes, option_data)
         # All classes go in the global client-classes list: only-in-additional-list
         # tells Kea which of them not to evaluate for every packet.
@@ -1813,6 +1848,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             dhcp4["subnet4"] = subnets
         if global_reservations:
             dhcp4["reservations"] = global_reservations
+        if problems is not None:
+            problems.extend(reservation_profiles.problems())
 
         hooks_libraries = self._kea_hooks_libraries()
         if hooks_libraries:

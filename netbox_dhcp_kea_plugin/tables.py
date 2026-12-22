@@ -1,6 +1,6 @@
 import django_tables2 as tables
 from django.utils.html import format_html
-from netbox.tables import BooleanColumn, ChoiceFieldColumn, NetBoxTable
+from netbox.tables import BooleanColumn, ChoiceFieldColumn, ManyToManyColumn, NetBoxTable
 from netbox.tables.columns import DateTimeColumn
 
 from .models import (
@@ -15,6 +15,7 @@ from .models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -449,6 +450,7 @@ class StaticReservationTable(NetBoxTable):
     mac_address = tables.Column(verbose_name="MAC Address", linkify=True)
     subnet = tables.Column(linkify=True)
     hostname = tables.Column()
+    profiles = ManyToManyColumn(linkify_item=True, verbose_name="Reservation Profiles")
     source = tables.Column()
     external_id = tables.Column(verbose_name="External ID")
     last_synced = DateTimeColumn(verbose_name="Last Synced")
@@ -462,6 +464,7 @@ class StaticReservationTable(NetBoxTable):
             "mac_address",
             "subnet",
             "hostname",
+            "profiles",
             "source",
             "external_id",
             "last_synced",
@@ -477,6 +480,49 @@ class StaticReservationTable(NetBoxTable):
             "last_synced",
             "actions",
         )
+
+
+class ReservationProfileTable(NetBoxTable):
+    name = tables.Column(linkify=True, verbose_name="Name")
+    id = tables.Column(verbose_name="ID")
+    weight = tables.Column(verbose_name="Weight")
+    manufacturers = ManyToManyColumn(linkify_item=True, verbose_name="Manufacturers")
+    device_types = ManyToManyColumn(linkify_item=True, verbose_name="Device Types")
+    roles = ManyToManyColumn(linkify_item=True, verbose_name="Roles")
+    platforms = ManyToManyColumn(linkify_item=True, verbose_name="Platforms")
+    sites = ManyToManyColumn(linkify_item=True, verbose_name="Sites")
+    tenants = ManyToManyColumn(linkify_item=True, verbose_name="Tenants")
+    host_tags = ManyToManyColumn(linkify_item=True, verbose_name="Tags of Hosts")
+    next_server_address = tables.Column(linkify=True, verbose_name="Next Server (IPAM)")
+    next_server = tables.Column(verbose_name="Next Server")
+    server_hostname = tables.Column(verbose_name="Server Hostname")
+    boot_file_name = tables.Column(verbose_name="Boot File Name")
+    client_classes = ManyToManyColumn(linkify_item=True, verbose_name="Client Classes")
+    description = tables.Column(verbose_name="Description")
+
+    class Meta(NetBoxTable.Meta):
+        model = ReservationProfile
+        fields = (
+            "pk",
+            "name",
+            "weight",
+            "manufacturers",
+            "device_types",
+            "roles",
+            "platforms",
+            "sites",
+            "tenants",
+            "host_tags",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
+            "client_classes",
+            "description",
+            "id",
+            "actions",
+        )
+        default_columns = ("name", "weight", "boot_file_name", "client_classes", "description")
 
 
 class DHCPHARelationshipTable(NetBoxTable):

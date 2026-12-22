@@ -43,6 +43,7 @@ from netbox_dhcp_kea_plugin.demo_data.ha import HAMixin
 from netbox_dhcp_kea_plugin.demo_data.hooks import HooksMixin
 from netbox_dhcp_kea_plugin.demo_data.options import OptionsMixin
 from netbox_dhcp_kea_plugin.demo_data.prerequisites import PrerequisitesMixin
+from netbox_dhcp_kea_plugin.demo_data.reservation_profiles import ReservationProfilesMixin
 from netbox_dhcp_kea_plugin.demo_data.servers import ServersMixin
 from netbox_dhcp_kea_plugin.demo_data.stork import StorkMixin
 from netbox_dhcp_kea_plugin.demo_data.subnets import SubnetsMixin
@@ -57,6 +58,7 @@ class Command(
     HAMixin,
     HooksMixin,
     SubnetsMixin,
+    ReservationProfilesMixin,
     StorkMixin,
     DDNSMixin,
     DemoDataHelpers,
@@ -303,6 +305,14 @@ class Command(
 
         self.apply_subnet_features(dhcp_subnets, delivery_class, ddns_policy, demo_tag, dry_run=dry_run)
         reservations = self.create_static_reservations(dhcp_subnets, demo_tag, dry_run=dry_run)
+        reservation_profiles = self.create_reservation_profiles(
+            reservations,
+            option_data_list,
+            prerequisites["manufacturer"],
+            demo_tag,
+            with_class=config["client_classes"] > 0,
+            dry_run=dry_run,
+        )
         self.assign_subnet_classes_to_servers(dhcp_subnets, dry_run=dry_run)
 
         # Create hook groups; only generated servers get them, a destination keeps its own hooks
@@ -330,6 +340,7 @@ class Command(
             self.stdout.write(f"  - DHCP Subnets: {len(dhcp_subnets)}")
             self.stdout.write(f"  - Subnet Pools: {len(subnet_pools)}")
             self.stdout.write(f"  - Static Reservations: {len(reservations)}")
+            self.stdout.write(f"  - Reservation Profiles: {len(reservation_profiles)}")
             self.stdout.write(f"  - Hook Groups: {len(hook_groups)}")
             if stork_objects:
                 self.stdout.write(f"  - Stork: {', '.join(str(obj) for obj in stork_objects)}")

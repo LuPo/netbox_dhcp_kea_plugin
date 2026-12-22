@@ -43,6 +43,7 @@ from .defaults import (
 from .ha import DHCPHARelationship, basic_auth_problems
 from .hooks import Hook, HookGroup, join_library_path
 from .options import OptionData, OptionDataIPSource, OptionDefinition, VendorOptionSpace
+from .reservation_profiles import ReservationProfile
 from .servers import DHCPServer, order_client_classes
 from .stork import STORK_LOG_LEVEL_CHOICES, StorkAgentGroup, StorkServer
 from .subnets import PoolEntry, StaticReservation, Subnet, SubnetPool
@@ -66,6 +67,7 @@ __all__ = [
     "OptionDataIPSource",
     "OptionDefinition",
     "PoolEntry",
+    "ReservationProfile",
     "STORK_LOG_LEVEL_CHOICES",
     "StaticReservation",
     "StorkAgentGroup",

@@ -36,6 +36,7 @@ from netbox_dhcp_kea_plugin.models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -57,6 +58,7 @@ from .filters import (
     HookGroupFilter,
     OptionDataFilter,
     OptionDefinitionFilter,
+    ReservationProfileFilter,
     StaticReservationFilter,
     StorkAgentGroupFilter,
     StorkServerFilter,
@@ -68,9 +70,18 @@ from .filters import (
 
 if TYPE_CHECKING:
     # Named by the lazy annotations below, resolved by strawberry at schema build
-    from dcim.graphql.types import MACAddressType, ManufacturerType
+    from dcim.graphql.types import (
+        DeviceRoleType,
+        DeviceTypeType,
+        MACAddressType,
+        ManufacturerType,
+        PlatformType,
+        SiteType,
+    )
+    from extras.graphql.types import TagType
     from ipam.graphql.types import IPAddressType, IPRangeType, PrefixType, ServiceType
     from netbox_dns.graphql.types import NetBoxDNSNameServerType, NetBoxDNSZoneType
+    from tenancy.graphql.types import TenantType
 
 __all__ = (
     "ClientClassType",
@@ -84,6 +95,7 @@ __all__ = (
     "HookType",
     "OptionDataType",
     "OptionDefinitionType",
+    "ReservationProfileType",
     "StaticReservationType",
     "StorkAgentGroupType",
     "StorkServerType",
@@ -182,6 +194,7 @@ class ClientClassType(NetBoxObjectType):
     servers: list[Annotated["DHCPServerType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]]
     option_data: list[Annotated["OptionDataType", strawberry.lazy(_PLUGIN_TYPES)]]
     next_server_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
+    reservation_profiles: list[Annotated["ReservationProfileType", strawberry.lazy(_PLUGIN_TYPES)]]
 
 
 @strawberry_django.type(
@@ -281,6 +294,36 @@ class StaticReservationType(NetBoxObjectType):
     subnet: Annotated["SubnetType", strawberry.lazy("netbox_dhcp_kea_plugin.graphql.types")]
     ip_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")]
     mac_address: Annotated["MACAddressType", strawberry.lazy("dcim.graphql.types")]
+    profiles: list[Annotated["ReservationProfileType", strawberry.lazy(_PLUGIN_TYPES)]]
+
+
+@strawberry_django.type(
+    ReservationProfile,
+    fields=[
+        "id",
+        "name",
+        "description",
+        "weight",
+        "next_server",
+        "server_hostname",
+        "boot_file_name",
+    ],
+    filters=ReservationProfileFilter,
+    pagination=True,
+)
+class ReservationProfileType(NetBoxObjectType):
+    name: str
+    # The pickers: a host matches with one of the values in each of them that has any
+    manufacturers: list[Annotated["ManufacturerType", strawberry.lazy("dcim.graphql.types")]]
+    device_types: list[Annotated["DeviceTypeType", strawberry.lazy("dcim.graphql.types")]]
+    roles: list[Annotated["DeviceRoleType", strawberry.lazy("dcim.graphql.types")]]
+    platforms: list[Annotated["PlatformType", strawberry.lazy("dcim.graphql.types")]]
+    sites: list[Annotated["SiteType", strawberry.lazy("dcim.graphql.types")]]
+    tenants: list[Annotated["TenantType", strawberry.lazy("tenancy.graphql.types")]]
+    host_tags: list[Annotated["TagType", strawberry.lazy("extras.graphql.types")]]
+    next_server_address: Annotated["IPAddressType", strawberry.lazy("ipam.graphql.types")] | None
+    client_classes: list[Annotated["ClientClassType", strawberry.lazy(_PLUGIN_TYPES)]]
+    static_reservations: list[Annotated["StaticReservationType", strawberry.lazy(_PLUGIN_TYPES)]]
 
 
 # --- HA relationships, hooks and options ---

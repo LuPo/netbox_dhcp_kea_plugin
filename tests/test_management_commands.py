@@ -23,6 +23,7 @@ from netbox_dhcp_kea_plugin.models import (
     DHCPServer,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -991,6 +992,78 @@ class TestGenerateKeaDemoDataFeatures:
         # Stork and DDNS are off in these settings
         assert not StorkServer.objects.exists()
         assert not DDNSPolicy.objects.exists()
+
+    def test_reservation_profiles(self, settings, db):
+        # The demo servers have control socket credentials, which a render gives a path under this
+        secrets = {"kea_secret_dir": "/etc/kea/secrets"}
+        settings.PLUGINS_CONFIG = demo_settings(settings, plugin_settings=secrets, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        # A profile attached to the first subnet's reservations, with a class that needs no test
+        provisioned = ReservationProfile.objects.get(name="Demo provisioned hosts")
+        assigned = ClientClass.objects.get(name="Demo-Provisioned-Hosts")
+        assert is_demo(provisioned)
+        assert is_demo(assigned)
+        assert not assigned.test_expression
+        assert list(provisioned.client_classes.all()) == [assigned]
+        first, second = (Subnet.objects.get(prefix__prefix=network) for network in FIRST_DEMO_SUBNETS)
+        entries = first.get_kea_reservations()
+        assert [entry["boot-file-name"] for entry in entries] == [
+            "cfg/00-00-5E-00-53-01.cfg",
+            "cfg/00-00-5E-00-53-02.cfg",
+        ]
+        for entry in entries:
+            assert entry["next-server"] == "198.51.100.69"
+            assert entry["client-classes"] == ["Demo-Provisioned-Hosts"]
+        assert not [entry for entry in second.get_kea_reservations() if "boot-file-name" in entry]
+        # The server defines the class its reservations name
+        defined = [entry["name"] for entry in first.server.to_kea_dict()["Dhcp4"]["client-classes"]]
+        assert "Demo-Provisioned-Hosts" in defined
+
+        # A profile that picks its hosts, lighter than the first
+        picking = ReservationProfile.objects.get(name="Demo manufacturer devices")
+        assert is_demo(picking)
+        assert [maker.name for maker in picking.manufacturers.all()] == ["Demo Manufacturer"]
+        assert picking.weight < provisioned.weight
+
+    def test_reservation_profiles_come_with_the_reservations(self, settings, db):
+        """No subnets, so no reservations to attach a profile to; and no classes, so the profile gives none."""
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, client_classes=3)
+        call_command("generate_kea_demo_data", stdout=StringIO())
+        assert not ReservationProfile.objects.exists()
+        assert not ClientClass.objects.filter(name="Demo-Provisioned-Hosts").exists()
+
+        settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=1)
+        call_command("generate_kea_demo_data", "--clear", stdout=StringIO())
+        assert not ReservationProfile.objects.get(name="Demo provisioned hosts").client_classes.exists()
+
+    def test_reservation_profiles_are_made_once(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        call_command("generate_kea_demo_data", stdout=StringIO())
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        assert ReservationProfile.objects.count() == 2
+        assert StaticReservation.objects.filter(profiles__name="Demo provisioned hosts").count() == 2
+
+    def test_purge_removes_reservation_profiles(self, settings, db):
+        kept = ReservationProfile.objects.create(name="not demo data")
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+        call_command("generate_kea_demo_data", stdout=StringIO())
+
+        call_command("generate_kea_demo_data", "--purge-demo-data", stdout=StringIO())
+
+        assert list(ReservationProfile.objects.all()) == [kept]
+
+    def test_a_dry_run_creates_no_reservation_profile(self, settings, db):
+        settings.PLUGINS_CONFIG = demo_settings(settings, **self.COUNTS)
+
+        out = StringIO()
+        call_command("generate_kea_demo_data", "--dry-run", stdout=out)
+
+        assert "Would create reservation profiles" in out.getvalue()
+        assert not ReservationProfile.objects.exists()
 
     def test_counts_of_zero_skip_feature_objects(self, settings, db):
         settings.PLUGINS_CONFIG = demo_settings(settings, dhcp_servers=1, dhcp_subnets=1)

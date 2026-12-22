@@ -18,6 +18,7 @@ nav = [
       "guides/index.md",
       { "Class-conditional option delivery" = "guides/class-conditional-option-delivery.md" },
       { "Wireless controller per subnet" = "guides/wireless-controller-per-subnet.md" },
+      { "Boot file and firmware per host" = "guides/boot-file-and-firmware-per-host.md" },
   ] },
   { "Contributing" = "contributing.md" },
   { "Changelog" = "changelog.md" },

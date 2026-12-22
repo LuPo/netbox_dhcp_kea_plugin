@@ -19,6 +19,7 @@ from .types import (
     HookType,
     OptionDataType,
     OptionDefinitionType,
+    ReservationProfileType,
     StaticReservationType,
     StorkAgentGroupType,
     StorkServerType,
@@ -57,6 +58,12 @@ class NetBoxDHCPKeaClientClassQuery:
 class NetBoxDHCPKeaStaticReservationQuery:
     netbox_dhcp_kea_static_reservation: StaticReservationType = strawberry_django.field()
     netbox_dhcp_kea_static_reservation_list: list[StaticReservationType] = strawberry_django.field()
+
+
+@strawberry.type(name="Query")
+class NetBoxDHCPKeaReservationProfileQuery:
+    netbox_dhcp_kea_reservation_profile: ReservationProfileType = strawberry_django.field()
+    netbox_dhcp_kea_reservation_profile_list: list[ReservationProfileType] = strawberry_django.field()
 
 
 @strawberry.type(name="Query")

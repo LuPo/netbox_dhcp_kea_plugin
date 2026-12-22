@@ -15,6 +15,7 @@ from netbox_dhcp_kea_plugin.models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -48,6 +49,10 @@ class CleanupMixin:
         count = StaticReservation.objects.filter(tags=demo_tag).count()
         StaticReservation.objects.filter(tags=demo_tag).delete()
         self.stdout.write(f"  - Deleted {count} StaticReservation objects")
+
+        count = ReservationProfile.objects.filter(tags=demo_tag).count()
+        ReservationProfile.objects.filter(tags=demo_tag).delete()
+        self.stdout.write(f"  - Deleted {count} ReservationProfile objects")
 
         # DDNS domains protect their netbox-dns zone
         count = DDNSDomain.objects.filter(tags=demo_tag).count()

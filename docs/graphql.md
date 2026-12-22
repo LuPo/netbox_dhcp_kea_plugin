@@ -29,6 +29,7 @@ Each exposed model provides a single-object lookup and a `_list` field (the list
 | `netbox_dhcp_kea_subnet_pool` / `_list` | Subnet pools |
 | `netbox_dhcp_kea_client_class` / `_list` | Client classes |
 | `netbox_dhcp_kea_static_reservation` / `_list` | Static (explicit) host reservations |
+| `netbox_dhcp_kea_reservation_profile` / `_list` | Reservation profiles |
 | `netbox_dhcp_kea_ha_relationship` / `_list` | HA relationships |
 | `netbox_dhcp_kea_option_data` / `_list` | Option data |
 | `netbox_dhcp_kea_option_definition` / `_list` | Option definitions |
@@ -60,8 +61,9 @@ plugin types and to **native NetBox types**:
 | `DHCPServerType` | `ip_address` → IPAM IP address, `service` → IPAM service | `subnet_items` → subnets, `ha_relationship`, `client_classes`, `option_data` (its global options), `hook_groups` |
 | `SubnetType` | `prefix` → IPAM prefix (→ `role`, `scope`) | `server`, `client_class`, **`pools`** (all emitted pools — see [Computed fields](#computed-fields)), `subnet_pools` (configured pools only), `static_reservations`, `option_data` |
 | `SubnetPoolType` | `ip_range` → IPAM IP range | `subnet`, `client_class`, `option_data` |
-| `ClientClassType` | — | `servers`, `option_data` |
-| `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet` |
+| `ClientClassType` | — | `servers`, `option_data`, `reservation_profiles` (the profiles that give it) |
+| `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet`, `profiles` (the reservation profiles attached to it) |
+| `ReservationProfileType` | what it picks: `manufacturers`, `device_types`, `roles`, `platforms`, `sites`, `tenants`, `host_tags` → the DCIM, tenancy and tag objects; `next_server_address` → IPAM IP address | `client_classes`, `static_reservations` (the ones it is attached to) |
 | `DHCPHARelationshipType` | — | `servers` (its members); computed `effective_kea_version` |
 | `OptionDataType` | — | `definition`, `vendor_option_space`, and where it is used: `dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`; computed `name`, `code`, `kea_space` |
 | `OptionDefinitionType` | — | `vendor_option_space`, `option_data_instances` |
@@ -154,7 +156,7 @@ query {
 The other filters with relations: DHCP servers by `ha_relationship`; option data by
 `definition`, `vendor_option_space` and `dhcp_servers`; option definitions by
 `vendor_option_space`; hook groups by `hooks` and `servers`; Stork agent groups by
-`stork_server`. Every object that has a name is filtered by `name` (option data by
+`stork_server`; reservation profiles by `client_classes`, and by `weight`. Every object that has a name is filtered by `name` (option data by
 `distinctive_name`), with the string lookups `exact`, `i_contains`, `starts_with` and the like:
 
 ```graphql
@@ -315,6 +317,23 @@ query {
       ip_address { address }
       mac_address { mac_address }
     }
+  }
+}
+```
+
+Read the reservation profiles, what each picks and what it gives. Which hosts a profile matches, and
+the boot file name rendered for each, are in the server's `kea-config`, not in GraphQL:
+
+```graphql
+query {
+  netbox_dhcp_kea_reservation_profile_list(filters: { name: { starts_with: "es24" } }) {
+    name
+    weight
+    boot_file_name
+    device_types { model }
+    host_tags { name }
+    client_classes { name option_data { distinctive_name data } }
+    static_reservations { hostname ip_address { address } }
   }
 }
 ```

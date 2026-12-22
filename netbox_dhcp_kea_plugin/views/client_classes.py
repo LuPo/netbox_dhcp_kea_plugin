@@ -33,6 +33,11 @@ class ClientClassView(generic.ObjectView):
                 "netbox_dhcp_kea_plugin.OptionData",
                 filters={"client_class_id": lambda ctx: ctx["object"].pk},
             ),
+            # The reservations of these profiles' hosts name the class
+            ObjectsTablePanel(
+                "netbox_dhcp_kea_plugin.ReservationProfile",
+                filters={"client_class_id": lambda ctx: ctx["object"].pk},
+            ),
         ],
     )
 

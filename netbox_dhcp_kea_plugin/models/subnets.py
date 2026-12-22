@@ -29,6 +29,7 @@ from .leases import (
 )
 from .options import OptionData
 from .problems import WARNING, ConfigProblem, describe, duplicate_mac_problem, one_per_mac
+from .reservation_profiles import ProfileResolver
 from .servers import DHCPServer
 
 
@@ -95,6 +96,18 @@ def load_reservation_addresses(subnets):
     models.prefetch_related_objects([ip for _, ips in loaded for ip in ips], _reservation_hosts())
     for subnet, ips in loaded:
         subnet._reservation_addresses = ips
+
+
+def load_reservation_profiles(subnets):
+    """Load what reservation profiles give these subnets' reservations, for a server's render.
+
+    The profiles are matched against the hosts of all the subnets together, not
+    once per subnet. Returns the resolver, which also knows the classes in use.
+    """
+    resolver = ProfileResolver.for_subnets(subnets)
+    for subnet in subnets:
+        subnet._reservation_profiles = resolver
+    return resolver
 
 
 def range_bounds(ip_range):
@@ -896,31 +909,34 @@ class Subnet(BootFieldsModel, NetBoxModel):
         modelling required). Returns a list of ``(kea_reservation_dict,
         metadata_dict)`` tuples, mirroring ``_get_derived_reservations()``.
         """
-        reservations = []
         if self.pk is None:
-            return reservations  # unsaved subnet can have no reservations
+            return []  # unsaved subnet can have no reservations
         static_reservations = self._prefetched("static_reservations")
         if static_reservations is None:
             static_reservations = self.static_reservations.select_related("ip_address", "mac_address")
-        for res in static_reservations:
-            kea_reservation = res.to_kea_dict()
-            metadata = {
-                "ip": res.ip_address,
-                "host_id": kea_reservation.get("hostname", ""),
-                "parent_object": None,
-                "interface": None,
-                "mac": kea_reservation.get("hw-address", ""),
-                "is_primary": False,
-                "is_oob": False,
-                "has_hw_address": "hw-address" in kea_reservation,
-                "static_reservation": res,
-            }
-            reservations.append((kea_reservation, metadata))
-        return reservations
+        return [res.reservation_entry() for res in static_reservations]
 
     def get_reservations(self):
-        """All reservations for this subnet — explicit StaticReservations merged
-        with the device/VM-derived reservations.
+        """All reservations for this subnet, with what their reservation profiles give them.
+
+        Returns a list of ``(kea_reservation_dict, metadata_dict)`` tuples.
+        A server's render has loaded the profiles already: see load_reservation_profiles().
+        """
+        # A server's render built them to match the profiles. They are taken once, so that
+        # whoever asks again gets entries of its own.
+        reservations = self.__dict__.pop("_plain_reservations", None)
+        if reservations is None:
+            reservations = self.plain_reservations()
+        resolver = getattr(self, "_reservation_profiles", None)
+        if resolver is None:
+            resolver = ProfileResolver()
+            resolver.match(reservations)
+        resolver.apply(reservations)
+        return reservations
+
+    def plain_reservations(self):
+        """This subnet's reservations before their profiles: explicit StaticReservations
+        merged with the device/VM-derived reservations.
 
         Explicit reservations win on collision (same ``ip-address``). The
         derived set is included only when ``auto_reservations`` is enabled.
@@ -1359,6 +1375,15 @@ class StaticReservation(NetBoxModel):
         blank=True,
         help_text="Optional reservation hostname (defaults to the IP's DNS name)",
     )
+    profiles = models.ManyToManyField(
+        "ReservationProfile",
+        blank=True,
+        related_name="static_reservations",
+        help_text=(
+            "Reservation profiles this reservation gets, next to the ones that match "
+            "the device or virtual machine its address is assigned to"
+        ),
+    )
     description = models.CharField(max_length=200, blank=True)
     source = models.CharField(
         max_length=50,
@@ -1447,8 +1472,36 @@ class StaticReservation(NetBoxModel):
         if errors:
             raise ValidationError(errors)
 
+    def reservation_entry(self):
+        """The reservation as its subnet lists it: its own Kea entry, and what a page shows next to it."""
+        kea_reservation = self.to_kea_dict()
+        metadata = {
+            "ip": self.ip_address,
+            "host_id": kea_reservation.get("hostname", ""),
+            "parent_object": None,
+            "interface": None,
+            "mac": kea_reservation.get("hw-address", ""),
+            "is_primary": False,
+            "is_oob": False,
+            "has_hw_address": "hw-address" in kea_reservation,
+            "static_reservation": self,
+        }
+        return kea_reservation, metadata
+
+    def kea_reservation(self):
+        """The reservation as Kea gets it: its own entry, with what its reservation profiles give it.
+
+        Those are the profiles attached to it, and the ones that match the device or
+        virtual machine its address is assigned to.
+        """
+        entry = self.reservation_entry()
+        resolver = ProfileResolver()
+        resolver.match([entry])
+        resolver.apply([entry])
+        return entry[0]
+
     def to_kea_dict(self):
-        """Emit this reservation as a Kea ``reservations`` entry."""
+        """This reservation's own Kea ``reservations`` entry, before its reservation profiles."""
         entry = {
             "ip-address": self.reservation_ip,
             "hw-address": str(self.mac_address.mac_address).lower(),

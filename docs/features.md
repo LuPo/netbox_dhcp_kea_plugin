@@ -17,6 +17,7 @@ This page is the reference catalogue of every model and capability the plugin ex
 - **Subnets** — Link NetBox `Prefix` rows to DHCP subnet configurations with pools, options and [boot fields](#boot-fields).
 - **Subnet Pools** — Pool-level configuration attached to a NetBox `IPRange` inside a subnet, optionally class-restricted with its own option data.
 - **Static Reservations** — Explicit host reservations pairing a NetBox `IPAddress` with a `MACAddress`. See [DHCP reservations](#dhcp-reservations).
+- **Reservation Profiles** — Boot fields and client classes for the reservations of a group of hosts, picked as a config context picks its hosts, or attached to static reservations. See [Reservation profiles](#reservation-profiles).
 - **HA Relationships** — High-availability groupings of DHCP servers (hot-standby, load-balancing, passive-backup).
 - **Hooks and Hook Groups** — Kea hook libraries with their parameters, grouped and assigned to DHCP servers and D2 daemons. See [Hook libraries](#hook-libraries).
 - **Stork Servers** — ISC Stork monitoring server instances (optional, gated by `enable_stork`).
@@ -158,7 +159,7 @@ Subnets also expose a `reservations_only` flag (not a Kea global) that disables 
 
 When `reservations-global` is effective for a subnet (either set explicitly or inherited from the server):
 
-- Reservations are placed in the `Dhcp4.reservations` array **without** `ip-address` (only `hw-address` + `hostname`).
+- Reservations are placed in the `Dhcp4.reservations` array **without** `ip-address` (only `hw-address` + `hostname`, and what its [reservation profiles](#reservation-profiles) give).
 - The subnet's own `reservations` key is omitted.
 
 When `reservations-global` is not active, reservations sit at the subnet level with full `ip-address`, `hw-address`, and `hostname`.
@@ -222,13 +223,14 @@ PLUGINS_CONFIG = {
 
 ## Boot fields
 
-Next server (`siaddr`), server hostname (`sname`) and boot file name (`file`) are fields of the DHCPv4 packet's header, not options. Network-boot clients fetch the boot file from the next server over TFTP. Kea takes them globally, on a subnet and on a client class, and so does the plugin:
+Next server (`siaddr`), server hostname (`sname`) and boot file name (`file`) are fields of the DHCPv4 packet's header, not options. Network-boot clients fetch the boot file from the next server over TFTP. Kea takes them globally, on a subnet, on a client class and on a host reservation, and so does the plugin:
 
 - **On a DHCP server**, they go in the global `Dhcp4` section, as with dhcpd's global `next-server` and `filename`. In an HA relationship that has a primary, every member renders the primary's, as with its global options: a failover doesn't change where clients boot from. The edit form of the other members leaves them out, and the forms, the REST API and the import refuse them there. *Change primary* moves them to the new primary.
 - **On a subnet**, every client of the subnet gets them, and a subnet's value wins over the global one.
 - **On a client class**, only the clients that match it get them, e.g. PXE clients.
+- **On a reservation profile**, the reservations of the hosts it matches get them, and the boot file name is a template rendered for each host. See [Reservation profiles](#reservation-profiles).
 
-Kea's manual doesn't say which value a client gets when its class and its subnet or the global section both set one, so set each field in one place.
+Kea's manual doesn't say which value a client gets when more than one of these sets a field. Kea 3.0.5 and 3.2.1 send the reservation's, else the value of the client's class, else the subnet's.
 
 The next server is one of:
 
@@ -271,6 +273,55 @@ When the automation does *not* pick the address itself — it just needs *an* ad
 - **Capacity-aware** — when the subnet has no out-of-pool room (e.g. `reservations-out-of-pool = True` with no dedicated pool range), the call is rejected rather than encroaching on the dynamic pool.
 
 See [Usage — Static reservation provisioning](usage.md#static-reservation-provisioning) for the API call, and the [GraphQL API](graphql.md) to read reservations and each subnet's remaining free-address count in one request.
+
+### Reservation profiles
+
+A Kea reservation takes more than an address and a name: `next-server`, `server-hostname`, `boot-file-name`, and `client-classes`, the classes Kea assigns to the host whatever their test says. A **Reservation Profile** gives these to the reservations of a group of hosts, derived and static alike. It models a `dhcpd.conf` host declaration that has its own `filename` or its own option, such as switches that fetch a configuration file named after their MAC address. For a walkthrough see [Guides — Boot file and firmware per host](guides/boot-file-and-firmware-per-host.md).
+
+**Which hosts.** A profile picks hosts by manufacturer, device type, role, platform, site, tenant and tag, as a NetBox config context does:
+
+- A host matches when it has one of the picked values in **every** field that has any. Device types `ES-24` and `ES-48` with site `Site A` match both models, at that site only.
+- A picked role or platform also stands for the roles and platforms under it.
+- Virtual machines match on role, platform, site, tenant and tag. A profile that picks a manufacturer or a device type matches no virtual machine.
+- A profile that picks nothing matches no host: it applies only to the static reservations it is attached to.
+- An object a profile picks cannot be deleted while the profile picks it. A profile that lost every value of one field would match on its other fields alone, and reach more hosts. NetBox names the profiles, as for any object in use.
+
+The profile's page counts the devices and virtual machines it matches, among those you may view, and links to NetBox's lists of them.
+
+A **static reservation** has a *Profiles* field, for a host NetBox has no device for, such as a printer known by its MAC address. When its IP address is assigned to an interface of a device or a virtual machine, the reservation also gets the profiles that match that host.
+
+**What they get.**
+
+- **Next server and server hostname**, as on a subnet: see [Boot fields](#boot-fields).
+- **Boot file name**, a Jinja2 template rendered for each reservation, e.g. `cfg/{{ mac.format() }}.cfg`.
+- **Client classes**, which carry the options for these hosts. Such a class needs no test and no server: the reservation assigns it, and a server's configuration defines every class its reservations name. Kea does not evaluate a class without a test, so only the hosts whose reservations name it get it (checked on Kea 3.0.5 and 3.2.1). A class that has a test is defined **without it** on a server that has the class for its reservations only, so no other client of that server gets it. On a server the class is assigned to, it keeps its test, and the clients that match the test get it too.
+
+The template has these variables, and the filters NetBox gives its own templates:
+
+| Variable | Value |
+|---|---|
+| `mac` | The reservation's MAC address. `{{ mac }}` gives `00:00:5E:00:53:11`, `{{ mac.format() }}` gives `00-00-5E-00-53-11`, and `{{ mac \| lower }}` gives lower case. |
+| `primary_mac` | The MAC address of the interface with the primary IPv4 address of the device or virtual machine, when the reservation is for another of its addresses, such as the out-of-band one. Otherwise the same as `mac`. |
+| `hostname` | The reservation's hostname. |
+| `ip` | The IPAM address: `{{ ip.address.ip }}` gives `192.0.2.11`. |
+| `interface` | The interface the address is on. Empty for a static reservation whose address is on none. |
+| `device`, `virtual_machine` | The host, e.g. `{{ device.name }}` or `{{ device.serial }}`. Both are empty for a static reservation whose address is on no interface. |
+
+A template reads the fields of these objects and of the objects they point at, such as `{{ device.site.slug }}` or `{{ device.device_type.model }}`. It cannot go through a list of related objects, such as `{{ device.interfaces }}` or `{{ device.tags }}`, and it can neither run queries of its own nor change the database: such a template fails for every reservation. Two things follow:
+
+- What a template follows to in so many words, as `{{ device.site.slug }}` does, is loaded in one query for all its reservations. The host's config context, `{{ device.get_config_context() }}`, takes a few queries for each reservation.
+- A template reads any field of the host, whatever its author may view in NetBox, and the result shows in the configuration. Give the permission to change reservation profiles accordingly.
+
+The rendered name can have at most 127 bytes, as the packet's field does. Where a template fails for a reservation, for a name too long or a variable that doesn't exist, that reservation gets no boot file name, and the profile is listed once among the server's [configuration problems](usage.md#configuration-problems) with the number of reservations and one of them as an example. A template with a syntax error is refused when the profile is saved.
+
+**Several profiles on one host** are merged by **weight**, the higher first, and by name at the same weight:
+
+- Next server, server hostname and boot file name each come from the first profile that sets it.
+- The client classes of all of them are combined, those of the first profile first. Kea takes an option from the first class in a reservation's list that sets it (checked on Kea 3.0.5 and 3.2.1), so a profile with a higher weight overrides the same option of a lower one, for the hosts it matches.
+
+**Options go through client classes.** A reservation profile holds no option data of its own. For an option 125 (VIVSO) suboption, tick *Always send* on the option data: Kea puts a suboption into option 125 only then, and sends option 125 to a client that asks for it.
+
+**Where it shows.** A subnet's *Reservations* tab has a *Profiles* and a *Boot File* column, and a static reservation's page shows the reservation as Kea gets it, with what its profiles give. A client class's page lists the profiles that give it. Profiles are under *DHCP Configuration → Reservation Profiles*, in the REST API (`reservation-profiles/`), in GraphQL and in the import and export.
 
 ## DHCP relay support
 

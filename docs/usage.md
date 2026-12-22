@@ -122,9 +122,9 @@ The endpoint returns a `Dhcp4` dictionary including the items below. Its `interf
 It takes `view_dhcpserver` for the server and renders everything the server uses, whatever the user may view of its subnets, classes and options one by one: a configuration with parts left out is not one to deploy. So viewing a server means reading everything it renders.
 
 - Global options
-- Client class definitions
+- Client class definitions: the server's classes, and the ones its reservations name through their [reservation profiles](#reservation-profiles)
 - Subnet configurations with pools
-- Host reservations: the subnet's static reservations, and with its *Auto Reservations* on, the primary and OOB IPs of device and VM interfaces in its prefix. A static reservation wins on the same IP, and an entry without a MAC address is left out. Kea refuses one MAC address twice in a subnet, or twice in the global reservations: the first is kept, a static reservation over a device's and otherwise the lowest address, and the others are left out and listed as [configuration problems](#configuration-problems).
+- Host reservations: the subnet's static reservations, and with its *Auto Reservations* on, the primary and OOB IPs of device and VM interfaces in its prefix. A static reservation wins on the same IP, and an entry without a MAC address is left out. Kea refuses one MAC address twice in a subnet, or twice in the global reservations: the first is kept, a static reservation over a device's and otherwise the lowest address, and the others are left out and listed as [configuration problems](#configuration-problems). A reservation also gets what its [reservation profiles](#reservation-profiles) give: next server, server hostname, boot file name and client classes.
 - Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
@@ -138,7 +138,7 @@ The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a t
 Above the configuration, the *KEA Configuration* tab has a *Configuration problems* panel when there is something to fix. Each line is marked *Kea refuses* for what makes Kea refuse the whole configuration, or *Not as set* for what Kea runs otherwise than it reads:
 
 - **Kea refuses:** a lease or logging setting Kea does not take, what the server's HA relationship lacks (such as a primary), what its D2 daemon lacks, a `member()` of a class the server does not render, and a secret file name that can't be built.
-- **Not as set:** a reservation left out because another one in the subnet, or in the global reservations, has its MAC address; a reservation inside a pool of a subnet whose reservations are out of pool, which Kea does not look up, so the host gets a pool address; a subnet on an IPv6 prefix, which the `Dhcp4` configuration leaves out; a class or a restricted subnet or pool that no client can match; a class with no test, which matches every client; and the PKI advisories.
+- **Not as set:** a reservation left out because another one in the subnet, or in the global reservations, has its MAC address; a reservation inside a pool of a subnet whose reservations are out of pool, which Kea does not look up, so the host gets a pool address; a subnet on an IPv6 prefix, which the `Dhcp4` configuration leaves out; a reservation profile's boot file name that could not be rendered for some reservations, which then get none; a class or a restricted subnet or pool that no client can match; a class with no test, which matches every client; and the PKI advisories.
 
 Each line links the object to change. The same list is in the REST API:
 
@@ -746,6 +746,56 @@ The config endpoints respond with `text/plain`, so Ansible's `ansible.builtin.ur
     dest: /etc/stork/agent.env
 ```
 
+## Reservation profiles
+
+A reservation profile gives the reservations of the hosts it matches a next server, a server hostname, a boot file name and client classes. [Features — Reservation profiles](features.md#reservation-profiles) has the rules, and the guide [Boot file and firmware per host](guides/boot-file-and-firmware-per-host.md) a full example.
+
+Create one under *DHCP Configuration → Reservation Profiles*: pick the hosts in the *Hosts* section, and set what their reservations get under *Boot Options* and *Options*. The profile's page then counts the devices and virtual machines it matches, and each subnet's *Reservations* tab shows the profiles and the boot file name of every reservation.
+
+In the REST API the pickers and the classes are lists of IDs, read back as brief objects:
+
+```bash
+# Devices of manufacturer 12 fetch a file named after their MAC address from 192.0.2.5
+curl -s -X POST https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/reservation-profiles/ \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "name": "example-switches",
+        "weight": 1000,
+        "manufacturers": [12],
+        "next_server": "192.0.2.5",
+        "boot_file_name": "cfg/{{ mac.format() }}.cfg"
+      }'
+```
+
+| Field | Write |
+|---|---|
+| `manufacturers`, `device_types`, `roles`, `platforms`, `sites`, `tenants` | lists of IDs of the NetBox objects |
+| `host_tags` | list of tag IDs: the tags of the hosts, while `tags` are the profile's own |
+| `client_classes` | list of client class IDs |
+| `next_server_address` | IP address ID, or `null` to clear; `next_server` is the typed address, and both together are refused |
+| `boot_file_name` | the template; one with a syntax error is refused |
+
+A list replaces the stored one: send `[]` to clear it, leave the field out to keep it.
+
+An object a profile picks cannot be deleted while the profile picks it: the delete page names the profiles, and the REST API answers `409`. Take it out of the profile first.
+
+The list filters by what a profile picks and gives: `manufacturer_id`, `device_type_id`, `role_id`, `platform_id`, `site_id`, `tenant_id`, `host_tag_id`, `client_class_id` and `next_server_address_id`. `client-classes/` filters by `reservation_profile_id`.
+
+A static reservation takes its profiles in `profiles`, and `static-reservations/` filters by `profile_id`:
+
+```bash
+# Attach profile 3 to a printer's reservation
+curl -s -X PATCH https://netbox.example.com/api/plugins/netbox_dhcp_kea_plugin/static-reservations/41/ \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "profiles": [3]
+      }'
+```
+
+`static-reservations/provision/` takes no profiles: attach them to the reservation it returns.
+
 ## Static reservation provisioning
 
 When an automation tool knows a client's **MAC** and the **subnet** it belongs to, but wants NetBox
@@ -867,13 +917,21 @@ import, so their *All Data* is NetBox's table export.
     than one definition, the row means the one in its `vendor_option_space`, or a standard
     definition when it has none. A name and a code that do not belong together are refused.
 
+!!! note "Reservation profiles: which hosts a row picks"
+    A profile's `manufacturers`, `device_types`, `roles`, `platforms`, `sites`, `tenants` and
+    `host_tags` columns take slugs, separated by commas, and `client_classes` takes class names.
+    NetBox keeps the slug of a device type, a role, a platform and a tenant unique only within
+    its manufacturer, parent or group. A slug that two objects share is refused: pick those in
+    the profile's form, or set them by ID through the REST API. A static reservation's
+    `profiles` column takes profile names.
+
 !!! note "Columns that take an ID"
     Most columns name the related object: a server by name, a prefix by its CIDR and `vrf`,
     an IP address by its address. A few take the related object's ID instead:
 
     - a DHCP server's `service_template`;
     - a subnet pool's `subnet` and `ip_range`;
-    - a static reservation's `subnet`;
+    - a static reservation's `subnet` (its `profiles` are named);
     - a DDNS domain's `zone`;
     - a Stork server's `ip_address` and a Stork agent group's `stork_server`.
 
@@ -898,6 +956,7 @@ import, so their *All Data* is NetBox's table export.
 | `/api/plugins/netbox_dhcp_kea_plugin/subnet-pools/` | Subnet-pool configurations |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/` | Explicit host reservations (CRUD) |
 | `/api/plugins/netbox_dhcp_kea_plugin/static-reservations/provision/` | Allocate the next out-of-pool address and reserve it for a MAC |
+| `/api/plugins/netbox_dhcp_kea_plugin/reservation-profiles/` | [Reservation profiles](#reservation-profiles) |
 | `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/` | HA relationships |
 | `/api/plugins/netbox_dhcp_kea_plugin/ha-relationships/{id}/change-primary/` | Hand the primary role to another member (`PATCH`) |
 | `/api/plugins/netbox_dhcp_kea_plugin/hooks/` | Hook libraries |
@@ -1047,11 +1106,12 @@ Quantities are configured through `PLUGINS_CONFIG['demo_data']` — see [Configu
 - DHCP servers on virtual machines, with an HTTP control socket on `127.0.0.1:8000`, and an HA relationship.
 - Subnets on /26 blocks of the documentation networks `192.0.2.0/24` and `203.0.113.0/24` (RFC 5737), at most 8, with pools, timers, `user-context` and reservation flags set on the subnet. The command creates these prefixes in IPAM and removes them again with the demo data; a block that already is a DHCP subnet outside the demo data is skipped.
 - Static reservations: IPAM addresses paired with MAC addresses from the documentation range `00:00:5E:00:53:xx`, below the pools.
+- Reservation profiles: one attached to the static reservations of the first subnet, which gives them a next server, a boot file named after the MAC address and a client class without a test, and one that picks the demo manufacturer's devices.
 - Hook groups.
 - With `enable_stork`: a Stork server, and an agent group with the Prometheus exporter, linked to the demo servers.
 - With `enable_ddns`: a netbox-dns zone `ddns-demo.example.com`, a TSIG key, a D2 daemon, a DDNS policy on a subnet, and a DDNS domain.
 
-The feature client classes are created when `client_classes` is above 0, and the IPAM-sourced global options when `option_data` is above 0.
+The feature client classes, and the class of the demo reservation profile, are created when `client_classes` is above 0, and the IPAM-sourced global options when `option_data` is above 0.
 
 The command runs in one transaction, so a run that stops on an error saves nothing. Custom field defaults are filled in on the objects it creates. When NetBox still refuses a DDNS demo object, for example because netbox-dns name servers have a required custom field without a default, the DDNS demo is skipped with a warning naming the object, and the rest of the demo data is created.
 

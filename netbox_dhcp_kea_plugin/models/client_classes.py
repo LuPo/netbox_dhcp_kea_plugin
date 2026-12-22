@@ -1,5 +1,7 @@
 """Client classes."""
 
+import copy
+
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.urls import reverse
@@ -381,6 +383,20 @@ class ClientClass(BootFieldsModel, NetBoxModel):
             option_data_list.append(opt_dict)
 
         return option_data_list
+
+    def assigned_by_reservation(self):
+        """The class as a server defines it that has it only because its reservations name it.
+
+        A reservation assigns a class whatever its test says, so the server needs what the
+        class gives and not its test. With the test, every client of that server that matches
+        it would get the class too, on a server the class was never assigned to, and a
+        member() of a class that server lacks would make Kea refuse its configuration.
+        """
+        given = copy.copy(self)
+        given.test_expression = ""
+        given.template_test = False
+        given.only_in_additional_list = False
+        return given
 
     def to_kea_dict(self, ascii_format=False):
         """

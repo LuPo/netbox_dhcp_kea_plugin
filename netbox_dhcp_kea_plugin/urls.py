@@ -26,6 +26,7 @@ urlpatterns = [
     *_model_urls("subnets", "subnet"),
     *_model_urls("subnet-pools", "subnetpool"),
     *_model_urls("static-reservations", "staticreservation"),
+    *_model_urls("reservation-profiles", "reservationprofile"),
     *_model_urls("ha-relationships", "dhcpharelationship"),
 ]
 

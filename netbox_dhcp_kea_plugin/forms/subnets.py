@@ -14,6 +14,7 @@ from netbox.forms import (
 from netbox.plugins.utils import get_plugin_config
 from utilities.forms.fields import (
     CSVModelChoiceField,
+    CSVModelMultipleChoiceField,
     DynamicModelChoiceField,
     DynamicModelMultipleChoiceField,
     JSONField,
@@ -25,6 +26,7 @@ from ..models import (
     DDNSPolicy,
     DHCPServer,
     OptionData,
+    ReservationProfile,
     StaticReservation,
     Subnet,
     SubnetPool,
@@ -475,9 +477,15 @@ class StaticReservationForm(NetBoxModelForm):
         label="MAC address",
         help_text="Client hardware (MAC) address",
     )
+    profiles = DynamicModelMultipleChoiceField(
+        queryset=ReservationProfile.objects.all(),
+        required=False,
+        label="Reservation profiles",
+        help_text=StaticReservation._meta.get_field("profiles").help_text,
+    )
 
     fieldsets = (
-        FieldSet("subnet", "ip_address", "mac_address", "hostname", name="Reservation"),
+        FieldSet("subnet", "ip_address", "mac_address", "hostname", "profiles", name="Reservation"),
         FieldSet("source", "external_id", "description", "tags", name="Metadata"),
     )
 
@@ -488,6 +496,7 @@ class StaticReservationForm(NetBoxModelForm):
             "ip_address",
             "mac_address",
             "hostname",
+            "profiles",
             "source",
             "external_id",
             "description",
@@ -507,6 +516,9 @@ class StaticReservationFilterForm(NetBoxModelFilterSetForm):
     model = StaticReservation
     subnet = DynamicModelChoiceField(queryset=Subnet.objects.all(), required=False)
     mac_address = DynamicModelChoiceField(queryset=MACAddress.objects.all(), required=False, label="MAC address")
+    profile_id = DynamicModelMultipleChoiceField(
+        queryset=ReservationProfile.objects.all(), required=False, label="Reservation profile"
+    )
     source = forms.CharField(required=False)
 
 
@@ -514,6 +526,12 @@ class StaticReservationImportForm(NetBoxModelImportForm):
     subnet = CSVModelChoiceField(queryset=Subnet.objects.all(), to_field_name="pk")
     ip_address = CSVModelChoiceField(queryset=IPAddress.objects.all(), to_field_name="address")
     mac_address = CSVModelChoiceField(queryset=MACAddress.objects.all(), to_field_name="mac_address")
+    profiles = CSVModelMultipleChoiceField(
+        queryset=ReservationProfile.objects.all(),
+        to_field_name="name",
+        required=False,
+        help_text="Names of reservation profiles, separated by commas",
+    )
 
     class Meta:
         model = StaticReservation
@@ -522,6 +540,7 @@ class StaticReservationImportForm(NetBoxModelImportForm):
             "ip_address",
             "mac_address",
             "hostname",
+            "profiles",
             "source",
             "external_id",
             "description",
