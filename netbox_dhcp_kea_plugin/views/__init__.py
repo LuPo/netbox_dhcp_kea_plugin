@@ -4,4 +4,14 @@ Importing the package imports every module, and so registers every view
 with ``register_model_view``.
 """
 
-from . import client_classes, ddns, ha, hooks, options, servers, stork, subnets  # noqa: F401
+from . import (  # noqa: F401
+    client_classes,
+    ddns,
+    ha,
+    hooks,
+    options,
+    reservation_profiles,
+    servers,
+    stork,
+    subnets,
+)

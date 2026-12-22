@@ -25,6 +25,7 @@ from netbox_dhcp_kea_plugin.models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -54,6 +55,7 @@ __all__ = (
     "HookGroupFilter",
     "OptionDataFilter",
     "OptionDefinitionFilter",
+    "ReservationProfileFilter",
     "StaticReservationFilter",
     "StorkAgentGroupFilter",
     "StorkServerFilter",
@@ -114,6 +116,15 @@ class StaticReservationFilter(NetBoxModelFilter):
         strawberry_django.filter_field()
     )
     mac_address: Annotated["MACAddressFilter", strawberry.lazy("dcim.graphql.filters")] | None = (
+        strawberry_django.filter_field()
+    )
+
+
+@strawberry_django.filter_type(ReservationProfile, lookups=True)
+class ReservationProfileFilter(NetBoxModelFilter):
+    name: StrFilterLookup | None = strawberry_django.filter_field()
+    weight: ComparisonFilterLookup[int] | None = strawberry_django.filter_field()
+    client_classes: Annotated["ClientClassFilter", strawberry.lazy(_PLUGIN_FILTERS)] | None = (
         strawberry_django.filter_field()
     )
 

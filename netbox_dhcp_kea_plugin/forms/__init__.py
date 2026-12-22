@@ -48,6 +48,11 @@ from .options import (
     ip_source_limit,
     standard_option_using_code,
 )
+from .reservation_profiles import (
+    ReservationProfileFilterForm,
+    ReservationProfileForm,
+    ReservationProfileImportForm,
+)
 from .servers import DHCPServerBulkEditForm, DHCPServerFilterForm, DHCPServerForm, DHCPServerImportForm
 from .stork import (
     StorkAgentGroupFilterForm,
@@ -106,6 +111,9 @@ __all__ = [
     "OptionDefinitionFilterForm",
     "OptionDefinitionForm",
     "OptionDefinitionImportForm",
+    "ReservationProfileFilterForm",
+    "ReservationProfileForm",
+    "ReservationProfileImportForm",
     "StaticReservationFilterForm",
     "StaticReservationForm",
     "StaticReservationImportForm",

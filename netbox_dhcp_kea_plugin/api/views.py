@@ -28,6 +28,7 @@ from ..models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -50,6 +51,7 @@ from .serializers import (
     HookSerializer,
     OptionDataSerializer,
     OptionDefinitionSerializer,
+    ReservationProfileSerializer,
     StaticReservationProvisionSerializer,
     StaticReservationSerializer,
     StorkAgentGroupSerializer,
@@ -260,7 +262,9 @@ class SubnetPoolViewSet(NetBoxModelViewSet):
 
 
 class StaticReservationViewSet(NetBoxModelViewSet):
-    queryset = StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address")
+    queryset = StaticReservation.objects.select_related("subnet__prefix", "ip_address", "mac_address").prefetch_related(
+        "profiles"
+    )
     serializer_class = StaticReservationSerializer
     filterset_class = filtersets.StaticReservationFilterSet
 
@@ -324,6 +328,21 @@ class StaticReservationViewSet(NetBoxModelViewSet):
             out.data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class ReservationProfileViewSet(NetBoxModelViewSet):
+    queryset = ReservationProfile.objects.select_related("next_server_address").prefetch_related(
+        "manufacturers",
+        "device_types",
+        "roles",
+        "platforms",
+        "sites",
+        "tenants",
+        "host_tags",
+        "client_classes",
+    )
+    serializer_class = ReservationProfileSerializer
+    filterset_class = filtersets.ReservationProfileFilterSet
 
 
 class SubnetIPChoicesView(ListAPIView):

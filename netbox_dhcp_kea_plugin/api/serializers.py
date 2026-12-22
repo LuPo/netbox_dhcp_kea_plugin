@@ -1,14 +1,22 @@
+from dcim.api.serializers_.devicetypes import DeviceTypeSerializer
 from dcim.api.serializers_.manufacturers import ManufacturerSerializer
-from dcim.models import MACAddress
+from dcim.api.serializers_.platforms import PlatformSerializer
+from dcim.api.serializers_.roles import DeviceRoleSerializer
+from dcim.api.serializers_.sites import SiteSerializer
+from dcim.models import DeviceRole, DeviceType, MACAddress, Manufacturer, Platform, Site
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
+from extras.api.serializers_.tags import TagSerializer
+from extras.models import Tag
 from ipam.api.serializers import IPAddressSerializer, IPRangeSerializer, ServiceSerializer, ServiceTemplateSerializer
 from ipam.models import IPAddress, Prefix
 from netbox.api.fields import ContentTypeField, SerializedPKRelatedField
 from netbox.api.serializers import NetBoxModelSerializer, WritableNestedSerializer
 from netbox.plugins.utils import get_plugin_config
 from rest_framework import serializers
+from tenancy.api.serializers_.tenants import TenantSerializer
+from tenancy.models import Tenant
 
 from ..forms import (
     ip_source_family_errors,
@@ -31,6 +39,7 @@ from ..models import (
     OptionData,
     OptionDataIPSource,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -96,6 +105,12 @@ class NestedSubnetSerializer(WritableNestedSerializer):
 class NestedClientClassSerializer(WritableNestedSerializer):
     class Meta:
         model = ClientClass
+        fields = ["id", "url", "display", "name"]
+
+
+class NestedReservationProfileSerializer(WritableNestedSerializer):
+    class Meta:
+        model = ReservationProfile
         fields = ["id", "url", "display", "name"]
 
 
@@ -922,6 +937,13 @@ class StaticReservationSerializer(NetBoxModelSerializer):
     subnet = NestedSubnetSerializer()
     ip_address = NestedIPAddressSerializer()
     mac_address = NestedMACAddressSerializer()
+    # Written as a list of reservation profile IDs, read back as brief objects.
+    profiles = SerializedPKRelatedField(
+        queryset=ReservationProfile.objects.all(),
+        serializer=NestedReservationProfileSerializer,
+        required=False,
+        many=True,
+    )
 
     class Meta:
         model = StaticReservation
@@ -933,10 +955,67 @@ class StaticReservationSerializer(NetBoxModelSerializer):
             "ip_address",
             "mac_address",
             "hostname",
+            "profiles",
             "source",
             "external_id",
             "last_synced",
             "description",
+            "tags",
+            "custom_fields",
+            "created",
+            "last_updated",
+        )
+
+
+def _picker(model, serializer):
+    """A profile's picker: written as a list of IDs, read back as brief objects."""
+    return SerializedPKRelatedField(
+        queryset=model.objects.all(), serializer=serializer, nested=True, required=False, many=True
+    )
+
+
+class ReservationProfileSerializer(NetBoxModelSerializer):
+    url = serializers.HyperlinkedIdentityField(
+        view_name="plugins-api:netbox_dhcp_kea_plugin-api:reservationprofile-detail"
+    )
+    manufacturers = _picker(Manufacturer, ManufacturerSerializer)
+    device_types = _picker(DeviceType, DeviceTypeSerializer)
+    roles = _picker(DeviceRole, DeviceRoleSerializer)
+    platforms = _picker(Platform, PlatformSerializer)
+    sites = _picker(Site, SiteSerializer)
+    tenants = _picker(Tenant, TenantSerializer)
+    host_tags = _picker(Tag, TagSerializer)
+    # Written as an IP address ID (or null to clear), read back as a brief object.
+    next_server_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
+    # Written as a list of client class IDs, read back as brief objects.
+    client_classes = SerializedPKRelatedField(
+        queryset=ClientClass.objects.all(),
+        serializer=NestedClientClassSerializer,
+        required=False,
+        many=True,
+    )
+
+    class Meta:
+        model = ReservationProfile
+        fields = (
+            "id",
+            "url",
+            "display",
+            "name",
+            "weight",
+            "description",
+            "manufacturers",
+            "device_types",
+            "roles",
+            "platforms",
+            "sites",
+            "tenants",
+            "host_tags",
+            "next_server_address",
+            "next_server",
+            "server_hostname",
+            "boot_file_name",
+            "client_classes",
             "tags",
             "custom_fields",
             "created",

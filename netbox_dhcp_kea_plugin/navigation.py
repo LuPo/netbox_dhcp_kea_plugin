@@ -147,6 +147,20 @@ staticreservation_menu_item = PluginMenuItem(
     ),
 )
 
+reservationprofile_menu_item = PluginMenuItem(
+    link="plugins:netbox_dhcp_kea_plugin:reservationprofile_list",
+    link_text="Reservation Profiles",
+    permissions=["netbox_dhcp_kea_plugin.view_reservationprofile"],
+    buttons=(
+        PluginMenuButton(
+            link="plugins:netbox_dhcp_kea_plugin:reservationprofile_add",
+            title="Add",
+            icon_class="mdi mdi-plus-thick",
+            permissions=["netbox_dhcp_kea_plugin.add_reservationprofile"],
+        ),
+    ),
+)
+
 dhcpharelationship_menu_item = PluginMenuItem(
     link="plugins:netbox_dhcp_kea_plugin:dhcpharelationship_list",
     link_text="HA Relationships",
@@ -279,6 +293,7 @@ _menu_groups = [
             subnet_menu_item,
             subnet_pools_menu_item,
             staticreservation_menu_item,
+            reservationprofile_menu_item,
             clientclass_menu_item,
         ),
     ),
@@ -332,6 +347,7 @@ else:
         subnet_menu_item,
         subnet_pools_menu_item,
         staticreservation_menu_item,
+        reservationprofile_menu_item,
         clientclass_menu_item,
         optiondefinition_menu_item,
         optiondata_menu_item,

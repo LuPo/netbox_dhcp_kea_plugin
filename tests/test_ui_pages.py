@@ -22,7 +22,7 @@ APP_LABEL = "netbox_dhcp_kea_plugin"
 @pytest.fixture
 def every_object(dhcp_server, option_data, client_class, subnet_factory):
     """One object of every plugin model, wired together so related panels have rows."""
-    from dcim.models import MACAddress
+    from dcim.models import DeviceRole, MACAddress
     from ipam.models import IPAddress, IPRange
 
     from netbox_dhcp_kea_plugin import models
@@ -48,6 +48,10 @@ def every_object(dhcp_server, option_data, client_class, subnet_factory):
         ip_address=IPAddress.objects.create(address=f"{network[30]}/24"),
         mac_address=MACAddress.objects.create(mac_address="02:00:00:00:00:30"),
     )
+    profile = models.ReservationProfile.objects.create(name="ui-profile", boot_file_name="{{ mac }}.cfg")
+    profile.client_classes.add(client_class)
+    profile.roles.add(DeviceRole.objects.create(name="ui-role", slug="ui-role"))
+    reservation.profiles.add(profile)
 
     stork = models.StorkServer.objects.create(
         name="ui-stork",
@@ -94,6 +98,7 @@ def every_object(dhcp_server, option_data, client_class, subnet_factory):
         subnet,
         pool,
         reservation,
+        profile,
         ha,
         stork,
         agents,

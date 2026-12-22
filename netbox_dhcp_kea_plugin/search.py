@@ -91,6 +91,20 @@ class ClientClassIndex(SearchIndex):
 
 
 @register_search
+class ReservationProfileIndex(SearchIndex):
+    model = models.ReservationProfile
+    category = CATEGORY
+    fields = (
+        ("name", 100),
+        ("description", 500),
+        ("server_hostname", 1000),
+        # The template, so a profile is found by the path its hosts fetch
+        ("boot_file_name", 1000),
+    )
+    display_attrs = ("weight", "description")
+
+
+@register_search
 class OptionDataIndex(SearchIndex):
     model = models.OptionData
     category = CATEGORY

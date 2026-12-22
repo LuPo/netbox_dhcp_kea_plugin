@@ -141,6 +141,36 @@ class MethodListAttr(attrs.RelatedObjectListAttr):
         return method() if callable(method) else None
 
 
+class MatchingHostsAttr(attrs.ObjectAttribute):
+    """How many devices or virtual machines a reservation profile matches, linked to NetBox's list of them.
+
+    Parameters:
+        model_label (str): "dcim.device" or "virtualization.virtualmachine"
+        none_label: what to show for a profile that can match no host of the model
+    """
+
+    def __init__(self, model_label, none_label, **kwargs):
+        super().__init__("pk", **kwargs)
+        self.model_label = model_label
+        self.none_label = none_label
+
+    def render(self, obj, context):
+        from django.apps import apps
+        from django.urls import reverse
+        from utilities.views import get_viewname
+
+        model = apps.get_model(self.model_label)
+        query = obj.host_list_query(model)
+        if query is None:
+            return format_html('<span class="text-muted">{}</span>', self.none_label)
+        hosts = obj.matching(model)
+        # An attribute gets the page's permissions, not its request
+        user = getattr(context.get("perms"), "user", None)
+        if user is not None:
+            hosts = hosts.restrict(user, "view")
+        return format_html('<a href="{}?{}">{}</a>', reverse(get_viewname(model, "list")), query, hosts.count())
+
+
 class DefaultedAttr(attrs.TextAttr):
     """A value with a stated default shown when it is blank, e.g. "500 ms (KEA default)"."""
 

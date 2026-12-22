@@ -88,7 +88,7 @@ class DHCPServerView(generic.ObjectView):
         unused_classes = instance.get_unused_only_in_additional_list_classes()
 
         # Check for unconditional classes (empty test) that are globally evaluated
-        unconditional_global_classes = instance.client_classes.filter(test_expression="", only_in_additional_list=False)
+        unconditional_global_classes = instance.get_unconditional_classes()
 
         # Check for unreachable subnet restrictions (only-in-additional-list class
         # used as subnet client-class — no higher scope can trigger evaluation)

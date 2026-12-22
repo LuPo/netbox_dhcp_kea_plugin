@@ -281,6 +281,17 @@
         "template-test": "relay4[1].hex"
       },
       {
+        "name": "Demo-Provisioned-Hosts",
+        "option-data": [
+          {
+            "name": "tftp-server-name",
+            "space": "dhcp4",
+            "code": 66,
+            "data": "tftp.example.com"
+          }
+        ]
+      },
+      {
         "name": "HP-Printers-Option43",
         "test": "substring(option[60].text, 0, 2) == 'HP'",
         "option-def": [
@@ -536,12 +547,22 @@
           {
             "ip-address": "192.0.2.5",
             "hw-address": "00:00:5e:00:53:01",
-            "hostname": "demo-host-1"
+            "hostname": "demo-host-1",
+            "next-server": "198.51.100.69",
+            "boot-file-name": "cfg/00-00-5E-00-53-01.cfg",
+            "client-classes": [
+              "Demo-Provisioned-Hosts"
+            ]
           },
           {
             "ip-address": "192.0.2.6",
             "hw-address": "00:00:5e:00:53:02",
-            "hostname": "demo-host-2"
+            "hostname": "demo-host-2",
+            "next-server": "198.51.100.69",
+            "boot-file-name": "cfg/00-00-5E-00-53-02.cfg",
+            "client-classes": [
+              "Demo-Provisioned-Hosts"
+            ]
           }
         ],
         "ddns-send-updates": true,

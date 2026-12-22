@@ -19,6 +19,7 @@ from .models import (
     HookGroup,
     OptionData,
     OptionDefinition,
+    ReservationProfile,
     StaticReservation,
     StorkAgentGroup,
     StorkServer,
@@ -224,6 +225,11 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
         label="Server of subnet",
     )
     next_server_address_id = next_server_address_filter()
+    reservation_profile_id = django_filters.ModelMultipleChoiceFilter(
+        field_name="reservation_profiles",
+        queryset=ReservationProfile.objects.all(),
+        label="Reservation profile (ID)",
+    )
 
     class Meta:
         model = ClientClass
@@ -235,6 +241,7 @@ class ClientClassFilterSet(NetBoxModelFilterSet):
             "server_id",
             "subnet_id",
             "next_server_address_id",
+            "reservation_profile_id",
         ]
 
     def filter_subnet(self, queryset, name, value):
@@ -303,10 +310,15 @@ class StaticReservationFilterSet(NetBoxModelFilterSet):
     subnet = django_filters.ModelChoiceFilter(queryset=Subnet.objects.all(), label="Subnet")
     source = django_filters.CharFilter(label="Source")
     external_id = django_filters.CharFilter(label="External ID")
+    profile_id = django_filters.ModelMultipleChoiceFilter(
+        field_name="profiles",
+        queryset=ReservationProfile.objects.all(),
+        label="Reservation profile (ID)",
+    )
 
     class Meta:
         model = StaticReservation
-        fields = ["id", "subnet", "ip_address", "mac_address", "source", "external_id"]
+        fields = ["id", "subnet", "ip_address", "mac_address", "source", "external_id", "profile_id"]
 
     def search(self, queryset, name, value):
         if not value.strip():
@@ -316,6 +328,59 @@ class StaticReservationFilterSet(NetBoxModelFilterSet):
             | Q(description__icontains=value)
             | Q(external_id__icontains=value)
             | Q(mac_address__mac_address__icontains=value)
+        )
+
+
+def _picked_filter(picker, label):
+    """The profiles that pick one of these values in a picker."""
+    return django_filters.ModelMultipleChoiceFilter(
+        field_name=picker,
+        queryset=ReservationProfile._meta.get_field(picker).related_model.objects.all(),
+        label=label,
+    )
+
+
+@register_filterset
+class ReservationProfileFilterSet(NetBoxModelFilterSet):
+    manufacturer_id = _picked_filter("manufacturers", "Manufacturer (ID)")
+    device_type_id = _picked_filter("device_types", "Device type (ID)")
+    role_id = _picked_filter("roles", "Role (ID)")
+    platform_id = _picked_filter("platforms", "Platform (ID)")
+    site_id = _picked_filter("sites", "Site (ID)")
+    tenant_id = _picked_filter("tenants", "Tenant (ID)")
+    host_tag_id = _picked_filter("host_tags", "Tag of hosts (ID)")
+    client_class_id = django_filters.ModelMultipleChoiceFilter(
+        field_name="client_classes",
+        queryset=ClientClass.objects.all(),
+        label="Client class (ID)",
+    )
+    next_server_address_id = next_server_address_filter()
+
+    class Meta:
+        model = ReservationProfile
+        fields = [
+            "id",
+            "name",
+            "weight",
+            "manufacturer_id",
+            "device_type_id",
+            "role_id",
+            "platform_id",
+            "site_id",
+            "tenant_id",
+            "host_tag_id",
+            "client_class_id",
+            "next_server_address_id",
+        ]
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(name__icontains=value)
+            | Q(description__icontains=value)
+            | Q(server_hostname__icontains=value)
+            | Q(boot_file_name__icontains=value)
         )
 
 

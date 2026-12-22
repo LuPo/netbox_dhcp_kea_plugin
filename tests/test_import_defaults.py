@@ -35,6 +35,7 @@ OPTIONAL_DEFAULTS = {
     ],
     "DHCPServerImportForm": ["ctrl_socket_auth_password_backend"],
     "OptionDataImportForm": ["option_space"],
+    "ReservationProfileImportForm": ["weight"],
     "StorkAgentGroupImportForm": ["agent_port", "log_level", "operating_mode"],
     "StorkServerImportForm": [
         "db_host",

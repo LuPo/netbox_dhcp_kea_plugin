@@ -6,12 +6,14 @@ from django.utils.translation import gettext_lazy as _
 from netbox.ui import attrs, panels
 from netbox.ui.actions import CopyContent, PanelAction
 
+from netbox_dhcp_kea_plugin.models.reservation_profiles import PICKERS
 from netbox_dhcp_kea_plugin.ui.attrs import (
     DefaultedAttr,
     DefaultedChoiceAttr,
     InheritedBooleanAttr,
     InheritedFromHAAttr,
     JSONAttr,
+    MatchingHostsAttr,
     MethodListAttr,
     PKIFQDNAttr,
     SecondsAttr,
@@ -531,6 +533,7 @@ class StaticReservationPanel(AttributesPanel):
     ip_address = attrs.RelatedObjectAttr("ip_address", linkify=True, label=_("IP Address"))
     mac_address = attrs.RelatedObjectAttr("mac_address", linkify=True, label=_("MAC Address"))
     hostname = attrs.TextAttr("hostname")
+    profiles = attrs.RelatedObjectListAttr("profiles", linkify=True, label=_("Reservation Profiles"))
     description = attrs.TextAttr("description")
 
 
@@ -540,6 +543,66 @@ class StaticReservationSourcePanel(AttributesPanel):
     source = attrs.TextAttr("source")
     external_id = attrs.TextAttr("external_id", label=_("External ID"))
     last_synced = attrs.DateTimeAttr("last_synced")
+
+
+class ReservationProfilePanel(AttributesPanel):
+    title = _("Reservation Profile")
+
+    name = attrs.TextAttr("name")
+    weight = attrs.NumericAttr(
+        "weight",
+        label=hinted(_("Weight"), _("Where several profiles match a host, the one with the higher weight wins.")),
+    )
+    description = attrs.TextAttr("description")
+
+
+def _nothing_picked(picker):
+    return lambda profile: not getattr(profile, picker).all()
+
+
+class ReservationProfileHostsPanel(AttributesPanel):
+    """The pickers that have a value, and how many hosts have one of the values in each of them."""
+
+    title = _("Hosts")
+    hide_when = {picker.name: _nothing_picked(picker.name) for picker in PICKERS}
+
+    manufacturers = attrs.RelatedObjectListAttr("manufacturers", linkify=True)
+    device_types = attrs.RelatedObjectListAttr("device_types", linkify=True)
+    roles = attrs.RelatedObjectListAttr("roles", linkify=True)
+    platforms = attrs.RelatedObjectListAttr("platforms", linkify=True)
+    sites = attrs.RelatedObjectListAttr("sites", linkify=True)
+    tenants = attrs.RelatedObjectListAttr("tenants", linkify=True)
+    host_tags = attrs.RelatedObjectListAttr("host_tags", linkify=True, label=_("Tags of Hosts"))
+    devices = MatchingHostsAttr(
+        "dcim.device",
+        _("None: the profile applies to the static reservations it is attached to"),
+        label=_("Matching Devices"),
+    )
+    virtual_machines = MatchingHostsAttr(
+        "virtualization.virtualmachine",
+        _("None"),
+        label=_("Matching Virtual Machines"),
+    )
+
+
+class ReservationProfileSettingsPanel(AttributesPanel):
+    """What the reservations of the profile's hosts get."""
+
+    title = _("Reservation Settings")
+    hide_when = BOOT_ROWS_HIDDEN
+
+    next_server_address = next_server_address_attr()
+    next_server = attrs.TextAttr("next_server")
+    server_hostname = attrs.TextAttr("server_hostname")
+    boot_file_name = attrs.TextAttr(
+        "boot_file_name",
+        style="font-monospace",
+        label=hinted(
+            _("Boot File Name"),
+            _("A Jinja2 template, rendered for each reservation. A subnet's Reservations tab shows the result."),
+        ),
+    )
+    client_classes = attrs.RelatedObjectListAttr("client_classes", linkify=True)
 
 
 class HARelationshipPanel(AttributesPanel):

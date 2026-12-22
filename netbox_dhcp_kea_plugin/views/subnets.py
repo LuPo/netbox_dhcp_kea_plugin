@@ -12,7 +12,7 @@ from utilities.views import ViewTab, register_model_view
 from .. import filtersets, forms, models, tables
 from ..export import ImportReadyExportMixin
 from ..models import SubnetPool
-from ..models.subnets import load_reservation_addresses
+from ..models.subnets import load_reservation_addresses, load_reservation_profiles
 from ..ui import panels as ui_panels
 
 
@@ -197,8 +197,9 @@ class SubnetReservationsView(generic.ObjectView):
     )
 
     def get_extra_context(self, request, instance):
-        # The list and its KEA entries are derived from the same addresses and hosts
+        # The list and its KEA entries are derived from the same addresses, hosts and profiles
         load_reservation_addresses([instance])
+        load_reservation_profiles([instance])
         reservations = instance.get_reservations()
         return {
             "reservations": reservations,
@@ -288,7 +289,7 @@ class StaticReservationView(generic.ObjectView):
         right_panels=[
             ui_panels.StaticReservationSourcePanel(),
             ui_panels.KeaJSONPanel(
-                lambda reservation, _ctx: reservation.to_kea_dict(),
+                lambda reservation, _ctx: reservation.kea_reservation(),
                 title=_("Kea Reservation"),
                 element_id="staticreservation-kea",
             ),

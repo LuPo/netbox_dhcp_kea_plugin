@@ -12,6 +12,8 @@
                             <th>Device/VM</th>
                             <th>Interface</th>
                             <th>Type</th>
+                            <th>Profiles</th>
+                            <th>Boot File</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -52,6 +54,16 @@
                                 {% elif meta.is_oob %}
                                 OOB
                                 {% endif %}
+                            </td>
+                            <td>
+                                {% for profile in meta.profiles %}
+                                <a href="{{ profile.get_absolute_url }}">{{ profile.name }}</a>{% if not forloop.last %}, {% endif %}
+                                {% empty %}
+                                <span class="text-muted">&mdash;</span>
+                                {% endfor %}
+                            </td>
+                            <td>
+                                {% for key, value in kea_res.items %}{% if key == "boot-file-name" %}<span class="font-monospace">{{ value }}</span>{% endif %}{% endfor %}
                             </td>
                         </tr>
                         {% endfor %}

@@ -13,6 +13,8 @@ DEMO_TAG_SLUG = "dhcp-kea-demo-data"
 DEMO_DNS_SERVER_IPS = ("198.51.100.53/24", "198.51.100.54/24")
 DEMO_NTP_SERVER_IP = "198.51.100.123/24"
 DEMO_STORK_SERVER_IP = "198.51.100.20/24"
+# The next server a demo reservation profile gives, typed and not in IPAM
+DEMO_PROVISIONING_SERVER_IP = "198.51.100.69"
 
 # Demo subnets: /26 blocks of the other two IPv4 documentation networks (RFC 5737)
 DEMO_SUBNET_NETWORKS = tuple(
