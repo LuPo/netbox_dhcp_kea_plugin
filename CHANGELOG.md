@@ -2,7 +2,7 @@
 
 ## 1.1.0 (2026-12-22)
 
-Boot fields wherever Kea takes them. DHCP servers and subnets have a next server, a server hostname and a boot file name, and the next server can follow an address in IPAM. Reservation profiles give the same to the reservations of the hosts they match, with a boot file name per host and client classes, so a `dhcpd.conf` that sets a `filename` per host or a firmware path in option 125 can be moved over. Switching off *Only in additional list* on a class that subnets or pools list is refused.
+Boot fields wherever Kea takes them. DHCP servers and subnets have a next server, a server hostname and a boot file name, and the next server can follow an address in IPAM. Reservation profiles give the same to the reservations of the hosts they match, with a boot file name per host and client classes, so a `dhcpd.conf` that sets a `filename` per host or a firmware path in option 125 can be moved over. Switching off *Only in additional list* on a class that subnets or pools list is refused. It completes the v1.1 milestone, whose fixes went out in 1.0.1, 1.0.2 and 1.0.3.
 
 ### Upgrading from 1.0.3
 Run `python manage.py migrate` (migrations `0028` and `0029`) and restart NetBox. The rendered configurations stay the same until a server or subnet gets boot fields, or a reservation profile is created.
