@@ -2,7 +2,7 @@
 
 __author__ = """Łukasz Polański"""
 __email__ = "wookasz@gmail.com"
-__version__ = "1.0.3"
+__version__ = "1.1.0"
 
 
 from netbox.plugins import PluginConfig
