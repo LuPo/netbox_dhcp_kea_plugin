@@ -40,12 +40,14 @@ from ..models.loggers import LOG_SEVERITY_CHOICES
 from .common import (
     ImportModelDefaultsMixin,
     NextServerFormMixin,
+    ShownFieldSets,
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
     log_import_fields,
     next_server_address_field,
     next_server_address_import_field,
+    shown_fieldsets,
     validate_unique_option_data_space_code,
 )
 
@@ -107,7 +109,7 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
         help_text="Server-level DDNS policy (ddns-* tunables)",
     )
 
-    @property
+    @shown_fieldsets
     def fieldsets(self):
         # Build Control Sockets fieldset dynamically based on which fields exist
         ctrl_socket_items: list = ["ctrl_socket_type"]
@@ -730,7 +732,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
     log_debuglevel = forms.IntegerField(required=False, min_value=0, max_value=99, label="Log debug level")
 
     model = DHCPServer
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("status", "kea_version", "description", "service_template", name="General"),
         FieldSet(
             "ha_relationship",

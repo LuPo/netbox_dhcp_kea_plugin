@@ -17,6 +17,7 @@ from ..models.reservation_profiles import PICKERS
 from .common import (
     ImportModelDefaultsMixin,
     NextServerFormMixin,
+    ShownFieldSets,
     next_server_address_field,
     next_server_address_import_field,
 )
@@ -75,7 +76,7 @@ class ReservationProfileForm(NextServerFormMixin, NetBoxModelForm):
             "tags",
         )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "weight", "description", "tags", name="Reservation Profile"),
         FieldSet(*PICKER_NAMES, name="Hosts"),
         FieldSet(*BOOT_FIELDS, name="Boot Options"),

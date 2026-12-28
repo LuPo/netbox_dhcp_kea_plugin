@@ -22,7 +22,13 @@ from ..models import (
     DHCPHARelationship,
     DHCPServer,
 )
-from .common import ImportModelDefaultsMixin, StoredSecretFormMixin, _secret_password_input, _secret_text_input
+from .common import (
+    ImportModelDefaultsMixin,
+    ShownFieldSets,
+    StoredSecretFormMixin,
+    _secret_password_input,
+    _secret_text_input,
+)
 
 
 # DHCPHARelationship Forms
@@ -62,7 +68,7 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
         ),
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "mode", "kea_version", "description", "tags", name="General"),
         FieldSet(
             InlineFields("heartbeat_delay", "max_response_delay", label="Heartbeat / Response Delay"),
