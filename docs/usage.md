@@ -328,6 +328,7 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
   "internal_port": 8080,
   "ctrl_port": 8000,
   "exporter_port": null,
+  "paths": null,
   "peers": [
     {
       "name": "kea-b",
@@ -346,8 +347,9 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 | `enabled` | Whether this host runs the proxy. Inherited from the relationship; the whole dict is `{"enabled": false}` when off. |
 | `public_address` / `public_port` | Where Envoy binds for inbound HA traffic — the member's own `ha_address` / `ha_port`. |
 | `internal_address` / `internal_port` | Where Kea's own HA listener binds. Always loopback, on the same port. |
-| `ctrl_port` | The HTTP control-socket port to publish, or `null` when the control-socket proxy is off. |
-| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when `stork_proxy_enabled` is off or the server has no Stork agent group. The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
+| `ctrl_port` | The HTTP control-socket port to publish, or `null` when the control-socket proxy is off or the socket is published [by path](#one-port-with-paths). |
+| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when `stork_proxy_enabled` is off, the server has no Stork agent group, or the exporter is published [by path](#one-port-with-paths). The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
+| `paths` | The shared port and its routes, or `null` when each service has its own port. See [One port with paths](#one-port-with-paths). |
 | `peers[].name` | The peer `DHCPServer`'s name. |
 | `peers[].egress_port` | Loopback port Kea dials to reach that peer; base port plus an index over peers **ordered by name**. It is the same on every render for the same members, but a new peer whose name sorts earlier moves the later peers' ports. |
 | `peers[].upstream_address` / `upstream_port` | The peer's public endpoint, for reference. Envoy dials `fqdn`. |
@@ -355,6 +357,40 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 | `peers[].sni` | The TLS SNI to send. Identical to `fqdn`; it is **never** an address. |
 
 `peers` lists only the *other* members of this server's relationship, which is what scopes a cluster: an Envoy built from this plan accepts exactly those names and no others.
+
+#### One port with paths
+
+The control socket and the Stork exporter can share one public port, each under a path. Turn on the proxy of one or both on the DHCP server, then set its *Shared proxy port*. The port appears in the form once a proxy is on, and the paths once there is a port.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `proxy_path_port` | blank | The shared public port, e.g. `443`. Blank publishes each service on its own port. |
+| `ctrl_socket_proxy_path` | `/control` | Path of the control socket. |
+| `stork_proxy_path` | `/metrics` | Path of the Stork agent's Prometheus exporter. |
+
+The plan then lists the routes in `paths`, and `ctrl_port` and `exporter_port` are `null`, so nothing is bound twice:
+
+```json
+"ctrl_port": null,
+"exporter_port": null,
+"paths": {
+  "port": 443,
+  "routes": [
+    {"name": "control", "path": "/control", "upstream_port": 8000, "upstream_path": "/"},
+    {"name": "exporter", "path": "/metrics", "upstream_port": 9547, "upstream_path": "/metrics"}
+  ]
+}
+```
+
+The proxy listens on `public_address` and forwards each `path` to `internal_address` on `upstream_port`, asking for `upstream_path`. The exporter answers on `/metrics` only; Kea's control socket answers on any path.
+
+- The shared port can't be one that something else on the server has on its public address: the HA port, the Stork agent's port, or a control socket or exporter that isn't proxied.
+- The two paths must differ, and neither can lie under the other.
+- HA traffic and the Stork agent's own port are not published by path. The Stork server connects to the agent by host and port.
+- As with the rest of the plan, `paths` is there only for a member of an HA relationship with the proxy on.
+
+!!! warning "The deployment has to read `paths`"
+    Set a shared port only once your deployment builds the proxy from `paths`. One that reads just `ctrl_port` and `exporter_port` finds both `null` and stops publishing the two services.
 
 ### PKI identity (`pki_fqdn`)
 
