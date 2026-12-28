@@ -359,6 +359,22 @@ class TestStorkServerEnvContent:
         assert "STORK_DATABASE_NAME=stork_prod" in env
         assert "STORK_DATABASE_SSLMODE=verify-full" in env
 
+    @pytest.mark.parametrize("base_url", ["", "/"])
+    def test_env_leaves_out_the_base_url_of_a_server_at_the_root(self, stork_server, base_url):
+        stork_server.rest_base_url = base_url
+        assert "STORK_REST_BASE_URL" not in stork_server.to_env_content()
+
+    @pytest.mark.parametrize("base_url", ["/stork/", "/stork", "stork/", "stork"])
+    def test_env_gives_the_base_url_the_slashes_stork_wants(self, stork_server, base_url):
+        """Stork takes a base URL only with a slash at both ends."""
+        stork_server.rest_base_url = base_url
+        assert "STORK_REST_BASE_URL=/stork/" in stork_server.to_env_content().splitlines()
+
+    @pytest.mark.parametrize("base_url", ["/stork/", "stork"])
+    def test_agents_call_the_path_the_server_serves(self, stork_server, base_url):
+        stork_server.rest_base_url = base_url
+        assert stork_server.url.endswith(":8080/stork")
+
     def test_env_is_string(self, stork_server):
         """Test that to_env_content returns a string."""
         env = stork_server.to_env_content()
@@ -856,6 +872,20 @@ class TestStorkAgentGroupEnvContent:
         """Test 'stork-only' mode env does NOT include Prometheus settings."""
         env = agent_group_stork_only.to_env_content()
         assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER" not in env
+
+    def test_env_prometheus_only_does_not_listen_for_the_stork_server(self, agent_group_prometheus_only):
+        lines = agent_group_prometheus_only.to_env_content().splitlines()
+        assert "STORK_AGENT_LISTEN_PROMETHEUS_ONLY=true" in lines
+        assert not any("LISTEN_STORK_ONLY" in line for line in lines)
+
+    def test_env_stork_only_does_not_run_the_exporters(self, agent_group_stork_only):
+        lines = agent_group_stork_only.to_env_content().splitlines()
+        assert "STORK_AGENT_LISTEN_STORK_ONLY=true" in lines
+        assert not any("LISTEN_PROMETHEUS_ONLY" in line for line in lines)
+
+    def test_env_both_mode_limits_neither_role(self, agent_group_both):
+        """Each limit switches the other role off, so an agent with both roles gets neither."""
+        assert "_ONLY" not in agent_group_both.to_env_content()
 
     def test_env_includes_stork_server_url(self, agent_group_both):
         """Test env includes Stork server URL when configured."""

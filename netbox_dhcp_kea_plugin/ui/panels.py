@@ -783,13 +783,17 @@ class DHCPServerProxyPanel(AttributesPanel):
     hide_when = {
         "ha_egress_base_port": lambda server: not server.ha_proxy_enabled,
         "stork_proxy_enabled": lambda server: not stork_enabled(),
+        "proxy_path_port": lambda server: not (server.ctrl_socket_proxied or server.stork_proxy_enabled),
+        "ctrl_socket_proxy_path": lambda server: not (server.proxy_path_port and server.ctrl_socket_proxied),
+        "stork_proxy_path": lambda server: not (server.proxy_path_port and server.stork_proxy_enabled),
     }
 
     title = hinted(
         _("Reverse Proxy"),
         _(
             "Each of these moves one listener to loopback so a local proxy can bind the public address on its "
-            "port. They are independent: a host may front its HA channel without fronting its control API."
+            "port. They are independent: a host may front its HA channel without fronting its control API. With "
+            "a shared port, the control socket and the Stork exporter are served there, each under its path."
         ),
     )
 
@@ -813,6 +817,9 @@ class DHCPServerProxyPanel(AttributesPanel):
             ),
         ),
     )
+    proxy_path_port = attrs.NumericAttr("proxy_path_port", label=_("Shared Proxy Port"))
+    ctrl_socket_proxy_path = attrs.TextAttr("ctrl_socket_proxy_path", label=_("Control Socket Path"))
+    stork_proxy_path = attrs.TextAttr("stork_proxy_path", label=_("Stork Exporter Path"))
 
 
 class DHCPServerReservationDefaultsPanel(AttributesPanel):

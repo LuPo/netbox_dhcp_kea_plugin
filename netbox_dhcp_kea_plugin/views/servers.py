@@ -136,6 +136,7 @@ class DHCPServerListView(ImportReadyExportMixin, generic.ObjectListView):
 class DHCPServerEditView(generic.ObjectEditView):
     queryset = models.DHCPServer.objects.all()
     form = forms.DHCPServerForm
+    template_name = "netbox_dhcp_kea_plugin/dhcpserver_edit.html"
 
     def get(self, request, *args, **kwargs):
         """Show info message when editing non-primary HA server."""

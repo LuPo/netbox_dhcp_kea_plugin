@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added — the control socket and the Stork exporter by path on one proxy port
+A DHCP server behind the reverse proxy published its HTTP control socket and its Stork agent's Prometheus exporter on a port each. With a *Shared proxy port* it publishes both on that one, under a path each (`/control` and `/metrics` by default). The `ha_proxy` plan lists them in `paths`, and its `ctrl_port` and `exporter_port` are then `null`, so set the port only once the deployment reads `paths`. Without a shared port nothing changes but a new `"paths": null`. The form shows the port and the paths only while the proxy they belong to is on.
+
+### Fixed — a Stork agent group's operating mode had no effect on the agent
+The generated `agent.env` left the mode out, so an agent of a *Prometheus Only* group still listened for the Stork server, and one of a *Stork Only* group still ran its exporters. The file now sets `STORK_AGENT_LISTEN_PROMETHEUS_ONLY` or `STORK_AGENT_LISTEN_STORK_ONLY`. Check the mode of each group before the next deployment: from then on the agent stops doing what its mode leaves out.
+
+### Fixed — a Stork server's base URL was missing from its env file
+Agents were given the base URL, but `server.env` had no `STORK_REST_BASE_URL`, so they called a path the server didn't serve. A base URL typed without its leading slash also ran into the port, as in `http://stork.example.com:8080stork`.
+
 ## 1.1.0 (2026-12-22)
 
 Boot fields wherever Kea takes them. DHCP servers and subnets have a next server, a server hostname and a boot file name, and the next server can follow an address in IPAM. Reservation profiles give the same to the reservations of the hosts they match, with a boot file name per host and client classes, so a `dhcpd.conf` that sets a `filename` per host or a firmware path in option 125 can be moved over. Switching off *Only in additional list* on a class that subnets or pools list is refused. It completes the v1.1 milestone, whose fixes went out in 1.0.1, 1.0.2 and 1.0.3.

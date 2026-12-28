@@ -5,7 +5,7 @@ import ipaddress as ipaddress_module
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, router, transaction
 from django.db.models import Prefetch, prefetch_related_objects
 from django.urls import reverse
@@ -49,6 +49,14 @@ from .leases import (
 )
 from .loggers import KeaLoggersModel
 from .problems import ERROR, WARNING, ConfigProblem, duplicate_mac_problem, one_per_mac
+
+# A path the reverse proxy matches a service by: segments of unreserved characters, none "." or
+# "..", no slash at the end.
+proxy_path_validator = RegexValidator(
+    r"^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._~-]+)+\Z",
+    message="Enter a path such as /control: it starts with a slash, doesn't end with one, and has only "
+    "letters, digits, '-', '.', '_' and '~' in between.",
+)
 
 # ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
 # and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
@@ -270,6 +278,30 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "Expose the HTTP control socket through the local reverse proxy. The socket itself "
             "must be bound to 127.0.0.1."
         ),
+    )
+    proxy_path_port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(65535)],
+        verbose_name="Shared proxy port",
+        help_text=(
+            "Public port on which the reverse proxy serves the control socket and the Stork exporter, each "
+            "under a path (e.g. 443). Leave blank to publish each on its own port."
+        ),
+    )
+    ctrl_socket_proxy_path = models.CharField(
+        max_length=255,
+        default="/control",
+        validators=[proxy_path_validator],
+        verbose_name="Control socket path",
+        help_text="Path of the control socket on the shared proxy port. Not used without that port.",
+    )
+    stork_proxy_path = models.CharField(
+        max_length=255,
+        default="/metrics",
+        validators=[proxy_path_validator],
+        verbose_name="Stork exporter path",
+        help_text="Path of the Stork agent's Prometheus exporter on the shared proxy port. Not used without that port.",
     )
     valid_lifetime = models.PositiveIntegerField(
         default=get_default_server_valid_lifetime,
@@ -668,6 +700,41 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return self.ha_relationship.ha_proxy_enabled
 
     @property
+    def ctrl_socket_proxied(self):
+        """Whether the reverse proxy publishes the HTTP control socket."""
+        return self.ctrl_socket_proxy_enabled and self.ctrl_socket_http_enabled
+
+    @property
+    def proxy_routes(self):
+        """The services published under a path on the shared proxy port.
+
+        Empty without a shared port. Kea's control socket answers on any path, and the
+        exporter on /metrics only, so each route names the path to ask the service for.
+        """
+        if not self.proxy_path_port:
+            return []
+        routes = []
+        if self.ctrl_socket_proxied:
+            routes.append(
+                {
+                    "name": "control",
+                    "path": self.ctrl_socket_proxy_path,
+                    "upstream_port": self.ctrl_socket_http_port,
+                    "upstream_path": "/",
+                }
+            )
+        if self.stork_proxy_enabled and self.stork_agent_group_id:
+            routes.append(
+                {
+                    "name": "exporter",
+                    "path": self.stork_proxy_path,
+                    "upstream_port": self.stork_agent_group.prometheus_exporter_port,
+                    "upstream_path": "/metrics",
+                }
+            )
+        return routes
+
+    @property
     def ha_proxy(self):
         """Return the reverse-proxy plan for this server.
 
@@ -678,14 +745,17 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if not self.ha_proxy_enabled:
             return {"enabled": False}
 
+        # On a shared port each service is a route, and has no public port of its own.
+        routes = self.proxy_routes
+
         ctrl_port = None
-        if self.ctrl_socket_proxy_enabled and self.ctrl_socket_http_enabled:
+        if self.ctrl_socket_proxied and not routes:
             ctrl_port = self.ctrl_socket_http_port
 
         # The exporter moves to loopback when proxied, so the proxy has to know
         # which port to bind publicly and forward — same contract as ctrl_port.
         exporter_port = None
-        if self.stork_proxy_enabled and self.stork_agent_group_id:
+        if self.stork_proxy_enabled and self.stork_agent_group_id and not routes:
             exporter_port = self.stork_agent_group.prometheus_exporter_port
 
         return {
@@ -696,6 +766,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "internal_port": self.ha_port or 8080,
             "ctrl_port": ctrl_port,
             "exporter_port": exporter_port,
+            "paths": {"port": self.proxy_path_port, "routes": routes} if routes else None,
             "peers": [
                 {
                     "name": peer.name,
@@ -863,6 +934,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         # Validate no port conflicts between KEA daemon ports and Stork agent group ports
         if self.stork_agent_group:
             self._validate_stork_port_conflicts()
+        self._validate_proxy_routes()
 
         self._validate_ha_change_keeps_objects_served()
         self._validate_kea_version_in_ha()
@@ -1155,6 +1227,41 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 errors["ha_egress_base_port"] = (
                     f"HA egress ports {list(egress_ports)} conflict with "
                     f"{stork_ports[clashes[0]]} in Stork agent group '{group.name}'."
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def _validate_proxy_routes(self):
+        """Check the shared proxy port and its paths, once something is published on it."""
+        routes = self.proxy_routes
+        if not routes:
+            return
+        errors = {}
+
+        # What else listens on the public address. A proxied service is on loopback, so its port is free.
+        public = {}
+        if self.ha_relationship_id:
+            public[self.ha_port or 8080] = "the HA port"
+        if self.ctrl_socket_http_enabled and self.ctrl_socket_http_address not in ("127.0.0.1", "::1"):
+            public[self.ctrl_socket_http_port] = "the HTTP control socket"
+        group = self.stork_agent_group
+        if group is not None:
+            if group.operating_mode != "prometheus-only":
+                public[group.agent_port] = "the Stork agent port"
+            if group.operating_mode != "stork-only" and not self.stork_proxy_enabled:
+                public[group.prometheus_exporter_port] = "the Stork agent's Prometheus exporter"
+        if self.proxy_path_port in public:
+            errors["proxy_path_port"] = (
+                f"Port {self.proxy_path_port} is taken by {public[self.proxy_path_port]} on this server."
+            )
+
+        if len(routes) == 2:
+            control, exporter = (f"{route['path']}/" for route in routes)
+            if control.startswith(exporter) or exporter.startswith(control):
+                errors["stork_proxy_path"] = (
+                    f"This path and the control socket's ({self.ctrl_socket_proxy_path}) must differ, "
+                    "and neither can lie under the other."
                 )
 
         if errors:
