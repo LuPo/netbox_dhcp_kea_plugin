@@ -2,6 +2,7 @@
 
 from dcim.choices import DeviceStatusChoices
 from django import forms
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from ipam.models import IPAddress, ServiceTemplate
 from netbox.forms import (
@@ -465,6 +466,16 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
             else:
                 self.instance.ctrl_socket_auth_password_ref = ""
         return cleaned_data
+
+    def _update_errors(self, errors):
+        # The record picker stands in for the typed identity, so what the model says about
+        # the identity is shown on the picker: this form has no pki_fqdn field to show it on.
+        problems = getattr(errors, "error_dict", {})
+        if "pki_fqdn" in problems and "pki_record" in self.fields:
+            moved = {name: messages for name, messages in problems.items() if name != "pki_fqdn"}
+            moved["pki_record"] = [*moved.get("pki_record", []), *problems["pki_fqdn"]]
+            errors = ValidationError(moved)
+        super()._update_errors(errors)
 
     def _post_clean(self):
         super()._post_clean()
