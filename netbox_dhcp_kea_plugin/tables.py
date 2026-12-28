@@ -940,11 +940,12 @@ class HAMemberTable(NetBoxTable):
 
     name = tables.Column(linkify=True, verbose_name="Server")
     ha_role = tables.Column(verbose_name="Role")
+    kea_version = tables.Column(accessor="effective_kea_version", orderable=False, verbose_name="Kea Version")
     ha_url = tables.Column(verbose_name="URL", orderable=False)
     ha_auto_failover = BooleanColumn(verbose_name="Auto Failover")
 
     class Meta(NetBoxTable.Meta):
         model = DHCPServer
-        fields = ("name", "ha_role", "ha_url", "ha_auto_failover")
-        default_columns = ("name", "ha_role", "ha_url", "ha_auto_failover")
+        fields = ("name", "ha_role", "kea_version", "ha_url", "ha_auto_failover")
+        default_columns = ("name", "ha_role", "kea_version", "ha_url", "ha_auto_failover")
         exclude = ("id", "actions", "pk")

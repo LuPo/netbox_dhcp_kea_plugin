@@ -1114,7 +1114,7 @@ class Subnet(BootFieldsModel, NetBoxModel):
             client_classes.add(cc)
         return client_classes
 
-    def to_kea_dict(self, problems=None):
+    def to_kea_dict(self, problems=None, kea_version=None):
         """Return a dictionary representation for KEA subnet configuration.
 
         ``problems``, a list, gets a ConfigProblem for each thing Kea would refuse
@@ -1127,13 +1127,15 @@ class Subnet(BootFieldsModel, NetBoxModel):
             "valid-lifetime": self.valid_lifetime,
             "max-valid-lifetime": self.max_lifetime,
         }
-        # HA members share the relationship's Kea version, so the subnet's server speaks for them all
+        # The members of an HA relationship can run different Kea versions, so the one rendering says which
+        if kea_version is None:
+            kea_version = self.server.effective_kea_version if self.server_id else ""
         render_lease_keys(
             result,
             self.min_valid_lifetime,
             self.allocator,
             self.adaptive_lease_time_threshold,
-            self.server.effective_kea_version if self.server_id else "",
+            kea_version,
         )
 
         if self.renew_timer is not None:

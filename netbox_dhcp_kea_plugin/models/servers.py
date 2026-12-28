@@ -136,8 +136,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         validators=[kea_version_validator],
         verbose_name="Kea version",
         help_text=(
-            "Release train (3.0) or full version (3.2.1) this server runs. Blank uses the plugin's "
-            "default. In an HA relationship, set it on the relationship instead."
+            "Release train (3.0) or full version (3.2.1) this server runs. Blank follows its HA "
+            "relationship, or else the plugin's default."
         ),
     )
     ip_address = models.ForeignKey(
@@ -895,7 +895,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         self._validate_proxy_routes()
 
         self._validate_ha_change_keeps_objects_served()
-        self._validate_kea_version_in_ha()
 
     def lease_problems(self):
         """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
@@ -989,22 +988,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 f"Server '{self.name}' is configured from the primary of HA relationship "
                 f"'{self.ha_relationship}', whose next server, server hostname and boot file name "
                 "go to every member. Leave them blank here and set them on the primary."
-            )
-
-    def _validate_kea_version_in_ha(self):
-        """In an HA relationship the relationship holds the Kea version, for both peers.
-
-        Peers run the same Kea, and a pair is upgraded with one edit on the
-        relationship; a version of the server's own would be ignored.
-        """
-        if self.ha_relationship_id and self.kea_version:
-            raise ValidationError(
-                {
-                    "kea_version": (
-                        f"This server is in HA relationship '{self.ha_relationship}', which sets the Kea "
-                        "version for both peers. Leave this blank and set it on the relationship."
-                    )
-                }
             )
 
     def _held_objects_summary(self):
@@ -1333,12 +1316,15 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
     def effective_kea_version(self):
         """The Kea version this server runs.
 
-        In an HA relationship, the relationship's; otherwise the server's own.
-        Blank falls back to the plugin's default_kea_version.
+        Its own while it has one, so that the members of an HA relationship can differ
+        during an upgrade. Blank follows its HA relationship, and outside one the
+        plugin's default_kea_version.
         """
+        if self.kea_version:
+            return self.kea_version
         if self.ha_relationship_id:
             return self.ha_relationship.effective_kea_version
-        return self.kea_version or default_kea_version()
+        return default_kea_version()
 
     @property
     def effective_d2_daemon(self):
@@ -2040,7 +2026,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         for subnet_item in subnet_items:
             # Only include IPv4 prefixes
             if subnet_item.prefix.prefix.version == 4:
-                subnets.append(subnet_item.to_kea_dict(problems))
+                # For the Kea this server runs, which need not be that of the subnet's own server
+                subnets.append(subnet_item.to_kea_dict(problems, kea_version=self.effective_kea_version))
                 if subnet_item.effective_reservations_global:
                     global_entries.extend(subnet_item.global_reservation_entries())
             elif problems is not None:

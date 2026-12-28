@@ -170,7 +170,7 @@ class DHCPServerType(NetBoxObjectType):
 
     @strawberry_django.field
     def effective_kea_version(self) -> str:
-        """The Kea version the server runs: its HA relationship's, its own, or the plugin's default."""
+        """The Kea version the server runs: its own, its HA relationship's, or the plugin's default."""
         return self.effective_kea_version
 
 

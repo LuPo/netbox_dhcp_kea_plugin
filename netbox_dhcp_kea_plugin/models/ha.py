@@ -56,8 +56,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         validators=[kea_version_validator],
         verbose_name="Kea version",
         help_text=(
-            "Release train (3.0) or full version (3.2.1) every member runs. Blank uses the plugin's default. "
-            "Upgrade a pair here, in one edit."
+            "Release train (3.0) or full version (3.2.1) the members run. Blank uses the plugin's default. "
+            "A member with a version of its own runs that one, as it may during an upgrade."
         ),
     )
 
@@ -233,8 +233,23 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
 
     @property
     def effective_kea_version(self):
-        """The Kea version every member runs: this relationship's, or the plugin's default when blank."""
+        """The Kea version of the members that set none: this relationship's, or the plugin's default when blank."""
         return self.kea_version or default_kea_version()
+
+    def _version_followers(self):
+        """The members that run this relationship's Kea version, having none of their own."""
+        return [server for server in self.servers.order_by("name") if not server.kea_version]
+
+    def kea_version_note(self):
+        """Which Kea version each member runs, while they differ as during an upgrade; empty otherwise."""
+        versions = []
+        for server in self.servers.order_by("name"):
+            server.ha_relationship = self
+            versions.append((server.name, server.effective_kea_version))
+        if len({version for _name, version in versions}) < 2:
+            return ""
+        listed = ", ".join(f"{name} {version}" for name, version in versions)
+        return f"Members run different Kea versions: {listed}. Each gets a configuration for the version it runs."
 
     def clean(self):
         """Validate the HA basic-auth pair.
@@ -271,11 +286,11 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
                 "Clear the stored password when the password comes from OpenBao, so NetBox no longer holds it."
             )
 
-        # A member checks this when it is saved; a version raised here checks them all.
+        # A member checks this when it is saved; a version raised here checks the members that follow it.
         if self.pk and not errors.get("kea_version") and kea_version_tuple(self.effective_kea_version) >= (3, 2):
             unauthenticated = sorted(
                 server.name
-                for server in self.servers.all()
+                for server in self._version_followers()
                 if server.ctrl_socket_http_enabled and not server.ctrl_socket_auth_user
             )
             if unauthenticated:
@@ -307,11 +322,13 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             raise ValidationError(errors)
 
     def _adaptive_lease_version_problem(self):
-        """A member checks its thresholds against the version when it is saved; a version changed here checks them all."""
+        """A member checks its thresholds against its version when it is saved; a version changed here
+        checks the members that follow it."""
         if adaptive_lease_supported(self.effective_kea_version):
             return None
+        followers = self._version_followers()
         users = set()
-        for server in self.servers.all():
+        for server in followers:
             if server.adaptive_lease_time_threshold is not None:
                 users.add(f"server {server.name}")
             for subnet in server.get_effective_subnet_items():
@@ -321,7 +338,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             return None
         return (
             f"Kea {self.effective_kea_version} refuses adaptive lease times, which {', '.join(sorted(users))} "
-            "set. Adaptive lease times need Kea 3.1.1 or later; clear the threshold first."
+            f"set, and {', '.join(server.name for server in followers)} would run it. Adaptive lease times "
+            "need Kea 3.1.1 or later; clear the threshold first."
         )
 
     def _proxy_was_enabled(self):
