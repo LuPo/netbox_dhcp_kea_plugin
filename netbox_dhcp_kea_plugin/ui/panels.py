@@ -631,6 +631,8 @@ class HATimingPanel(AttributesPanel):
 
 class HAProxyPanel(AttributesPanel):
     title = _("Reverse Proxy")
+    # The shared port only matters once the proxy is on.
+    hide_when = {"proxy_path_port": lambda relationship: not relationship.ha_proxy_enabled}
 
     ha_proxy_enabled = attrs.BooleanAttr(
         "ha_proxy_enabled",
@@ -639,6 +641,16 @@ class HAProxyPanel(AttributesPanel):
             _(
                 "All or nothing for the relationship: every member routes HA traffic through its own local "
                 "proxy, and KEA speaks plain HTTP over loopback in both directions."
+            ),
+        ),
+    )
+    proxy_path_port = attrs.NumericAttr(
+        "proxy_path_port",
+        label=hinted(
+            _("Shared Proxy Port"),
+            _(
+                "Each member's proxy serves the control socket and the Stork exporter on this port, each "
+                "under its path. Blank publishes each on its own port."
             ),
         ),
     )
@@ -782,10 +794,10 @@ class DHCPServerProxyPanel(AttributesPanel):
     # The egress port only matters once the proxy is on.
     hide_when = {
         "ha_egress_base_port": lambda server: not server.ha_proxy_enabled,
-        "stork_proxy_enabled": lambda server: not stork_enabled(),
-        "proxy_path_port": lambda server: not (server.ctrl_socket_proxied or server.stork_proxy_enabled),
-        "ctrl_socket_proxy_path": lambda server: not (server.proxy_path_port and server.ctrl_socket_proxied),
-        "stork_proxy_path": lambda server: not (server.proxy_path_port and server.stork_proxy_enabled),
+        "exporter_proxied": lambda server: not (stork_enabled() and server.stork_agent_group_id),
+        "shared_proxy_port": lambda server: not server.proxy_routes,
+        "ctrl_socket_proxy_path": lambda server: not (server.shared_proxy_port and server.ctrl_socket_proxied),
+        "exporter_proxy_path": lambda server: not (server.shared_proxy_port and server.exporter_proxied),
     }
 
     title = hinted(
@@ -807,19 +819,25 @@ class DHCPServerProxyPanel(AttributesPanel):
     )
     ha_egress_base_port = attrs.NumericAttr("ha_egress_base_port", label=_("HA Egress Base Port"))
     ctrl_socket_proxy_enabled = attrs.BooleanAttr("ctrl_socket_proxy_enabled", label=_("Control Socket Proxy"))
-    stork_proxy_enabled = attrs.BooleanAttr(
-        "stork_proxy_enabled",
+    exporter_proxied = attrs.BooleanAttr(
+        "exporter_proxied",
         label=hinted(
             _("Stork Exporter Proxy"),
             _(
-                "The Prometheus exporter binds 127.0.0.1 instead of the agent group's address, leaving the "
-                "public address on that port free for the proxy."
+                "Set on the Stork agent group, for all its servers, and in effect on a host with the HA "
+                "reverse proxy. The Prometheus exporter then binds 127.0.0.1 instead of the group's address, "
+                "leaving the public address on that port free for the proxy."
             ),
         ),
     )
-    proxy_path_port = attrs.NumericAttr("proxy_path_port", label=_("Shared Proxy Port"))
+    shared_proxy_port = attrs.NumericAttr(
+        "shared_proxy_port", label=hinted(_("Shared Proxy Port"), _("Set on the HA relationship."))
+    )
     ctrl_socket_proxy_path = attrs.TextAttr("ctrl_socket_proxy_path", label=_("Control Socket Path"))
-    stork_proxy_path = attrs.TextAttr("stork_proxy_path", label=_("Stork Exporter Path"))
+    exporter_proxy_path = attrs.TextAttr(
+        "stork_agent_group.prometheus_exporter_proxy_path",
+        label=hinted(_("Stork Exporter Path"), _("Set on the Stork agent group.")),
+    )
 
 
 class DHCPServerReservationDefaultsPanel(AttributesPanel):
@@ -890,7 +908,6 @@ class DHCPServerDDNSPanel(AttributesPanel):
         inherited=lambda server: bool(server.ha_relationship_id and server.ha_relationship.ddns_policy_id),
         label=_("DDNS Policy"),
     )
-    sender = attrs.TemplatedAttr("pk", template_name="netbox_dhcp_kea_plugin/attrs/ddns_sender.html")
 
 
 def secret_files_panel():
@@ -1162,7 +1179,20 @@ class StorkAgentGRPCPanel(AttributesPanel):
 
 class StorkPrometheusPanel(AttributesPanel):
     title = _("Prometheus Exporter")
+    # The path only matters once the exporter is behind the proxy.
+    hide_when = {"prometheus_exporter_proxy_path": lambda group: not group.prometheus_exporter_proxy_enabled}
 
     prometheus_exporter_address = attrs.TextAttr("prometheus_exporter_address", label=_("Listen Address"))
     prometheus_exporter_port = attrs.NumericAttr("prometheus_exporter_port", label=_("Port"))
     prometheus_per_subnet_stats = attrs.BooleanAttr("prometheus_per_subnet_stats", label=_("Per-Subnet Stats"))
+    prometheus_exporter_proxy_enabled = attrs.BooleanAttr(
+        "prometheus_exporter_proxy_enabled",
+        label=hinted(
+            _("Exporter Reverse Proxy"),
+            _(
+                "In effect on the hosts that have the reverse proxy: the members of an HA relationship with "
+                "the HA reverse proxy on. Elsewhere the exporter keeps the listen address."
+            ),
+        ),
+    )
+    prometheus_exporter_proxy_path = attrs.TextAttr("prometheus_exporter_proxy_path", label=_("Exporter Path"))

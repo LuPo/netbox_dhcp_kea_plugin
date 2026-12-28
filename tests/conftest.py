@@ -246,7 +246,6 @@ def dhcp_server_factory(db, service_template):
         ha_auto_failover=True,
         pki_fqdn="",
         stork_agent_group=None,
-        stork_proxy_enabled=False,
     ):
         counter[0] += 1
         suffix = ip_suffix or counter[0]
@@ -270,7 +269,6 @@ def dhcp_server_factory(db, service_template):
             ha_auto_failover=ha_auto_failover,
             pki_fqdn=pki_fqdn,
             stork_agent_group=stork_agent_group,
-            stork_proxy_enabled=stork_proxy_enabled,
         )
 
     return create_dhcp_server

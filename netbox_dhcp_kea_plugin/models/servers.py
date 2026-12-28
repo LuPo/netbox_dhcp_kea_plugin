@@ -5,7 +5,7 @@ import ipaddress as ipaddress_module
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.core.validators import RegexValidator
 from django.db import models, router, transaction
 from django.db.models import Prefetch, prefetch_related_objects
 from django.urls import reverse
@@ -27,6 +27,7 @@ from .common import (
     is_kea_builtin_class,
     normalize_fqdn,
     pki_allowed_zone_suffixes,
+    proxy_path_validator,
     secret_file_name_problem,
     validate_lease_timers,
     validate_user_context,
@@ -49,14 +50,6 @@ from .leases import (
 )
 from .loggers import KeaLoggersModel
 from .problems import ERROR, WARNING, ConfigProblem, duplicate_mac_problem, one_per_mac
-
-# A path the reverse proxy matches a service by: segments of unreserved characters, none "." or
-# "..", no slash at the end.
-proxy_path_validator = RegexValidator(
-    r"^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._~-]+)+\Z",
-    message="Enter a path such as /control: it starts with a slash, doesn't end with one, and has only "
-    "letters, digits, '-', '.', '_' and '~' in between.",
-)
 
 # ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
 # and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
@@ -279,29 +272,15 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "must be bound to 127.0.0.1."
         ),
     )
-    proxy_path_port = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        validators=[MinValueValidator(1), MaxValueValidator(65535)],
-        verbose_name="Shared proxy port",
-        help_text=(
-            "Public port on which the reverse proxy serves the control socket and the Stork exporter, each "
-            "under a path (e.g. 443). Leave blank to publish each on its own port."
-        ),
-    )
     ctrl_socket_proxy_path = models.CharField(
         max_length=255,
         default="/control",
         validators=[proxy_path_validator],
         verbose_name="Control socket path",
-        help_text="Path of the control socket on the shared proxy port. Not used without that port.",
-    )
-    stork_proxy_path = models.CharField(
-        max_length=255,
-        default="/metrics",
-        validators=[proxy_path_validator],
-        verbose_name="Stork exporter path",
-        help_text="Path of the Stork agent's Prometheus exporter on the shared proxy port. Not used without that port.",
+        help_text=(
+            "Path of the control socket on the shared proxy port, which the HA relationship sets. "
+            "Not used without that port."
+        ),
     )
     valid_lifetime = models.PositiveIntegerField(
         default=get_default_server_valid_lifetime,
@@ -383,15 +362,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "per-subnet form of this setting."
         ),
     )
-    stork_proxy_enabled = models.BooleanField(
-        default=False,
-        verbose_name="Stork exporter reverse proxy",
-        help_text=(
-            "Expose the Stork agent's Prometheus exporter through the local reverse proxy. "
-            "The exporter then binds 127.0.0.1 instead of 0.0.0.0, leaving the public address "
-            "on that port free for the proxy to bind."
-        ),
-    )
     stork_agent_group = models.ForeignKey(
         "StorkAgentGroup",
         on_delete=models.SET_NULL,
@@ -414,17 +384,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
     ddns_enable_updates = models.BooleanField(
         default=True,
         help_text="Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates)",
-    )
-    ddns_sender_ip = models.CharField(
-        max_length=45,
-        blank=True,
-        default="",
-        help_text="Source IP the DHCP server uses to send NCRs (optional)",
-    )
-    ddns_sender_port = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Source port the DHCP server uses to send NCRs (optional)",
     )
     ddns_policy = models.ForeignKey(
         "DDNSPolicy",
@@ -705,13 +664,34 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return self.ctrl_socket_proxy_enabled and self.ctrl_socket_http_enabled
 
     @property
+    def exporter_proxied(self):
+        """Whether the reverse proxy publishes the Stork agent's Prometheus exporter on this host.
+
+        The agent group turns that on for all its servers, and it applies where a host has
+        the reverse proxy; elsewhere the exporter keeps the group's address.
+        """
+        if not self.stork_agent_group_id:
+            return False
+        return self.stork_agent_group.exporter_proxied_on(self)
+
+    @property
+    def shared_proxy_port(self):
+        """The port the control socket and the Stork exporter share, each under a path, or None.
+
+        The HA relationship sets it, and it counts while the relationship's reverse proxy is on.
+        """
+        if not self.ha_proxy_enabled:
+            return None
+        return self.ha_relationship.proxy_path_port
+
+    @property
     def proxy_routes(self):
         """The services published under a path on the shared proxy port.
 
         Empty without a shared port. Kea's control socket answers on any path, and the
         exporter on /metrics only, so each route names the path to ask the service for.
         """
-        if not self.proxy_path_port:
+        if not self.shared_proxy_port:
             return []
         routes = []
         if self.ctrl_socket_proxied:
@@ -723,11 +703,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                     "upstream_path": "/",
                 }
             )
-        if self.stork_proxy_enabled and self.stork_agent_group_id:
+        if self.exporter_proxied:
             routes.append(
                 {
                     "name": "exporter",
-                    "path": self.stork_proxy_path,
+                    "path": self.stork_agent_group.prometheus_exporter_proxy_path,
                     "upstream_port": self.stork_agent_group.prometheus_exporter_port,
                     "upstream_path": "/metrics",
                 }
@@ -755,7 +735,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         # The exporter moves to loopback when proxied, so the proxy has to know
         # which port to bind publicly and forward — same contract as ctrl_port.
         exporter_port = None
-        if self.stork_proxy_enabled and self.stork_agent_group_id and not routes:
+        if self.exporter_proxied and not routes:
             exporter_port = self.stork_agent_group.prometheus_exporter_port
 
         return {
@@ -766,7 +746,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "internal_port": self.ha_port or 8080,
             "ctrl_port": ctrl_port,
             "exporter_port": exporter_port,
-            "paths": {"port": self.proxy_path_port, "routes": routes} if routes else None,
+            "paths": {"port": self.shared_proxy_port, "routes": routes} if routes else None,
             "peers": [
                 {
                     "name": peer.name,
@@ -882,7 +862,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             raise ValidationError(lease_problems)
         self._validate_boot_fields()
         validate_user_context(self.ddns_user_context, "ddns_user_context")
-        self._validate_ddns_sender()
 
         # Validate the PKI identity
         self._validate_pki_identity()
@@ -895,27 +874,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             errors = self.proxy_problems()
             if errors:
                 raise ValidationError(errors)
-
-        if self.stork_proxy_enabled:
-            group = self.stork_agent_group
-            if group is None:
-                raise ValidationError(
-                    {
-                        "stork_proxy_enabled": (
-                            "The Stork exporter reverse proxy needs a Stork agent group — there is no "
-                            "exporter to move to loopback without one."
-                        )
-                    }
-                )
-            if group.operating_mode not in ("both", "prometheus-only"):
-                raise ValidationError(
-                    {
-                        "stork_proxy_enabled": (
-                            f"Stork agent group '{group.name}' does not run the Prometheus exporter "
-                            f"(operating mode is {group.operating_mode}), so there is nothing to proxy."
-                        )
-                    }
-                )
 
         if self.ctrl_socket_proxy_enabled:
             errors = {}
@@ -1147,48 +1105,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 f"{', '.join(holders)} would no longer be. {remedy}"
             )
 
-    def _validate_ddns_sender(self):
-        """Refuse a DDNS sender endpoint kea-dhcp4 would refuse to load.
-
-        The sender IP is rendered verbatim into the dhcp-ddns block. KEA requires
-        it to share server-ip's address family, and rejects a sender that is the
-        server's exact IP and port. Left blank, KEA picks the wildcard address of
-        server-ip's family itself, so only an explicit value can go wrong.
-        """
-        if self.ddns_sender_port is not None and self.ddns_sender_port > 65535:
-            raise ValidationError({"ddns_sender_port": "DDNS sender port must be between 0 and 65535."})
-        if not self.ddns_sender_ip:
-            return
-        try:
-            sender_ip = ipaddress_module.ip_address(self.ddns_sender_ip)
-        except ValueError:
-            raise ValidationError(
-                {"ddns_sender_ip": "DDNS sender IP must be a valid IP address (e.g., 192.0.2.10)."}
-            ) from None
-
-        daemon = self.effective_d2_daemon
-        if daemon is None or daemon.listener_ip is None:
-            return
-        server_ip = ipaddress_module.ip_address(daemon.listener_ip)
-        if sender_ip.version != server_ip.version:
-            raise ValidationError(
-                {
-                    "ddns_sender_ip": (
-                        f"KEA requires the sender IP to match the D2 server's address family, and "
-                        f"D2 daemon '{daemon}' listens on {server_ip} (IPv{server_ip.version})."
-                    )
-                }
-            )
-        if sender_ip == server_ip and self.ddns_sender_port == daemon.port:
-            raise ValidationError(
-                {
-                    "ddns_sender_port": (
-                        f"KEA refuses a sender at the D2 server's own address and port ({server_ip} port "
-                        f"{daemon.port}). Pick another sender port, or leave it blank."
-                    )
-                }
-            )
-
     def _validate_stork_port_conflicts(self):
         """Check for port conflicts between KEA daemon ports and Stork agent group ports."""
         group = self.stork_agent_group
@@ -1232,40 +1148,61 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if errors:
             raise ValidationError(errors)
 
-    def _validate_proxy_routes(self):
-        """Check the shared proxy port and its paths, once something is published on it."""
+    # The field of this server a problem with the shared proxy port is shown on, by kind
+    PROXY_ROUTE_PROBLEM_FIELDS = {
+        "ha_port": "ha_port",
+        "ctrl_socket_http_port": "ctrl_socket_http_port",
+        "agent_port": "stork_agent_group",
+        "prometheus_exporter_port": "stork_agent_group",
+        "paths": "ctrl_socket_proxy_path",
+    }
+
+    def proxy_route_problems(self):
+        """What stands in the way of the shared proxy port on this server, as kind → reason.
+
+        Nothing while nothing is published on the port. A kind is the listener that has
+        the port already ("ha_port", "ctrl_socket_http_port", "agent_port",
+        "prometheus_exporter_port"), or "paths" for two paths that overlap. The port is
+        the HA relationship's and the exporter's path the Stork agent group's, so each of
+        the three checks this when it is saved, and shows a problem on a field of its own.
+        """
         routes = self.proxy_routes
         if not routes:
-            return
-        errors = {}
+            return {}
+        problems = {}
 
         # What else listens on the public address. A proxied service is on loopback, so its port is free.
-        public = {}
-        if self.ha_relationship_id:
-            public[self.ha_port or 8080] = "the HA port"
+        public = {self.ha_port or 8080: ("ha_port", "the HA port")}
         if self.ctrl_socket_http_enabled and self.ctrl_socket_http_address not in ("127.0.0.1", "::1"):
-            public[self.ctrl_socket_http_port] = "the HTTP control socket"
-        group = self.stork_agent_group
+            public[self.ctrl_socket_http_port] = ("ctrl_socket_http_port", "the HTTP control socket")
+        group = self.stork_agent_group if self.stork_agent_group_id else None
         if group is not None:
             if group.operating_mode != "prometheus-only":
-                public[group.agent_port] = "the Stork agent port"
-            if group.operating_mode != "stork-only" and not self.stork_proxy_enabled:
-                public[group.prometheus_exporter_port] = "the Stork agent's Prometheus exporter"
-        if self.proxy_path_port in public:
-            errors["proxy_path_port"] = (
-                f"Port {self.proxy_path_port} is taken by {public[self.proxy_path_port]} on this server."
-            )
+                public[group.agent_port] = ("agent_port", "the Stork agent port")
+            if group.runs_exporter and not self.exporter_proxied:
+                public[group.prometheus_exporter_port] = (
+                    "prometheus_exporter_port",
+                    "the Stork agent's Prometheus exporter",
+                )
+        port = self.shared_proxy_port
+        if port in public:
+            kind, holder = public[port]
+            problems[kind] = f"Shared proxy port {port} is taken by {holder}."
 
         if len(routes) == 2:
-            control, exporter = (f"{route['path']}/" for route in routes)
-            if control.startswith(exporter) or exporter.startswith(control):
-                errors["stork_proxy_path"] = (
-                    f"This path and the control socket's ({self.ctrl_socket_proxy_path}) must differ, "
-                    "and neither can lie under the other."
+            control, exporter = (route["path"] for route in routes)
+            if f"{control}/".startswith(f"{exporter}/") or f"{exporter}/".startswith(f"{control}/"):
+                problems["paths"] = (
+                    f"The control socket path ({control}) and the Stork exporter path ({exporter}) must "
+                    "differ, and neither can lie under the other."
                 )
+        return problems
 
-        if errors:
-            raise ValidationError(errors)
+    def _validate_proxy_routes(self):
+        """Check the shared proxy port and its paths, once something is published on it."""
+        problems = self.proxy_route_problems()
+        if problems:
+            raise ValidationError({self.PROXY_ROUTE_PROBLEM_FIELDS[kind]: reason for kind, reason in problems.items()})
 
     def _validate_pki_identity(self):
         """Validate the PKI identity used to pin this host by SAN."""
@@ -1461,12 +1398,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             block["max-queue-size"] = self.ddns_max_queue_size
         if self.ddns_user_context:
             block["user-context"] = self.ddns_user_context
-        # Sender IP/port are per-server (the local source endpoint that
-        # sends NCRs), not shared across HA peers — read directly from self.
-        if self.ddns_sender_ip:
-            block["sender-ip"] = self.ddns_sender_ip
-        if self.ddns_sender_port is not None:
-            block["sender-port"] = self.ddns_sender_port
         return block
 
     def derived_ddns(self):

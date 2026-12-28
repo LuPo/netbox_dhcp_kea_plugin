@@ -1,6 +1,7 @@
 """High availability relationships between DHCP servers."""
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, router, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
@@ -116,6 +117,17 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             "and originates outbound TLS, so KEA itself never holds a certificate. This is all or "
             "nothing for the relationship — a cluster with it on some members and off others "
             "fails in both directions."
+        ),
+    )
+
+    proxy_path_port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(65535)],
+        verbose_name="Shared proxy port",
+        help_text=(
+            "Public port on which each member's reverse proxy serves the control socket and the Stork "
+            "exporter, each under a path (e.g. 443). Leave blank to publish each on its own port."
         ),
     )
 
@@ -285,6 +297,12 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             if problems:
                 errors["ha_proxy_enabled"] = problems
 
+        # The members check the shared port when they are saved; set or changed here, it checks them all.
+        if self.pk and self.ha_proxy_enabled and self.proxy_path_port:
+            problems = self._shared_port_problems()
+            if problems:
+                errors["proxy_path_port"] = problems
+
         if errors:
             raise ValidationError(errors)
 
@@ -316,6 +334,15 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             for server in self.servers.order_by("name")
             for reason in server.proxy_problems().values()
         ]
+
+    def _shared_port_problems(self):
+        """What stands in the way of the shared proxy port on each member, as '<server>: <reason>'."""
+        problems = []
+        for server in self.servers.select_related("stork_agent_group").order_by("name"):
+            # With the relationship as it is being saved, not as it is stored
+            server.ha_relationship = self
+            problems.extend(f"{server.name}: {reason}" for reason in server.proxy_route_problems().values())
+        return problems
 
     def configuration_errors(self):
         """Why this relationship cannot produce a working HA configuration.

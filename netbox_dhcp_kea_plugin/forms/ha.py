@@ -28,6 +28,8 @@ from .common import (
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
+    keep_stored_when_missing,
+    redraw_on_change,
 )
 
 
@@ -85,6 +87,7 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
         ),
         FieldSet(
             "ha_proxy_enabled",
+            "proxy_path_port",
             name="Reverse Proxy",
         ),
         FieldSet(
@@ -119,6 +122,7 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth_user",
             "ha_basic_auth_password",
             "ha_basic_auth_password_backend",
@@ -147,6 +151,12 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
             self.fields.pop("ha_basic_auth_password", None)
         else:
             self.fields.pop("ha_basic_auth_password_ref", None)
+        # The shared port is the reverse proxy's, so it is offered while the proxy is on
+        redraw_on_change(self, "ha_proxy_enabled", request_values=kwargs.get("initial") or {})
+        if self["ha_proxy_enabled"].value():
+            keep_stored_when_missing(self, "proxy_path_port")
+        else:
+            del self.fields["proxy_path_port"]
 
     def clean(self):
         super().clean()
@@ -206,6 +216,7 @@ class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportFo
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth_user",
             "ha_basic_auth_password",
             "ha_basic_auth_password_backend",

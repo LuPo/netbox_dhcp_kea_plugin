@@ -77,6 +77,8 @@ class DHCPHARelationshipListView(ImportReadyExportMixin, generic.ObjectListView)
 class DHCPHARelationshipEditView(generic.ObjectEditView):
     queryset = models.DHCPHARelationship.objects.all()
     form = forms.DHCPHARelationshipForm
+    # Its switches draw the form again
+    template_name = "netbox_dhcp_kea_plugin/object_edit_redraw.html"
 
 
 @register_model_view(models.DHCPHARelationship, "change_primary", path="change-primary")

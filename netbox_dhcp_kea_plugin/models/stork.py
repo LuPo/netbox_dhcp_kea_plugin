@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from ipam.models import IPAddress
 from netbox.models import NetBoxModel
 
-from .common import binding_problem, normalize_fqdn, stork_env_value_validator
+from .common import binding_problem, normalize_fqdn, proxy_path_validator, stork_env_value_validator
 
 STORK_LOG_LEVEL_CHOICES = (
     ("DEBUG", "Debug"),
@@ -417,6 +417,24 @@ class StorkAgentGroup(NetBoxModel):
         default=True,
         help_text="Enable per-subnet statistics export to Prometheus (disable for very large networks)",
     )
+    prometheus_exporter_proxy_enabled = models.BooleanField(
+        default=False,
+        verbose_name="Exporter reverse proxy",
+        help_text=(
+            "Publish the exporter through the local reverse proxy on the hosts that have one: the members "
+            "of an HA relationship with the HA reverse proxy on. There the exporter binds 127.0.0.1, "
+            "leaving the public address on its port free for the proxy. Elsewhere it keeps the address above."
+        ),
+    )
+    prometheus_exporter_proxy_path = models.CharField(
+        max_length=255,
+        default="/metrics",
+        validators=[proxy_path_validator],
+        verbose_name="Exporter path",
+        help_text=(
+            "Path of the exporter on the shared proxy port, which the HA relationship sets. Not used without that port."
+        ),
+    )
 
     # --- TLS / Security ---
     skip_tls_cert_verification = models.BooleanField(
@@ -471,8 +489,54 @@ class StorkAgentGroup(NetBoxModel):
             elif self.prometheus_exporter_port == self.agent_port:
                 errors["prometheus_exporter_port"] = "Prometheus exporter port must be different from the agent port."
 
+        if self.prometheus_exporter_proxy_enabled and not self.runs_exporter:
+            errors["prometheus_exporter_proxy_enabled"] = (
+                f"This group does not run the Prometheus exporter (operating mode is "
+                f"{self.get_operating_mode_display()}), so there is nothing to proxy."
+            )
+
+        # The servers check the shared proxy port when they are saved; a port or path changed here checks them all.
+        if self.pk:
+            for field, problems in self._proxy_route_problems().items():
+                errors.setdefault(field, problems)
+
         if errors:
             raise ValidationError(errors)
+
+    @property
+    def runs_exporter(self):
+        """Whether the agents of this group run the Prometheus exporter."""
+        return self.operating_mode in ("both", "prometheus-only")
+
+    def exporter_proxied_on(self, server):
+        """Whether the reverse proxy publishes the exporter on `server`'s host.
+
+        The switch is for all the group's servers, and applies where a host has the
+        reverse proxy: on a member of an HA relationship with it on.
+        """
+        return bool(self.prometheus_exporter_proxy_enabled and self.runs_exporter and server.ha_proxy_enabled)
+
+    # The field of the group a server's problem with the shared proxy port is shown on, by kind.
+    # Another kind is the port of the server itself: the group's only where its switch publishes there.
+    PROXY_ROUTE_PROBLEM_FIELDS = {
+        "agent_port": "agent_port",
+        "prometheus_exporter_port": "prometheus_exporter_port",
+        "paths": "prometheus_exporter_proxy_path",
+    }
+
+    def _proxy_route_problems(self):
+        """What this group's ports and exporter path clash with on its servers, as field → reasons."""
+        problems = {}
+        for server in self.servers.select_related("ha_relationship").order_by("name"):
+            # With the group as it is being saved, not as it is stored
+            server.stork_agent_group = self
+            for kind, reason in server.proxy_route_problems().items():
+                field = self.PROXY_ROUTE_PROBLEM_FIELDS.get(kind)
+                if field is None and self.exporter_proxied_on(server):
+                    field = "prometheus_exporter_proxy_enabled"
+                if field:
+                    problems.setdefault(field, []).append(f"{server.name}: {reason}")
+        return problems
 
     def to_env_content(self, server=None):
         """Generate Stork Agent environment variable file content.
@@ -522,7 +586,7 @@ class StorkAgentGroup(NetBoxModel):
             # address, which the proxy binds on the same port; it would
             # otherwise clash with Envoy over 0.0.0.0.
             exporter_address = self.prometheus_exporter_address
-            if server is not None and server.stork_proxy_enabled:
+            if server is not None and self.exporter_proxied_on(server):
                 exporter_address = "127.0.0.1"
             lines.append(f"STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS={exporter_address}")
             lines.append("### the port on which the agent exports Kea statistics to Prometheus")

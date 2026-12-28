@@ -46,6 +46,14 @@ stork_env_value_validator = RegexValidator(
     "it can't have spaces, line breaks, quotes or backslashes.",
 )
 
+# A path the reverse proxy matches a service by: segments of unreserved characters, none "." or
+# "..", no slash at the end.
+proxy_path_validator = RegexValidator(
+    r"^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._~-]+)+\Z",
+    message="Enter a path such as /control: it starts with a slash, doesn't end with one, and has only "
+    "letters, digits, '-', '.', '_' and '~' in between.",
+)
+
 
 @deconstructible
 class MaxBytesValidator(MaxLengthValidator):

@@ -44,9 +44,11 @@ from .common import (
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
+    keep_stored_when_missing,
     log_import_fields,
     next_server_address_field,
     next_server_address_import_field,
+    redraw_on_change,
     shown_fieldsets,
     validate_unique_option_data_space_code,
 )
@@ -168,13 +170,7 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 *ctrl_socket_items,
                 name="Control Sockets",
             ),
-            FieldSet(
-                "stork_agent_group",
-                "stork_proxy_enabled",
-                *[name for name in ("stork_proxy_path",) if name in self.fields],
-                name="Stork Monitoring",
-            ),
-            *[FieldSet(name, name="Reverse Proxy") for name in ("proxy_path_port",) if name in self.fields],
+            FieldSet("stork_agent_group", name="Stork Monitoring"),
             FieldSet(
                 InlineFields("log_to_file", "log_to_stdout", label="Outputs"),
                 InlineFields("log_severity", "log_debuglevel", label="Severity"),
@@ -184,7 +180,6 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 "ddns_enable_updates",
                 "d2_daemon",
                 "ddns_policy",
-                InlineFields("ddns_sender_ip", "ddns_sender_port", label="Sender"),
                 "ddns_max_queue_size",
                 "ddns_user_context",
                 name="DDNS",
@@ -226,8 +221,6 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
             "stork_agent_group",
             "d2_daemon",
             "ddns_enable_updates",
-            "ddns_sender_ip",
-            "ddns_sender_port",
             "ddns_policy",
             "ddns_max_queue_size",
             "ddns_user_context",
@@ -256,10 +249,7 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
             "decline_probation_period",
             "pki_fqdn",
             "ctrl_socket_proxy_enabled",
-            "stork_proxy_enabled",
-            "proxy_path_port",
             "ctrl_socket_proxy_path",
-            "stork_proxy_path",
             "log_to_file",
             "log_to_stdout",
             "log_severity",
@@ -287,8 +277,6 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
             for fname in (
                 "d2_daemon",
                 "ddns_enable_updates",
-                "ddns_sender_ip",
-                "ddns_sender_port",
                 "ddns_policy",
             ):
                 if fname in self.fields:
@@ -341,39 +329,12 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 self.fields.pop(name, None)
 
     def _show_proxy_fields(self, ctrl_socket_http, request_values):
-        """Offer the shared proxy port and the path of a service once its proxy is on.
-
-        The switches draw the form again when they change.
-        """
-        for name in ("ctrl_socket_proxy_enabled", "stork_proxy_enabled"):
-            self.fields[name].widget.attrs.update(
-                {
-                    "hx-get": ".",
-                    "hx-include": "#form_fields",
-                    "hx-target": "#form_fields",
-                }
-            )
-
-        # Drawing the form again passes every value in it, the name too, but a browser leaves an
-        # unticked box out. Without this the stored value would tick the box again.
-        if "name" in request_values:
-            for name in ("ctrl_socket_proxy_enabled", "stork_proxy_enabled"):
-                self.initial[name] = bool(request_values.get(name))
-
-        control = ctrl_socket_http and bool(self["ctrl_socket_proxy_enabled"].value())
-        exporter = bool(self["stork_proxy_enabled"].value())
-        for name, shown in (
-            ("proxy_path_port", control or exporter),
-            ("ctrl_socket_proxy_path", control),
-            ("stork_proxy_path", exporter),
-        ):
-            if not shown:
-                del self.fields[name]
-            elif self.is_bound and self.add_prefix(name) not in self.data:
-                # Saved after ticking the switch, before the form was drawn again: keep what is stored
-                stored = getattr(self.instance, name)
-                self.data = self.data.copy()
-                self.data[self.add_prefix(name)] = "" if stored is None else stored
+        """Offer the control socket's path once its proxy is on. The switch draws the form again."""
+        redraw_on_change(self, "ctrl_socket_proxy_enabled", request_values=request_values)
+        if ctrl_socket_http and self["ctrl_socket_proxy_enabled"].value():
+            keep_stored_when_missing(self, "ctrl_socket_proxy_path")
+        else:
+            del self.fields["ctrl_socket_proxy_path"]
 
     def _add_pki_record_picker(self):
         """Swap the PKI identity text field for a netbox_dns record picker.
@@ -714,13 +675,11 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
     ha_auto_failover = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     ha_egress_base_port = forms.IntegerField(required=False)
     stork_agent_group = DynamicModelChoiceField(queryset=StorkAgentGroup.objects.all(), required=False)
-    stork_proxy_enabled = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     ctrl_socket_type = forms.ChoiceField(
         choices=[("", "---------")] + list(DHCPServer.CTRL_SOCKET_TYPE_CHOICES), required=False
     )
     ctrl_socket_http_port = forms.IntegerField(required=False)
     ctrl_socket_proxy_enabled = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
-    proxy_path_port = forms.IntegerField(required=False, min_value=1, max_value=65535, label="Shared proxy port")
     reservations_global = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     reservations_in_subnet = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
     reservations_out_of_pool = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
@@ -743,14 +702,13 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
             "ha_egress_base_port",
             name="High Availability",
         ),
-        FieldSet("stork_agent_group", "stork_proxy_enabled", name="Stork Monitoring"),
+        FieldSet("stork_agent_group", name="Stork Monitoring"),
         FieldSet(
             "ctrl_socket_type",
             "ctrl_socket_http_port",
             "ctrl_socket_proxy_enabled",
             name="Control Sockets",
         ),
-        FieldSet("proxy_path_port", name="Reverse Proxy"),
         FieldSet(
             "reservations_global",
             "reservations_in_subnet",
@@ -765,11 +723,9 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
         "service_template",
         "ha_relationship",
         "stork_agent_group",
-        "proxy_path_port",
     )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if not get_plugin_config("netbox_dhcp_kea_plugin", "enable_stork"):
-            for fname in ("stork_agent_group", "stork_proxy_enabled"):
-                self.fields.pop(fname, None)
+            self.fields.pop("stork_agent_group", None)

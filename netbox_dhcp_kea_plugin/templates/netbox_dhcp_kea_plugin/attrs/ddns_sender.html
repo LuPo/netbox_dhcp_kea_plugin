@@ -1,1 +1,0 @@
-{% if object.ddns_sender_ip or object.ddns_sender_port %}{{ object.ddns_sender_ip|default:"—" }}{% if object.ddns_sender_port %}:{{ object.ddns_sender_port }}{% endif %}{% else %}<span class="text-muted">&mdash;</span>{% endif %}

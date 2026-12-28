@@ -1,4 +1,4 @@
-"""HA-relationship precedence rules for the D2 daemon and DDNS sender block.
+"""HA-relationship precedence rules for the D2 daemon and the dhcp-ddns block.
 
 When a DHCPServer belongs to an HA relationship and that relationship has its
 own ``d2_daemon`` set, the relationship's d2_daemon and ddns_enable_updates
@@ -104,8 +104,6 @@ def test_effective_reverts_when_server_removed_from_ha(dhcp_server, ha_relations
 def test_dhcpserver_to_kea_dict_uses_ha_d2_block(dhcp_server_factory, ha_relationship, d2_a, d2_b):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
-    server.ddns_sender_ip = "192.0.2.10"
-    server.ddns_sender_port = 5555
     server.save()
     ha_relationship.d2_daemon = d2_b
     ha_relationship.ddns_enable_updates = False
@@ -120,9 +118,9 @@ def test_dhcpserver_to_kea_dict_uses_ha_d2_block(dhcp_server_factory, ha_relatio
     assert block["server-ip"] == str(d2_b.ip_address.address.ip)
     assert block["server-port"] == d2_b.port
     assert block["enable-updates"] is False
-    # Sender stays per-server — never overridden by HA
-    assert block["sender-ip"] == "192.0.2.10"
-    assert block["sender-port"] == 5555
+    # Kea picks the source address itself
+    assert "sender-ip" not in block
+    assert "sender-port" not in block
 
 
 def test_effective_ddns_policy_returns_ha_when_set(dhcp_server_factory, ha_relationship):
