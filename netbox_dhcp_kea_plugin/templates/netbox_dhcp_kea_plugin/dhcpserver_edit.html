@@ -1,0 +1,12 @@
+{% extends 'generic/object_edit.html' %}
+
+{% comment %}
+  Some fields draw the form again. htmx adds the new form above the old one before it removes the
+  old, and the browser scrolls down to keep the old one in view, which ends at the bottom of the page.
+{% endcomment %}
+{% block head %}
+  {{ block.super }}
+  <style>
+    #form_fields { overflow-anchor: none; }
+  </style>
+{% endblock head %}

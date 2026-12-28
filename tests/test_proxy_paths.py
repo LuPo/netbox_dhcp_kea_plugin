@@ -276,6 +276,13 @@ class TestRedraw:
             box = page.split(f'name="{switch}"')[1].split(">")[0]
             assert "checked" not in box
 
+    def test_the_edit_page_keeps_its_scroll_position(self, server, admin_client):
+        """Without this rule the browser follows the replaced form to the bottom of the page."""
+        page = admin_client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_edit", args=[server.pk])).text
+
+        head = page.split("</head>")[0]
+        assert "#form_fields { overflow-anchor: none; }" in head
+
 
 class TestSaving:
     def _form(self, server, **data):
