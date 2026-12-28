@@ -363,7 +363,7 @@ class DDNSPolicyImportView(generic.BulkImportView):
 
 
 def get_ddnspolicy_servers_count(obj):
-    return obj.servers.count()
+    return obj.servers_using().count()
 
 
 def get_ddnspolicy_subnets_count(obj):
@@ -388,7 +388,7 @@ class DDNSPolicyServersView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return parent.servers.restrict(request.user, "view")
+        return parent.servers_using().restrict(request.user, "view")
 
 
 @register_model_view(models.DDNSPolicy, name="subnets", path="subnets")

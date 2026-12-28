@@ -4,8 +4,8 @@ import ipaddress as ipaddress_module
 
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.validators import RegexValidator
 from django.db import models, router, transaction
 from django.db.models import Prefetch, prefetch_related_objects
 from django.urls import reverse
@@ -27,6 +27,7 @@ from .common import (
     is_kea_builtin_class,
     normalize_fqdn,
     pki_allowed_zone_suffixes,
+    proxy_path_validator,
     secret_file_name_problem,
     validate_lease_timers,
     validate_user_context,
@@ -49,14 +50,6 @@ from .leases import (
 )
 from .loggers import KeaLoggersModel
 from .problems import ERROR, WARNING, ConfigProblem, duplicate_mac_problem, one_per_mac
-
-# A path the reverse proxy matches a service by: segments of unreserved characters, none "." or
-# "..", no slash at the end.
-proxy_path_validator = RegexValidator(
-    r"^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._~-]+)+\Z",
-    message="Enter a path such as /control: it starts with a slash, doesn't end with one, and has only "
-    "letters, digits, '-', '.', '_' and '~' in between.",
-)
 
 # ha_tls renders https:// peer URLs, but the plugin sets none of the files Kea's HA TLS needs,
 # and Kea refuses the URLs: "https scheme is not supported for server kea-a where TLS is disabled".
@@ -89,6 +82,28 @@ def kea_version_tuple(version):
 def default_kea_version():
     """The Kea version a server with a blank kea_version runs."""
     return get_plugin_config("netbox_dhcp_kea_plugin", "default_kea_version")
+
+
+# What the members of an HA relationship have to agree on, beyond the subnets, client classes
+# and global options. Each has one owner: see DHCPServer.setting_owner().
+# These the primary sets, for every member:
+PRIMARY_SETTINGS = (
+    "valid_lifetime",
+    "max_valid_lifetime",
+    "min_valid_lifetime",
+    "allocator",
+    "adaptive_lease_time_threshold",
+    "renew_timer",
+    "rebind_timer",
+    "decline_probation_period",
+    "reservations_global",
+    "reservations_in_subnet",
+    "reservations_out_of_pool",
+    "ddns_max_queue_size",
+    "ddns_user_context",
+)
+# And these the relationship:
+RELATIONSHIP_SETTINGS = ("d2_daemon", "ddns_enable_updates", "ddns_policy")
 
 
 def order_client_classes(classes):
@@ -143,8 +158,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         validators=[kea_version_validator],
         verbose_name="Kea version",
         help_text=(
-            "Release train (3.0) or full version (3.2.1) this server runs. Blank uses the plugin's "
-            "default. In an HA relationship, set it on the relationship instead."
+            "Release train (3.0) or full version (3.2.1) this server runs. Blank follows its HA "
+            "relationship, or else the plugin's default."
         ),
     )
     ip_address = models.ForeignKey(
@@ -279,29 +294,15 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "must be bound to 127.0.0.1."
         ),
     )
-    proxy_path_port = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        validators=[MinValueValidator(1), MaxValueValidator(65535)],
-        verbose_name="Shared proxy port",
-        help_text=(
-            "Public port on which the reverse proxy serves the control socket and the Stork exporter, each "
-            "under a path (e.g. 443). Leave blank to publish each on its own port."
-        ),
-    )
     ctrl_socket_proxy_path = models.CharField(
         max_length=255,
         default="/control",
         validators=[proxy_path_validator],
         verbose_name="Control socket path",
-        help_text="Path of the control socket on the shared proxy port. Not used without that port.",
-    )
-    stork_proxy_path = models.CharField(
-        max_length=255,
-        default="/metrics",
-        validators=[proxy_path_validator],
-        verbose_name="Stork exporter path",
-        help_text="Path of the Stork agent's Prometheus exporter on the shared proxy port. Not used without that port.",
+        help_text=(
+            "Path of the control socket on the shared proxy port, which the HA relationship sets. "
+            "Not used without that port."
+        ),
     )
     valid_lifetime = models.PositiveIntegerField(
         default=get_default_server_valid_lifetime,
@@ -383,15 +384,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "per-subnet form of this setting."
         ),
     )
-    stork_proxy_enabled = models.BooleanField(
-        default=False,
-        verbose_name="Stork exporter reverse proxy",
-        help_text=(
-            "Expose the Stork agent's Prometheus exporter through the local reverse proxy. "
-            "The exporter then binds 127.0.0.1 instead of 0.0.0.0, leaving the public address "
-            "on that port free for the proxy to bind."
-        ),
-    )
     stork_agent_group = models.ForeignKey(
         "StorkAgentGroup",
         on_delete=models.SET_NULL,
@@ -406,25 +398,19 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         null=True,
         blank=True,
         related_name="servers",
+        verbose_name="D2 daemon",
         help_text=(
-            "D2 daemon this server forwards NCRs to. Ignored when the server "
-            "is in an HA relationship with the field set."
+            "D2 daemon this server forwards NCRs to. Not used while the server is in an HA "
+            "relationship, which sets the daemon of its members."
         ),
     )
     ddns_enable_updates = models.BooleanField(
         default=True,
-        help_text="Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates)",
-    )
-    ddns_sender_ip = models.CharField(
-        max_length=45,
-        blank=True,
-        default="",
-        help_text="Source IP the DHCP server uses to send NCRs (optional)",
-    )
-    ddns_sender_port = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Source port the DHCP server uses to send NCRs (optional)",
+        verbose_name="DDNS updates",
+        help_text=(
+            "Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates). Not used while "
+            "the server is in an HA relationship, which sets it for its members."
+        ),
     )
     ddns_policy = models.ForeignKey(
         "DDNSPolicy",
@@ -432,7 +418,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         null=True,
         blank=True,
         related_name="servers",
-        help_text="Server-level DDNS policy (ddns-* tunables)",
+        verbose_name="DDNS policy",
+        help_text=(
+            "Server-level DDNS policy (ddns-* tunables). Not used while the server is in an HA "
+            "relationship, which sets the policy of its members."
+        ),
     )
 
     # Control Socket
@@ -705,13 +695,34 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return self.ctrl_socket_proxy_enabled and self.ctrl_socket_http_enabled
 
     @property
+    def exporter_proxied(self):
+        """Whether the reverse proxy publishes the Stork agent's Prometheus exporter on this host.
+
+        The agent group turns that on for all its servers, and it applies where a host has
+        the reverse proxy; elsewhere the exporter keeps the group's address.
+        """
+        if not self.stork_agent_group_id:
+            return False
+        return self.stork_agent_group.exporter_proxied_on(self)
+
+    @property
+    def shared_proxy_port(self):
+        """The port the control socket and the Stork exporter share, each under a path, or None.
+
+        The HA relationship sets it, and it counts while the relationship's reverse proxy is on.
+        """
+        if not self.ha_proxy_enabled:
+            return None
+        return self.ha_relationship.proxy_path_port
+
+    @property
     def proxy_routes(self):
         """The services published under a path on the shared proxy port.
 
         Empty without a shared port. Kea's control socket answers on any path, and the
         exporter on /metrics only, so each route names the path to ask the service for.
         """
-        if not self.proxy_path_port:
+        if not self.shared_proxy_port:
             return []
         routes = []
         if self.ctrl_socket_proxied:
@@ -723,11 +734,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                     "upstream_path": "/",
                 }
             )
-        if self.stork_proxy_enabled and self.stork_agent_group_id:
+        if self.exporter_proxied:
             routes.append(
                 {
                     "name": "exporter",
-                    "path": self.stork_proxy_path,
+                    "path": self.stork_agent_group.prometheus_exporter_proxy_path,
                     "upstream_port": self.stork_agent_group.prometheus_exporter_port,
                     "upstream_path": "/metrics",
                 }
@@ -755,7 +766,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         # The exporter moves to loopback when proxied, so the proxy has to know
         # which port to bind publicly and forward — same contract as ctrl_port.
         exporter_port = None
-        if self.stork_proxy_enabled and self.stork_agent_group_id and not routes:
+        if self.exporter_proxied and not routes:
             exporter_port = self.stork_agent_group.prometheus_exporter_port
 
         return {
@@ -766,7 +777,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "internal_port": self.ha_port or 8080,
             "ctrl_port": ctrl_port,
             "exporter_port": exporter_port,
-            "paths": {"port": self.proxy_path_port, "routes": routes} if routes else None,
+            "paths": {"port": self.shared_proxy_port, "routes": routes} if routes else None,
             "peers": [
                 {
                     "name": peer.name,
@@ -876,13 +887,22 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if logging_problems:
             raise ValidationError(logging_problems)
 
-        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
+        self._validate_settings_set_elsewhere()
+        # What its primary sets for this server is checked there. What the server has stored
+        # of it is not used, and it could not correct it: a change is refused above. A server
+        # that is added brings its own along, and only now has the fields to correct them.
+        sets_its_own = self.settings_source is self
+        checks_its_own = sets_its_own or self.pk is None
+        if checks_its_own:
+            validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
         lease_problems = self.lease_problems()
+        if checks_its_own and not sets_its_own:
+            lease_problems = {**self._brought_lease_problems(), **lease_problems}
         if lease_problems:
             raise ValidationError(lease_problems)
         self._validate_boot_fields()
-        validate_user_context(self.ddns_user_context, "ddns_user_context")
-        self._validate_ddns_sender()
+        if checks_its_own:
+            validate_user_context(self.ddns_user_context, "ddns_user_context")
 
         # Validate the PKI identity
         self._validate_pki_identity()
@@ -895,27 +915,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             errors = self.proxy_problems()
             if errors:
                 raise ValidationError(errors)
-
-        if self.stork_proxy_enabled:
-            group = self.stork_agent_group
-            if group is None:
-                raise ValidationError(
-                    {
-                        "stork_proxy_enabled": (
-                            "The Stork exporter reverse proxy needs a Stork agent group — there is no "
-                            "exporter to move to loopback without one."
-                        )
-                    }
-                )
-            if group.operating_mode not in ("both", "prometheus-only"):
-                raise ValidationError(
-                    {
-                        "stork_proxy_enabled": (
-                            f"Stork agent group '{group.name}' does not run the Prometheus exporter "
-                            f"(operating mode is {group.operating_mode}), so there is nothing to proxy."
-                        )
-                    }
-                )
 
         if self.ctrl_socket_proxy_enabled:
             errors = {}
@@ -937,42 +936,130 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         self._validate_proxy_routes()
 
         self._validate_ha_change_keeps_objects_served()
-        self._validate_kea_version_in_ha()
+
+    def rendering_servers(self):
+        """The servers whose configuration has this server's settings and subnets.
+
+        Itself, and for the primary of an HA relationship every other member too.
+        """
+        if not (self.ha_relationship_id and self.ha_role == "primary"):
+            return [self]
+        return [self, *(member for member in self.ha_relationship.servers.order_by("name") if member.pk != self.pk)]
 
     def lease_problems(self):
         """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
 
-        Covers the subnets this server serves too: a subnet takes the server's
-        min valid lifetime and allocator where its own are blank, and runs the
-        server's Kea version.
+        The settings are those in effect, which in an HA relationship are the primary's:
+        what another member has stored of them is not checked, as nothing uses it. A
+        problem this server cannot solve itself, being its primary's, has no field
+        (NON_FIELD_ERRORS). Each member runs its own Kea version, so the primary's
+        threshold is held against every member's.
+
+        Covers the subnets this server serves too: a subnet takes the min valid
+        lifetime and allocator in effect where its own are blank.
         """
-        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_valid_lifetime)
-        problem = threshold_problem(self.adaptive_lease_time_threshold, self.allocator, self.effective_kea_version)
-        if problem:
-            errors.setdefault("adaptive_lease_time_threshold", problem[1])
-        if self.pk is None:
+        source = self.settings_source
+        own = source is self
+        servers = self.rendering_servers()
+
+        def field(name):
+            return name if own else NON_FIELD_ERRORS
+
+        def threshold_problems(threshold, allocator):
+            """(cause, server, message): "kea_version" for each server that refuses it, "allocator" once."""
+            for server in servers:
+                problem = threshold_problem(threshold, allocator, server.effective_kea_version)
+                if problem:
+                    yield problem[0], server, problem[1]
+                    if problem[0] == "allocator":
+                        return
+
+        errors = {}
+        for name, message in lifetime_problems(
+            source.min_valid_lifetime, source.valid_lifetime, source.max_valid_lifetime
+        ).items():
+            errors.setdefault(field(name), message if own else f"Primary {source}: {message}")
+
+        for cause, server, message in threshold_problems(source.adaptive_lease_time_threshold, source.allocator):
+            if own:
+                # Its own threshold, which another member's Kea may refuse too
+                name = "adaptive_lease_time_threshold"
+                message = message if server is self else f"Server {server}: {message}"
+            else:
+                # Its primary's threshold leaves it its Kea version to change
+                name = "kea_version" if cause == "kea_version" else NON_FIELD_ERRORS
+                message = f"Primary {source} sets an adaptive lease time threshold. {message}"
+            errors.setdefault(name, message)
+        if self.pk is None and own:
+            # It has no subnets yet. A member that is added gets its primary's.
             return errors
 
         for subnet in self.get_effective_subnet_items():
             if (
                 subnet.min_valid_lifetime is None
-                and self.min_valid_lifetime is not None
-                and self.min_valid_lifetime > subnet.valid_lifetime
+                and source.min_valid_lifetime is not None
+                and source.min_valid_lifetime > subnet.valid_lifetime
             ):
                 errors.setdefault(
-                    "min_valid_lifetime",
-                    f"Subnet {subnet} has a valid lifetime of {subnet.valid_lifetime}, below this minimum, "
+                    field("min_valid_lifetime"),
+                    f"Subnet {subnet} has a valid lifetime of {subnet.valid_lifetime}, below "
+                    f"{'this minimum' if own else f'the minimum of primary {source}'}, "
                     "which it takes as it sets none of its own. KEA would refuse the configuration.",
                 )
-            problem = threshold_problem(
-                subnet.adaptive_lease_time_threshold,
-                subnet.allocator or self.allocator,
-                self.effective_kea_version,
-            )
-            if problem:
-                cause, message = problem
-                errors.setdefault(cause, f"Subnet {subnet}: {message}")
+            for cause, server, message in threshold_problems(
+                subnet.adaptive_lease_time_threshold, subnet.allocator or source.allocator
+            ):
+                if server is not self:
+                    name, message = NON_FIELD_ERRORS, f"Server {server}: {message}"
+                elif cause == "kea_version":
+                    name = "kea_version"
+                else:
+                    name = field("allocator")
+                errors.setdefault(name, f"Subnet {subnet}: {message}")
         return errors
+
+    def _brought_lease_problems(self):
+        """What is wrong with the lease settings a server brings into an HA relationship, keyed by field.
+
+        Its primary's are in effect, so these are stored for the day it leaves, and are
+        held to what a server of its own is held to.
+        """
+        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_valid_lifetime)
+        problem = threshold_problem(self.adaptive_lease_time_threshold, self.allocator, self.effective_kea_version)
+        if problem:
+            errors["adaptive_lease_time_threshold"] = problem[1]
+        return errors
+
+    def set_elsewhere_message(self, name, owner):
+        """Why this server cannot change `name`, which `owner` sets for it."""
+        label = self._meta.get_field(name).verbose_name
+        label = label[:1].upper() + label[1:]
+        if owner is self.ha_relationship:
+            return f"{label} is set on HA relationship '{owner}', for all its members. Change it there."
+        return f"{label} comes from {owner}, the primary of HA relationship '{self.ha_relationship}'. Change it there."
+
+    def _validate_settings_set_elsewhere(self):
+        """Refuse a change to a setting another object sets for this server.
+
+        The value would be stored and never used. What the server has stored stays as
+        it is, and counts again when it leaves its HA relationship. A server that is
+        added is not checked: it has nothing stored yet.
+        """
+        if not self.pk:
+            return
+        elsewhere = self.settings_set_elsewhere()
+        if not elsewhere:
+            return
+        stored = DHCPServer.objects.filter(pk=self.pk).first()
+        if stored is None:
+            return
+        errors = {}
+        for name, owner in elsewhere.items():
+            model_field = self._meta.get_field(name)
+            if getattr(self, model_field.attname) != getattr(stored, model_field.attname):
+                errors[name] = self.set_elsewhere_message(name, owner)
+        if errors:
+            raise ValidationError(errors)
 
     def _validate_ctrl_socket_auth(self):
         """Validate the control socket credentials, and require them where Kea does.
@@ -1031,22 +1118,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 f"Server '{self.name}' is configured from the primary of HA relationship "
                 f"'{self.ha_relationship}', whose next server, server hostname and boot file name "
                 "go to every member. Leave them blank here and set them on the primary."
-            )
-
-    def _validate_kea_version_in_ha(self):
-        """In an HA relationship the relationship holds the Kea version, for both peers.
-
-        Peers run the same Kea, and a pair is upgraded with one edit on the
-        relationship; a version of the server's own would be ignored.
-        """
-        if self.ha_relationship_id and self.kea_version:
-            raise ValidationError(
-                {
-                    "kea_version": (
-                        f"This server is in HA relationship '{self.ha_relationship}', which sets the Kea "
-                        "version for both peers. Leave this blank and set it on the relationship."
-                    )
-                }
             )
 
     def _held_objects_summary(self):
@@ -1147,48 +1218,6 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 f"{', '.join(holders)} would no longer be. {remedy}"
             )
 
-    def _validate_ddns_sender(self):
-        """Refuse a DDNS sender endpoint kea-dhcp4 would refuse to load.
-
-        The sender IP is rendered verbatim into the dhcp-ddns block. KEA requires
-        it to share server-ip's address family, and rejects a sender that is the
-        server's exact IP and port. Left blank, KEA picks the wildcard address of
-        server-ip's family itself, so only an explicit value can go wrong.
-        """
-        if self.ddns_sender_port is not None and self.ddns_sender_port > 65535:
-            raise ValidationError({"ddns_sender_port": "DDNS sender port must be between 0 and 65535."})
-        if not self.ddns_sender_ip:
-            return
-        try:
-            sender_ip = ipaddress_module.ip_address(self.ddns_sender_ip)
-        except ValueError:
-            raise ValidationError(
-                {"ddns_sender_ip": "DDNS sender IP must be a valid IP address (e.g., 192.0.2.10)."}
-            ) from None
-
-        daemon = self.effective_d2_daemon
-        if daemon is None or daemon.listener_ip is None:
-            return
-        server_ip = ipaddress_module.ip_address(daemon.listener_ip)
-        if sender_ip.version != server_ip.version:
-            raise ValidationError(
-                {
-                    "ddns_sender_ip": (
-                        f"KEA requires the sender IP to match the D2 server's address family, and "
-                        f"D2 daemon '{daemon}' listens on {server_ip} (IPv{server_ip.version})."
-                    )
-                }
-            )
-        if sender_ip == server_ip and self.ddns_sender_port == daemon.port:
-            raise ValidationError(
-                {
-                    "ddns_sender_port": (
-                        f"KEA refuses a sender at the D2 server's own address and port ({server_ip} port "
-                        f"{daemon.port}). Pick another sender port, or leave it blank."
-                    )
-                }
-            )
-
     def _validate_stork_port_conflicts(self):
         """Check for port conflicts between KEA daemon ports and Stork agent group ports."""
         group = self.stork_agent_group
@@ -1232,40 +1261,61 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if errors:
             raise ValidationError(errors)
 
-    def _validate_proxy_routes(self):
-        """Check the shared proxy port and its paths, once something is published on it."""
+    # The field of this server a problem with the shared proxy port is shown on, by kind
+    PROXY_ROUTE_PROBLEM_FIELDS = {
+        "ha_port": "ha_port",
+        "ctrl_socket_http_port": "ctrl_socket_http_port",
+        "agent_port": "stork_agent_group",
+        "prometheus_exporter_port": "stork_agent_group",
+        "paths": "ctrl_socket_proxy_path",
+    }
+
+    def proxy_route_problems(self):
+        """What stands in the way of the shared proxy port on this server, as kind → reason.
+
+        Nothing while nothing is published on the port. A kind is the listener that has
+        the port already ("ha_port", "ctrl_socket_http_port", "agent_port",
+        "prometheus_exporter_port"), or "paths" for two paths that overlap. The port is
+        the HA relationship's and the exporter's path the Stork agent group's, so each of
+        the three checks this when it is saved, and shows a problem on a field of its own.
+        """
         routes = self.proxy_routes
         if not routes:
-            return
-        errors = {}
+            return {}
+        problems = {}
 
         # What else listens on the public address. A proxied service is on loopback, so its port is free.
-        public = {}
-        if self.ha_relationship_id:
-            public[self.ha_port or 8080] = "the HA port"
+        public = {self.ha_port or 8080: ("ha_port", "the HA port")}
         if self.ctrl_socket_http_enabled and self.ctrl_socket_http_address not in ("127.0.0.1", "::1"):
-            public[self.ctrl_socket_http_port] = "the HTTP control socket"
-        group = self.stork_agent_group
+            public[self.ctrl_socket_http_port] = ("ctrl_socket_http_port", "the HTTP control socket")
+        group = self.stork_agent_group if self.stork_agent_group_id else None
         if group is not None:
             if group.operating_mode != "prometheus-only":
-                public[group.agent_port] = "the Stork agent port"
-            if group.operating_mode != "stork-only" and not self.stork_proxy_enabled:
-                public[group.prometheus_exporter_port] = "the Stork agent's Prometheus exporter"
-        if self.proxy_path_port in public:
-            errors["proxy_path_port"] = (
-                f"Port {self.proxy_path_port} is taken by {public[self.proxy_path_port]} on this server."
-            )
+                public[group.agent_port] = ("agent_port", "the Stork agent port")
+            if group.runs_exporter and not self.exporter_proxied:
+                public[group.prometheus_exporter_port] = (
+                    "prometheus_exporter_port",
+                    "the Stork agent's Prometheus exporter",
+                )
+        port = self.shared_proxy_port
+        if port in public:
+            kind, holder = public[port]
+            problems[kind] = f"Shared proxy port {port} is taken by {holder}."
 
         if len(routes) == 2:
-            control, exporter = (f"{route['path']}/" for route in routes)
-            if control.startswith(exporter) or exporter.startswith(control):
-                errors["stork_proxy_path"] = (
-                    f"This path and the control socket's ({self.ctrl_socket_proxy_path}) must differ, "
-                    "and neither can lie under the other."
+            control, exporter = (route["path"] for route in routes)
+            if f"{control}/".startswith(f"{exporter}/") or f"{exporter}/".startswith(f"{control}/"):
+                problems["paths"] = (
+                    f"The control socket path ({control}) and the Stork exporter path ({exporter}) must "
+                    "differ, and neither can lie under the other."
                 )
+        return problems
 
-        if errors:
-            raise ValidationError(errors)
+    def _validate_proxy_routes(self):
+        """Check the shared proxy port and its paths, once something is published on it."""
+        problems = self.proxy_route_problems()
+        if problems:
+            raise ValidationError({self.PROXY_ROUTE_PROBLEM_FIELDS[kind]: reason for kind, reason in problems.items()})
 
     def _validate_pki_identity(self):
         """Validate the PKI identity used to pin this host by SAN."""
@@ -1396,54 +1446,93 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
     def effective_kea_version(self):
         """The Kea version this server runs.
 
-        In an HA relationship, the relationship's; otherwise the server's own.
-        Blank falls back to the plugin's default_kea_version.
+        Its own while it has one, so that the members of an HA relationship can differ
+        during an upgrade. Blank follows its HA relationship, and outside one the
+        plugin's default_kea_version.
         """
+        if self.kea_version:
+            return self.kea_version
         if self.ha_relationship_id:
             return self.ha_relationship.effective_kea_version
-        return self.kea_version or default_kea_version()
+        return default_kea_version()
+
+    @property
+    def settings_source(self):
+        """The server whose PRIMARY_SETTINGS this one renders.
+
+        In an HA relationship that is its primary, as for the subnets, client classes
+        and global options (see config_source()), so that a failover changes no lease
+        time. Outside HA, in a relationship without a primary, and for a member that is
+        being made the primary, it is the server itself.
+        """
+        source = self.config_source()
+        return self if self.ha_role == "primary" or source.pk == self.pk else source
+
+    def setting_owner(self, name):
+        """The object that sets ``name`` for this server: its HA relationship, its primary, or itself."""
+        if name in RELATIONSHIP_SETTINGS and self.ha_relationship_id:
+            return self.ha_relationship
+        if name in PRIMARY_SETTINGS:
+            return self.settings_source
+        return self
+
+    def setting_in_effect(self, name):
+        """The value of ``name`` this server's configuration is rendered with."""
+        return getattr(self.setting_owner(name), name)
+
+    def settings_set_elsewhere(self):
+        """The settings another object sets for this server, as {name: owner}.
+
+        What the server has stored of them is not used: its form leaves them out,
+        and clean() refuses a change to them.
+        """
+        if not self.ha_relationship_id:
+            return {}
+        owners = dict.fromkeys(RELATIONSHIP_SETTINGS, self.ha_relationship)
+        source = self.settings_source
+        if source is not self:
+            owners.update(dict.fromkeys(PRIMARY_SETTINGS, source))
+        return owners
+
+    def unused_ddns_settings(self):
+        """Why this member sends no DDNS updates, or none as its own settings say: a list of reasons.
+
+        A member takes the D2 daemon and the DDNS policy from its HA relationship. One it
+        has stored itself, in a relationship that sets none, is most likely what it used
+        before the relationship became the only place for them.
+        """
+        if not self.ha_relationship_id:
+            return []
+        relationship = self.ha_relationship
+        reasons = []
+        if self.d2_daemon_id and not relationship.d2_daemon_id:
+            reasons.append(
+                f"The server's own D2 daemon ({self.d2_daemon}) is not used: the members of an HA relationship "
+                f"take it from the relationship, and HA relationship '{relationship}' sets none, so this "
+                "server sends no DDNS updates. Set the D2 daemon on the relationship."
+            )
+        if self.ddns_policy_id and not relationship.ddns_policy_id:
+            reasons.append(
+                f"The server's own DDNS policy ({self.ddns_policy}) is not used: the members of an HA "
+                f"relationship take it from the relationship, and HA relationship '{relationship}' sets none. "
+                "Set the DDNS policy on the relationship."
+            )
+        return reasons
 
     @property
     def effective_d2_daemon(self):
-        """Return the D2Daemon that actually applies to this server.
-
-        HA precedence: if the server is in an HA relationship whose
-        ``d2_daemon`` is set, that wins — peers must agree on the
-        ``dhcp-ddns`` block.
-        """
-        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
-            return self.ha_relationship.d2_daemon
-        return self.d2_daemon
+        """The D2 daemon this server sends its updates to: its HA relationship's, or outside HA its own."""
+        return self.setting_in_effect("d2_daemon")
 
     @property
     def effective_ddns_policy(self):
-        """Return the DDNSPolicy that actually applies to this server.
-
-        HA precedence: when the server is in an HA relationship whose
-        ``ddns_policy`` is set, that wins so peers emit identical
-        ``ddns-*`` overrides at the Dhcp4/6 root level.
-        """
-        if self.ha_relationship_id and self.ha_relationship.ddns_policy_id:
-            return self.ha_relationship.ddns_policy
-        return self.ddns_policy
-
-    def _effective_ddns_field(self, name, blank_sentinel=""):
-        """Resolve a DDNS scalar with HA precedence.
-
-        When the server is in an HA relationship whose ``d2_daemon`` is set,
-        the relationship's value wins so peers stay in sync. Otherwise the
-        server's own value is used. ``blank_sentinel`` lets callers treat
-        empty strings as "unset" without overriding meaningful zero/False
-        values on numeric/boolean fields.
-        """
-        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
-            return getattr(self.ha_relationship, name)
-        return getattr(self, name)
+        """The DDNS policy rendered at the Dhcp4 root: its HA relationship's, or outside HA its own."""
+        return self.setting_in_effect("ddns_policy")
 
     @property
     def effective_ddns_enable_updates(self):
-        """Whether the rendered ``dhcp-ddns`` block enables updates: the HA relationship's value when it sets the D2 daemon."""
-        return self._effective_ddns_field("ddns_enable_updates")
+        """Whether the ``dhcp-ddns`` block enables updates: its HA relationship's value, or outside HA its own."""
+        return self.setting_in_effect("ddns_enable_updates")
 
     def effective_ddns_block(self):
         """Build the ``dhcp-ddns`` block for kea-dhcp4/6, or None if not configured."""
@@ -1457,16 +1546,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "ncr-protocol": daemon.ncr_protocol,
             "ncr-format": daemon.ncr_format,
         }
-        if self.ddns_max_queue_size is not None:
-            block["max-queue-size"] = self.ddns_max_queue_size
-        if self.ddns_user_context:
-            block["user-context"] = self.ddns_user_context
-        # Sender IP/port are per-server (the local source endpoint that
-        # sends NCRs), not shared across HA peers — read directly from self.
-        if self.ddns_sender_ip:
-            block["sender-ip"] = self.ddns_sender_ip
-        if self.ddns_sender_port is not None:
-            block["sender-port"] = self.ddns_sender_port
+        source = self.settings_source
+        if source.ddns_max_queue_size is not None:
+            block["max-queue-size"] = source.ddns_max_queue_size
+        if source.ddns_user_context:
+            block["user-context"] = source.ddns_user_context
         return block
 
     def derived_ddns(self):
@@ -1656,7 +1740,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         """
         if not self.ha_relationship_id:
             return self
-        return self.ha_relationship.get_primary_server() or self
+        primary = self.ha_relationship.get_primary_server()
+        # This object, not a second copy of its row: what is being saved is what is checked
+        if primary is None or primary.pk == self.pk:
+            return self
+        return primary
 
     def get_effective_subnet_items(self):
         """The subnets this server serves: those of its config_source()."""
@@ -1720,6 +1808,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         daemon = self.effective_d2_daemon if ddns_enabled() else None
         if daemon is not None:
             problems.extend(ConfigProblem(ERROR, message, daemon) for message in daemon.configuration_errors())
+        if ddns_enabled():
+            problems.extend(ConfigProblem(WARNING, message, self) for message in self.unused_ddns_settings())
 
         for subnet in self.get_unreachable_subnet_restrictions():
             problems.append(
@@ -1978,34 +2068,39 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return {"Dhcp4": dhcp4}
 
     def _kea_server_keys(self):
-        """The Dhcp4 keys the server's own fields give: lifetimes, reservation modes, sockets and loggers."""
+        """The Dhcp4 keys the server's fields give: lifetimes, reservation modes, sockets and loggers.
+
+        The lifetimes and reservation modes are the primary's in HA (see settings_source);
+        the sockets, the loggers and the Kea version are each member's own.
+        """
+        source = self.settings_source
         dhcp4 = {
             "interfaces-config": {
                 "interfaces": ["*"],  # Placeholder - should be configured per deployment
             },
-            "valid-lifetime": self.valid_lifetime,
-            "max-valid-lifetime": self.max_valid_lifetime,
+            "valid-lifetime": source.valid_lifetime,
+            "max-valid-lifetime": source.max_valid_lifetime,
             # Global reservation mode defaults (subnets can override per-subnet)
-            "reservations-global": self.reservations_global,
-            "reservations-in-subnet": self.reservations_in_subnet,
-            "reservations-out-of-pool": self.reservations_out_of_pool,
+            "reservations-global": source.reservations_global,
+            "reservations-in-subnet": source.reservations_in_subnet,
+            "reservations-out-of-pool": source.reservations_out_of_pool,
         }
 
         # Omitted rather than defaulted, so the rendered config does not assert a
         # value the operator never chose.
         render_lease_keys(
             dhcp4,
-            self.min_valid_lifetime,
-            self.allocator,
-            self.adaptive_lease_time_threshold,
+            source.min_valid_lifetime,
+            source.allocator,
+            source.adaptive_lease_time_threshold,
             self.effective_kea_version,
         )
-        if self.decline_probation_period is not None:
-            dhcp4["decline-probation-period"] = self.decline_probation_period
-        if self.renew_timer is not None:
-            dhcp4["renew-timer"] = self.renew_timer
-        if self.rebind_timer is not None:
-            dhcp4["rebind-timer"] = self.rebind_timer
+        if source.decline_probation_period is not None:
+            dhcp4["decline-probation-period"] = source.decline_probation_period
+        if source.renew_timer is not None:
+            dhcp4["renew-timer"] = source.renew_timer
+        if source.rebind_timer is not None:
+            dhcp4["rebind-timer"] = source.rebind_timer
 
         # Add control sockets if configured
         control_sockets = self.get_control_sockets()
@@ -2109,7 +2204,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         for subnet_item in subnet_items:
             # Only include IPv4 prefixes
             if subnet_item.prefix.prefix.version == 4:
-                subnets.append(subnet_item.to_kea_dict(problems))
+                # For the Kea this server runs, which need not be that of the subnet's own server
+                subnets.append(subnet_item.to_kea_dict(problems, kea_version=self.effective_kea_version))
                 if subnet_item.effective_reservations_global:
                     global_entries.extend(subnet_item.global_reservation_entries())
             elif problems is not None:

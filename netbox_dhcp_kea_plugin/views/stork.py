@@ -174,6 +174,8 @@ class StorkAgentGroupListView(ImportReadyExportMixin, generic.ObjectListView):
 class StorkAgentGroupEditView(generic.ObjectEditView):
     queryset = models.StorkAgentGroup.objects.all()
     form = forms.StorkAgentGroupForm
+    # Its switches draw the form again
+    template_name = "netbox_dhcp_kea_plugin/object_edit_redraw.html"
 
 
 @register_model_view(models.StorkAgentGroup, "delete")

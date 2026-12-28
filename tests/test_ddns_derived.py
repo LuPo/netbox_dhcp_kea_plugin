@@ -211,10 +211,10 @@ class TestScope:
         assert "tsig-keys" not in config
         assert "site-b-key" in str(site_b.d2_kea_dict())
 
-    def test_the_narrowest_entry_wins(self, server, subnet, domain, dhcp_server_factory):
+    def test_the_narrowest_entry_wins(self, server, subnet, domain, dhcp_server_factory, d2_daemon):
         from netbox_dhcp_kea_plugin.models import DDNSDomain, DHCPHARelationship
 
-        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby")
+        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby", d2_daemon=d2_daemon)
         primary = server(ha_relationship=ha, ha_role="primary", ha_address="192.168.1.60")
         subnet(primary, "10.1.0.0/24", _policy("a", ddns_qualifying_suffix="lab.example.org"))
         everyone = domain("lab.example.org", tsig_key=_key("global-key"))
@@ -226,10 +226,10 @@ class TestScope:
 
         assert primary.derived_ddns().domain_list == [own]
 
-    def test_ha_peers_share_the_pairs_entries(self, server, subnet, domain):
+    def test_ha_peers_share_the_pairs_entries(self, server, subnet, domain, d2_daemon):
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
-        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby")
+        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby", d2_daemon=d2_daemon)
         primary = server(ha_relationship=ha, ha_role="primary", ha_address="192.168.1.70")
         standby = server(ha_relationship=ha, ha_role="standby", ha_address="192.168.1.71")
         subnet(primary, "10.1.0.0/24", _policy("a", ddns_qualifying_suffix="lab.example.org"))
@@ -416,10 +416,11 @@ class TestSecretReference:
 
 class TestGrouping:
     @pytest.fixture
-    def pair(self, server, subnet, domain):
+    def pair(self, server, subnet, domain, d2_daemon):
+        """The members take the daemon from their relationship."""
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship
 
-        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby")
+        ha = DHCPHARelationship.objects.create(name="pair", mode="hot-standby", d2_daemon=d2_daemon)
         primary = server(name="pair-1", ha_relationship=ha, ha_role="primary", ha_address="192.168.1.80")
         standby = server(name="pair-2", ha_relationship=ha, ha_role="standby", ha_address="192.168.1.81")
         subnet(primary, "10.1.0.0/24", _policy("a", ddns_qualifying_suffix="lab.example.org"))

@@ -542,6 +542,7 @@ class DHCPHARelationshipTable(NetBoxTable):
     description = tables.Column(verbose_name="Description")
     servers_count = tables.Column(verbose_name="Servers", accessor="servers__count", orderable=False)
     ha_proxy_enabled = BooleanColumn(verbose_name="HA Proxy")
+    proxy_path_port = tables.Column(verbose_name="Shared Proxy Port")
     ha_basic_auth_user = tables.Column(verbose_name="Basic Auth User")
     # Whether the channel is authenticated, never the secret itself.
     ha_basic_auth = BooleanColumn(
@@ -572,6 +573,7 @@ class DHCPHARelationshipTable(NetBoxTable):
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth",
             "ha_basic_auth_user",
             "description",
@@ -705,6 +707,7 @@ class StorkAgentGroupTable(NetBoxTable):
     operating_mode = tables.Column(verbose_name="Mode")
     agent_port = tables.Column(verbose_name="Agent Port")
     prometheus_exporter_port = tables.Column(verbose_name="Exporter Port")
+    prometheus_exporter_proxy_enabled = BooleanColumn(verbose_name="Exporter Proxy")
     description = tables.Column(verbose_name="Description")
     servers_count = tables.Column(
         verbose_name="Servers",
@@ -722,6 +725,7 @@ class StorkAgentGroupTable(NetBoxTable):
             "operating_mode",
             "agent_port",
             "prometheus_exporter_port",
+            "prometheus_exporter_proxy_enabled",
             "description",
             "servers_count",
             "actions",
@@ -888,7 +892,7 @@ class DDNSPolicyTable(NetBoxTable):
     ddns_conflict_resolution_mode = tables.Column(verbose_name="Conflict Mode")
     servers_count = tables.Column(
         verbose_name="Servers",
-        accessor="servers__count",
+        empty_values=(),
         orderable=False,
         linkify=False,
     )
@@ -930,17 +934,22 @@ class DDNSPolicyTable(NetBoxTable):
         )
         exclude = ("id",)
 
+    def render_servers_count(self, record):
+        # Those the policy is in effect for: a member of an HA relationship takes the relationship's
+        return record.servers_using().count()
+
 
 class HAMemberTable(NetBoxTable):
     """A relationship's member servers, with their role in it."""
 
     name = tables.Column(linkify=True, verbose_name="Server")
     ha_role = tables.Column(verbose_name="Role")
+    kea_version = tables.Column(accessor="effective_kea_version", orderable=False, verbose_name="Kea Version")
     ha_url = tables.Column(verbose_name="URL", orderable=False)
     ha_auto_failover = BooleanColumn(verbose_name="Auto Failover")
 
     class Meta(NetBoxTable.Meta):
         model = DHCPServer
-        fields = ("name", "ha_role", "ha_url", "ha_auto_failover")
-        default_columns = ("name", "ha_role", "ha_url", "ha_auto_failover")
+        fields = ("name", "ha_role", "kea_version", "ha_url", "ha_auto_failover")
+        default_columns = ("name", "ha_role", "kea_version", "ha_url", "ha_auto_failover")
         exclude = ("id", "actions", "pk")

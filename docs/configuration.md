@@ -116,7 +116,7 @@ PLUGINS_CONFIG = {
 }
 ```
 
-When a feature flag is off, the corresponding nav entries, URL patterns, API routes, form fields, and serializer fields are suppressed, except three DHCP server fields that stay: `stork_proxy_enabled` with `enable_stork` off, and `ddns_max_queue_size` and `ddns_user_context` with `enable_ddns` off. The underlying database tables remain in place but are unused; flipping the flag back on restores access.
+When a feature flag is off, the corresponding nav entries, URL patterns, API routes, form fields, and serializer fields are suppressed, except two DHCP server fields that stay in the REST API with `enable_ddns` off: `ddns_max_queue_size` and `ddns_user_context`. The underlying database tables remain in place but are unused; flipping the flag back on restores access.
 
 ## Demo data
 

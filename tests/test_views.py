@@ -708,21 +708,22 @@ class TestDHCPServerBulkEdit:
 
 @pytest.mark.django_db
 class TestDHCPServerProxyFlagsOnView:
-    """The three proxy settings were configurable but invisible."""
+    """The proxy settings were configurable but invisible."""
 
     def _get(self, client, admin_user, server):
         client.force_login(admin_user)
         return client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver", kwargs={"pk": server.pk}))
 
-    def test_all_three_are_rendered(self, client, admin_user, dhcp_server_factory):
+    def test_the_servers_own_are_rendered(self, client, admin_user, dhcp_server_factory):
         server = dhcp_server_factory(name="kea-proxyview", ip_suffix=161)
 
         response = self._get(client, admin_user, server)
 
         assert response.status_code == 200
         assert b"Control Socket Proxy" in response.content
-        assert b"Stork Exporter Proxy" in response.content
         assert b"HA Reverse Proxy" in response.content
+        # The Stork agent group's, and this server is in none
+        assert b"Stork Exporter Proxy" not in response.content
 
     def test_the_ha_flag_shows_it_comes_from_the_relationship(self, client, admin_user, dhcp_server_factory):
         """It is inherited, so the page should not imply it is set here."""

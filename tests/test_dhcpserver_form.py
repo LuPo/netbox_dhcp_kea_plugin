@@ -27,6 +27,11 @@ def _form_data(server, **overrides):
         "log_to_stdout": server.log_to_stdout,
         "log_severity": server.log_severity,
         "log_debuglevel": server.log_debuglevel,
+        # As a browser sends them: a box left out would count as unticked, which is a change
+        "reservations_global": server.reservations_global,
+        "reservations_in_subnet": server.reservations_in_subnet,
+        "reservations_out_of_pool": server.reservations_out_of_pool,
+        "ddns_enable_updates": server.ddns_enable_updates,
     }
     data.update(overrides)
     return data

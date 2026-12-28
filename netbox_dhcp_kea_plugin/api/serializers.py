@@ -48,6 +48,7 @@ from ..models import (
     TSIGKey,
     VendorOptionSpace,
 )
+from ..models.servers import PRIMARY_SETTINGS, RELATIONSHIP_SETTINGS
 from ..permissions import secret_viewable_pks
 
 
@@ -601,8 +602,6 @@ class DHCPServerSerializer(NetBoxModelSerializer):
             "d2_daemon",
             "effective_d2_daemon",
             "ddns_enable_updates",
-            "ddns_sender_ip",
-            "ddns_sender_port",
             "ddns_policy",
             "ddns_max_queue_size",
             "ddns_user_context",
@@ -615,10 +614,7 @@ class DHCPServerSerializer(NetBoxModelSerializer):
             "ctrl_socket_auth_password_backend",
             "ctrl_socket_auth_password_ref",
             "ctrl_socket_proxy_enabled",
-            "stork_proxy_enabled",
-            "proxy_path_port",
             "ctrl_socket_proxy_path",
-            "stork_proxy_path",
             "valid_lifetime",
             "log_to_file",
             "log_to_stdout",
@@ -652,14 +648,48 @@ class DHCPServerSerializer(NetBoxModelSerializer):
                 "d2_daemon",
                 "effective_d2_daemon",
                 "ddns_enable_updates",
-                "ddns_sender_ip",
-                "ddns_sender_port",
                 "ddns_policy",
             ):
                 self.fields.pop(f, None)
 
     def to_representation(self, instance):
-        return _hide_secret(self, instance, super().to_representation(instance), "ctrl_socket_auth_password")
+        data = super().to_representation(instance)
+        # A member of an HA relationship reads as the values in effect: what its primary and
+        # its relationship set for it. The D2 daemon and the DDNS policy do through their methods.
+        # A brief answer has none of them, and then nobody is asked who sets what.
+        shared = [
+            name
+            for name in (*PRIMARY_SETTINGS, *RELATIONSHIP_SETTINGS)
+            if name in data and not isinstance(self.fields[name], serializers.SerializerMethodField)
+        ]
+        if shared:
+            elsewhere = instance.settings_set_elsewhere()
+            for name in shared:
+                if name in elsewhere:
+                    value = getattr(elsewhere[name], name)
+                    data[name] = None if value is None else self.fields[name].to_representation(value)
+        return _hide_secret(self, instance, data, "ctrl_socket_auth_password")
+
+    def validate(self, data):
+        # What is read is the value in effect, so sending it back is no change: it is left out
+        # and the row keeps what it has stored. Any other value is refused, the one the row has
+        # stored too: the answer would show the value in effect, not the one sent.
+        instance = self.instance
+        if instance is not None and instance.pk:
+            # The role decides who sets what, and may change in this request
+            if "ha_role" in data:
+                instance.ha_role = data["ha_role"]
+            errors = {}
+            for name, owner in instance.settings_set_elsewhere().items():
+                if name not in data:
+                    continue
+                if data[name] == getattr(owner, name):
+                    data.pop(name)
+                else:
+                    errors[name] = instance.set_elsewhere_message(name, owner)
+            if errors:
+                raise serializers.ValidationError(errors)
+        return super().validate(data)
 
     def validate_pki_record_id(self, value):
         return _viewable_record_id(self, "pki_record_id", value)
@@ -670,22 +700,22 @@ class DHCPServerSerializer(NetBoxModelSerializer):
         return {"id": daemon.id, "name": daemon.name}
 
     def get_d2_daemon(self, obj):
-        return self._daemon_dict(obj.d2_daemon)
+        return self._daemon_dict(obj.effective_d2_daemon)
 
     def get_effective_d2_daemon(self, obj):
+        """As d2_daemon, with where it comes from. Kept for what reads it."""
         daemon = obj.effective_d2_daemon
         if daemon is None:
             return None
         result = self._daemon_dict(daemon)
-        result["inherited_from_ha_relationship"] = bool(
-            obj.ha_relationship_id and obj.ha_relationship.d2_daemon_id == daemon.id
-        )
+        result["inherited_from_ha_relationship"] = bool(obj.ha_relationship_id)
         return result
 
     def get_ddns_policy(self, obj):
-        if obj.ddns_policy is None:
+        policy = obj.effective_ddns_policy
+        if policy is None:
             return None
-        return {"id": obj.ddns_policy.id, "name": obj.ddns_policy.name}
+        return {"id": policy.id, "name": policy.name}
 
     def get_ha_url(self, obj):
         return obj.ha_url
@@ -1114,6 +1144,7 @@ class DHCPHARelationshipSerializer(NetBoxModelSerializer):
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth_user",
             "ha_basic_auth_password",
             "ha_basic_auth_password_backend",
@@ -1226,6 +1257,8 @@ class StorkAgentGroupSerializer(NetBoxModelSerializer):
             "prometheus_exporter_address",
             "prometheus_exporter_port",
             "prometheus_per_subnet_stats",
+            "prometheus_exporter_proxy_enabled",
+            "prometheus_exporter_proxy_path",
             "skip_tls_cert_verification",
             "log_level",
             "servers",

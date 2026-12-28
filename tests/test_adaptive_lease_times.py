@@ -239,15 +239,15 @@ def pair(dhcp_server_factory):
     return relationship, primary, standby
 
 
-def test_subnet_is_checked_against_every_member(pair, subnet_factory):
+def test_subnet_takes_the_primarys_allocator_on_every_member(pair, subnet_factory):
+    """The standby has stored none, and Kea's default is not flq: but it renders the primary's."""
     _relationship, primary, standby = pair
     primary.allocator = "flq"
     primary.save()
     subnet = adaptive(subnet_factory(server=primary), allocator="")
 
-    problems = subnet.lease_problems()
-
-    assert "alt-standby" in problems["adaptive_lease_time_threshold"]
+    assert standby.allocator == ""
+    assert subnet.lease_problems() == {}
 
 
 def test_ha_version_lowered_under_a_threshold_is_refused(pair, subnet_factory):
@@ -259,6 +259,75 @@ def test_ha_version_lowered_under_a_threshold_is_refused(pair, subnet_factory):
         relationship.clean()
 
     assert "3.1.1" in excinfo.value.message_dict["kea_version"][0]
+
+
+def test_subnet_threshold_is_refused_while_a_member_runs_an_older_kea(pair, subnet_factory):
+    """Each member renders the subnet for the Kea it runs, and 3.0 refuses the threshold."""
+    _relationship, primary, standby = pair
+    standby.kea_version = "3.0"
+    standby.save()
+    primary.allocator = "flq"
+    primary.save()
+    subnet = adaptive(subnet_factory(server=primary), allocator="")
+
+    problems = subnet.lease_problems()
+
+    assert "alt-standby" in problems["adaptive_lease_time_threshold"]
+    assert "3.1.1" in problems["adaptive_lease_time_threshold"]
+
+
+def test_member_version_lowered_under_a_subnet_threshold_is_refused(pair, subnet_factory):
+    _relationship, primary, standby = pair
+    adaptive(subnet_factory(server=primary)).save()
+    standby.kea_version = "3.0"
+
+    with pytest.raises(ValidationError) as excinfo:
+        standby.full_clean()
+
+    assert "3.1.1" in excinfo.value.message_dict["kea_version"][0]
+
+
+def test_ha_version_lowered_leaves_a_member_with_its_own_version_alone(pair, subnet_factory):
+    """Only the members that follow the relationship get the lower version."""
+    relationship, primary, standby = pair
+    for member in (primary, standby):
+        member.kea_version = "3.2"
+        member.save()
+    adaptive(subnet_factory(server=primary)).save()
+    relationship.kea_version = "3.0"
+
+    relationship.clean()
+
+
+def test_ha_version_lowered_names_the_member_that_follows_it(pair, subnet_factory):
+    relationship, primary, _standby = pair
+    primary.kea_version = "3.2"
+    primary.save()
+    adaptive(subnet_factory(server=primary)).save()
+    relationship.kea_version = "3.0"
+
+    with pytest.raises(ValidationError) as excinfo:
+        relationship.clean()
+
+    assert "alt-standby" in excinfo.value.message_dict["kea_version"][0]
+
+
+def test_a_member_on_an_older_kea_gets_no_threshold_in_its_subnets(pair, subnet_factory):
+    """A version that changed under a saved threshold: the key is left out for the member that would refuse it."""
+    from netbox_dhcp_kea_plugin.models import DHCPServer
+
+    _relationship, primary, standby = pair
+    adaptive(subnet_factory(server=primary)).save()
+    DHCPServer.objects.filter(pk=standby.pk).update(kea_version="3.0")
+    standby.refresh_from_db()
+    primary.refresh_from_db()
+
+    on_primary = primary.to_kea_dict()["Dhcp4"]["subnet4"][0]
+    on_standby = standby.to_kea_dict()["Dhcp4"]["subnet4"][0]
+
+    assert on_primary["adaptive-lease-time-threshold"] == 0.8
+    assert "adaptive-lease-time-threshold" not in on_standby
+    assert on_standby["allocator"] == "flq"
 
 
 def test_ha_version_lowered_without_a_threshold_is_accepted(pair):

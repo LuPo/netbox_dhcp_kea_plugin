@@ -170,7 +170,7 @@ class DHCPServerType(NetBoxObjectType):
 
     @strawberry_django.field
     def effective_kea_version(self) -> str:
-        """The Kea version the server runs: its HA relationship's, its own, or the plugin's default."""
+        """The Kea version the server runs: its own, its HA relationship's, or the plugin's default."""
         return self.effective_kea_version
 
 
@@ -349,6 +349,7 @@ class ReservationProfileType(NetBoxObjectType):
         "http_listener_threads",
         "http_client_threads",
         "ha_proxy_enabled",
+        "proxy_path_port",
         "ha_basic_auth_user",
         "ha_basic_auth_password_backend",
         "ha_basic_auth_password_ref",
@@ -534,6 +535,8 @@ class StorkServerType(NetBoxObjectType):
         "prometheus_exporter_address",
         "prometheus_exporter_port",
         "prometheus_per_subnet_stats",
+        "prometheus_exporter_proxy_enabled",
+        "prometheus_exporter_proxy_path",
         "skip_tls_cert_verification",
         "log_level",
     ],

@@ -227,6 +227,42 @@ class TestControlSocketValidation:
 
         assert "sock-1" in exc.value.message_dict["kea_version"][0]
 
+    def test_raising_a_pair_to_3_2_leaves_a_member_with_its_own_version_alone(self, dhcp_server_factory):
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        ha = DHCPHARelationship.objects.create(name="sock-mixed", mode="hot-standby")
+        member = dhcp_server_factory(
+            name="sock-2", ip_suffix=131, ha_relationship=ha, ha_role="primary", ha_address="10.80.0.2"
+        )
+        member.ctrl_socket_type = "http"
+        member.kea_version = "3.0"
+        member.save()
+        ha.kea_version = "3.2"
+
+        ha.full_clean()
+
+    def test_only_the_member_on_3_2_needs_a_user(self, dhcp_server_factory):
+        """During an upgrade one member runs 3.2 and its peer still 3.0."""
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        ha = DHCPHARelationship.objects.create(name="sock-upgrade", mode="hot-standby", kea_version="3.0")
+        upgraded = dhcp_server_factory(
+            name="sock-3", ip_suffix=132, ha_relationship=ha, ha_role="primary", ha_address="10.80.0.3"
+        )
+        waiting = dhcp_server_factory(
+            name="sock-4", ip_suffix=133, ha_relationship=ha, ha_role="standby", ha_address="10.80.0.4"
+        )
+        for member in (upgraded, waiting):
+            member.ctrl_socket_type = "http"
+            member.save()
+        upgraded.kea_version = "3.2"
+
+        waiting.full_clean()
+        with pytest.raises(ValidationError) as exc:
+            upgraded.full_clean()
+
+        assert "refuses an HTTP control socket" in exc.value.message_dict["ctrl_socket_auth_user"][0]
+
 
 class TestServerList:
     def test_it_names_what_the_config_names(self, http_server, dhcp_server_factory):

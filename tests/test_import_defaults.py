@@ -36,7 +36,7 @@ OPTIONAL_DEFAULTS = {
     "DHCPServerImportForm": ["ctrl_socket_auth_password_backend"],
     "OptionDataImportForm": ["option_space"],
     "ReservationProfileImportForm": ["weight"],
-    "StorkAgentGroupImportForm": ["agent_port", "log_level", "operating_mode"],
+    "StorkAgentGroupImportForm": ["agent_port", "log_level", "operating_mode", "prometheus_exporter_proxy_path"],
     "StorkServerImportForm": [
         "db_host",
         "db_name",

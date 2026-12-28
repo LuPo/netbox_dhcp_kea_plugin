@@ -52,7 +52,7 @@ class TestEffectiveVersion:
 
         assert dhcp_server.effective_kea_version == "3.0.5"
 
-    def test_ha_members_run_the_relationship_version(self, pair):
+    def test_a_blank_member_follows_its_relationship(self, pair):
         ha, primary, standby = pair
         ha.kea_version = "3.2"
         ha.save()
@@ -61,6 +61,27 @@ class TestEffectiveVersion:
         standby.refresh_from_db()
         assert primary.effective_kea_version == "3.2"
         assert standby.effective_kea_version == "3.2"
+
+    def test_a_members_own_version_wins(self, pair):
+        """During an upgrade the members run different versions for a while."""
+        ha, primary, standby = pair
+        ha.kea_version = "3.0"
+        ha.save()
+        standby.refresh_from_db()
+        standby.kea_version = "3.2"
+        standby.save()
+
+        primary.refresh_from_db()
+        standby.refresh_from_db()
+        assert primary.effective_kea_version == "3.0"
+        assert standby.effective_kea_version == "3.2"
+
+    def test_a_member_with_its_own_version_keeps_it_when_the_default_changes(self, pair, default_version):
+        _ha, _primary, standby = pair
+        standby.kea_version = "3.0.5"
+        default_version("3.2")
+
+        assert standby.effective_kea_version == "3.0.5"
 
     def test_a_blank_relationship_follows_the_default(self, pair, default_version):
         _ha, primary, _standby = pair
@@ -94,14 +115,20 @@ class TestValidation:
 
         assert "kea_version" in exc.value.message_dict
 
-    def test_an_ha_member_cannot_set_its_own(self, pair):
-        _ha, primary, _standby = pair
+    def test_an_ha_member_may_set_its_own(self, pair):
+        _ha, primary, standby = pair
         primary.kea_version = "3.2"
+        standby.kea_version = "3.0"
 
-        with pytest.raises(ValidationError) as exc:
-            primary.full_clean()
+        primary.full_clean()
+        standby.full_clean()
 
-        assert "set it on the relationship" in exc.value.message_dict["kea_version"][0]
+    def test_the_member_form_has_the_version(self, pair):
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+
+        _ha, _primary, standby = pair
+
+        assert "kea_version" in DHCPServerForm(instance=standby).fields
 
     def test_a_server_leaving_ha_may_set_its_own(self, pair):
         _ha, primary, _standby = pair
@@ -174,13 +201,18 @@ class TestAPI:
         assert data["kea_version"] == ""
         assert data["effective_kea_version"] == "3.2"
 
-    def test_a_member_cannot_set_its_own(self, api, pair):
-        _ha, primary, _standby = pair
+    def test_a_member_sets_its_own(self, api, pair):
+        ha, primary, standby = pair
 
-        resp = api.patch(self._url(primary), {"kea_version": "3.2"}, format="json")
+        resp = api.patch(self._url(standby), {"kea_version": "3.2"}, format="json")
 
-        assert resp.status_code == 400
-        assert "kea_version" in resp.data
+        assert resp.status_code == 200, resp.data
+        assert resp.data["kea_version"] == "3.2"
+        assert resp.data["effective_kea_version"] == "3.2"
+        # Its peer and the relationship are as they were
+        assert api.get(self._url(primary)).data["effective_kea_version"] == "3.0"
+        ha.refresh_from_db()
+        assert ha.kea_version == ""
 
     def test_the_relationship_shows_stored_and_effective(self, api, pair):
         ha, _primary, _standby = pair
@@ -191,6 +223,12 @@ class TestAPI:
         assert resp.status_code == 200, resp.data
         assert resp.data["kea_version"] == "3.2.1"
         assert resp.data["effective_kea_version"] == "3.2.1"
+
+
+def version_row(page):
+    """The Kea Version row of a server's page. Other rows have badges of their own."""
+    start = page.index("Kea Version")
+    return page[start : page.index("</tr>", start)]
 
 
 class TestPages:
@@ -206,3 +244,66 @@ class TestPages:
         assert "3.2" in member
         assert "from HA relationship" in member
         assert "plugin default" in alone
+
+    def test_the_server_page_marks_a_members_own_version_as_nobody_elses(self, client, pair):
+        ha, _primary, standby = pair
+        ha.kea_version = "3.0"
+        ha.save()
+        standby.refresh_from_db()
+        standby.kea_version = "3.2"
+        standby.save()
+        client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
+
+        row = version_row(client.get(standby.get_absolute_url()).content.decode())
+
+        assert "3.2" in row
+        assert "from HA relationship" not in row
+        assert "plugin default" not in row
+
+    def test_a_blank_member_of_a_blank_relationship_runs_the_plugin_default(self, client, pair):
+        _ha, primary, _standby = pair
+        client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
+
+        row = version_row(client.get(primary.get_absolute_url()).content.decode())
+
+        assert "plugin default" in row
+        assert "from HA relationship" not in row
+
+    def test_the_relationship_page_says_when_its_members_differ(self, client, pair):
+        ha, _primary, standby = pair
+        standby.kea_version = "3.2"
+        standby.save()
+        client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
+
+        page = client.get(ha.get_absolute_url()).content.decode()
+
+        assert "Members run different Kea versions: ver-1 3.0, ver-2 3.2." in page
+
+    def test_the_note_has_a_row_of_its_own_across_both_columns(self, client, pair):
+        """As the notes on a server's page: above the panels, not in the left column."""
+        ha, _primary, standby = pair
+        standby.kea_version = "3.2"
+        standby.save()
+        client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
+
+        page = client.get(ha.get_absolute_url()).content.decode()
+
+        rows = page.split('<div class="row">')
+        row = next(row for row in rows if "Members run different Kea versions" in row)
+        assert "HA Relationship" not in row
+        assert "Multi-Threading Settings" not in row
+        assert "Multi-Threading Settings" in page
+
+    def test_the_relationship_page_says_nothing_while_they_agree(self, client, pair):
+        ha, primary, standby = pair
+        # The same version, one from the relationship and one of its own
+        ha.kea_version = "3.2"
+        ha.save()
+        standby.refresh_from_db()
+        standby.kea_version = "3.2"
+        standby.save()
+        client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
+
+        page = client.get(ha.get_absolute_url()).content.decode()
+
+        assert "Members run different Kea versions" not in page

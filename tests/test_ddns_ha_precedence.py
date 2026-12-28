@@ -1,11 +1,8 @@
-"""HA-relationship precedence rules for the D2 daemon and DDNS sender block.
+"""The D2 daemon, DDNS updates and the DDNS policy of a member of an HA relationship.
 
-When a DHCPServer belongs to an HA relationship and that relationship has its
-own ``d2_daemon`` set, the relationship's d2_daemon and ddns_enable_updates
-win and the server's own values for those two are ignored. Sender IP/port are
-per-server (the local source endpoint) and are not overridden by the HA
-relationship. Removing the relationship reverts the server to its own
-d2_daemon/enable_updates values.
+They are the relationship's, for every member: what the server has stored of them
+itself is not used, also where the relationship sets none. Outside a relationship,
+and again after leaving one, the server's own count.
 """
 
 import pytest
@@ -64,12 +61,12 @@ def test_effective_returns_ha_d2_when_relationship_set(dhcp_server_factory, ha_r
     assert _eff_pk(server) == d2_b.pk
 
 
-def test_effective_falls_back_to_own_when_ha_has_no_d2(dhcp_server_factory, ha_relationship, d2_a):
+def test_a_member_does_not_fall_back_to_its_own_daemon(dhcp_server_factory, ha_relationship, d2_a):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
     server.save()
     assert ha_relationship.d2_daemon_id is None
-    assert _eff_pk(server) == d2_a.pk
+    assert _eff_pk(server) is None
 
 
 def test_effective_toggles_when_server_added_to_ha(dhcp_server, ha_relationship, d2_a, d2_b):
@@ -104,8 +101,6 @@ def test_effective_reverts_when_server_removed_from_ha(dhcp_server, ha_relations
 def test_dhcpserver_to_kea_dict_uses_ha_d2_block(dhcp_server_factory, ha_relationship, d2_a, d2_b):
     server = dhcp_server_factory(ha_relationship=ha_relationship, ha_role="primary")
     server.d2_daemon = d2_a
-    server.ddns_sender_ip = "192.0.2.10"
-    server.ddns_sender_port = 5555
     server.save()
     ha_relationship.d2_daemon = d2_b
     ha_relationship.ddns_enable_updates = False
@@ -120,9 +115,9 @@ def test_dhcpserver_to_kea_dict_uses_ha_d2_block(dhcp_server_factory, ha_relatio
     assert block["server-ip"] == str(d2_b.ip_address.address.ip)
     assert block["server-port"] == d2_b.port
     assert block["enable-updates"] is False
-    # Sender stays per-server — never overridden by HA
-    assert block["sender-ip"] == "192.0.2.10"
-    assert block["sender-port"] == 5555
+    # Kea picks the source address itself
+    assert "sender-ip" not in block
+    assert "sender-port" not in block
 
 
 def test_effective_ddns_policy_returns_ha_when_set(dhcp_server_factory, ha_relationship):
@@ -139,7 +134,7 @@ def test_effective_ddns_policy_returns_ha_when_set(dhcp_server_factory, ha_relat
     assert server.effective_ddns_policy.pk == ha_pol.pk
 
 
-def test_effective_ddns_policy_falls_back_to_own(dhcp_server_factory, ha_relationship):
+def test_a_member_does_not_fall_back_to_its_own_policy(dhcp_server_factory, ha_relationship):
     from netbox_dhcp_kea_plugin.models import DDNSPolicy
 
     own = DDNSPolicy.objects.create(name="own2", ddns_qualifying_suffix="own.example.com")
@@ -147,7 +142,7 @@ def test_effective_ddns_policy_falls_back_to_own(dhcp_server_factory, ha_relatio
     server.ddns_policy = own
     server.save()
     assert ha_relationship.ddns_policy_id is None
-    assert server.effective_ddns_policy.pk == own.pk
+    assert server.effective_ddns_policy is None
 
 
 def test_dhcpserver_to_kea_dict_uses_ha_ddns_policy(dhcp_server_factory, ha_relationship):
@@ -181,6 +176,6 @@ def test_the_ddns_panel_shows_the_relationships_enable_updates(dhcp_server_facto
 
     html = DHCPServerDDNSPanel._attrs["effective_ddns_enable_updates"].render(server, {})
 
-    assert "inherited from HA relationship" in html
+    assert "from HA relationship" in html
     assert "mdi-close-thick" in html
     assert "mdi-check-bold" not in html

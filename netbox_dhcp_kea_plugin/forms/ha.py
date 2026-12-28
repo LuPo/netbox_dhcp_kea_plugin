@@ -28,6 +28,8 @@ from .common import (
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
+    keep_stored_when_missing,
+    redraw_on_change,
 )
 
 
@@ -56,16 +58,15 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
         required=False,
         label="D2 daemon",
         help_text=(
-            "Shared Kea D2 daemon for all member servers. When set, each member's standalone D2 daemon is ignored."
+            "Kea D2 daemon of all member servers. Blank, the members send no DDNS updates: a member's own "
+            "D2 daemon is not used."
         ),
     )
     ddns_policy = DynamicModelChoiceField(
         queryset=DDNSPolicy.objects.all(),
         required=False,
         label="DDNS policy",
-        help_text=(
-            "Shared DDNS policy for all member servers. When set, each member's standalone DDNS policy is ignored."
-        ),
+        help_text=("DDNS policy of all member servers. A member's own DDNS policy is not used."),
     )
 
     fieldsets = ShownFieldSets(
@@ -85,6 +86,7 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
         ),
         FieldSet(
             "ha_proxy_enabled",
+            "proxy_path_port",
             name="Reverse Proxy",
         ),
         FieldSet(
@@ -119,6 +121,7 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth_user",
             "ha_basic_auth_password",
             "ha_basic_auth_password_backend",
@@ -147,6 +150,12 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
             self.fields.pop("ha_basic_auth_password", None)
         else:
             self.fields.pop("ha_basic_auth_password_ref", None)
+        # The shared port is the reverse proxy's, so it is offered while the proxy is on
+        redraw_on_change(self, "ha_proxy_enabled", request_values=kwargs.get("initial") or {})
+        if self["ha_proxy_enabled"].value():
+            keep_stored_when_missing(self, "proxy_path_port")
+        else:
+            del self.fields["proxy_path_port"]
 
     def clean(self):
         super().clean()
@@ -206,6 +215,7 @@ class DHCPHARelationshipImportForm(ImportModelDefaultsMixin, NetBoxModelImportFo
             "http_listener_threads",
             "http_client_threads",
             "ha_proxy_enabled",
+            "proxy_path_port",
             "ha_basic_auth_user",
             "ha_basic_auth_password",
             "ha_basic_auth_password_backend",

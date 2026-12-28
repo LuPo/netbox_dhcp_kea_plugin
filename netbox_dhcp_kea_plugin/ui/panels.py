@@ -10,6 +10,7 @@ from netbox_dhcp_kea_plugin.models.reservation_profiles import PICKERS
 from netbox_dhcp_kea_plugin.ui.attrs import (
     DefaultedAttr,
     DefaultedChoiceAttr,
+    FromPrimaryAttr,
     InheritedBooleanAttr,
     InheritedFromHAAttr,
     JSONAttr,
@@ -631,6 +632,8 @@ class HATimingPanel(AttributesPanel):
 
 class HAProxyPanel(AttributesPanel):
     title = _("Reverse Proxy")
+    # The shared port only matters once the proxy is on.
+    hide_when = {"proxy_path_port": lambda relationship: not relationship.ha_proxy_enabled}
 
     ha_proxy_enabled = attrs.BooleanAttr(
         "ha_proxy_enabled",
@@ -639,6 +642,16 @@ class HAProxyPanel(AttributesPanel):
             _(
                 "All or nothing for the relationship: every member routes HA traffic through its own local "
                 "proxy, and KEA speaks plain HTTP over loopback in both directions."
+            ),
+        ),
+    )
+    proxy_path_port = attrs.NumericAttr(
+        "proxy_path_port",
+        label=hinted(
+            _("Shared Proxy Port"),
+            _(
+                "Each member's proxy serves the control socket and the Stork exporter on this port, each "
+                "under its path. Blank publishes each on its own port."
             ),
         ),
     )
@@ -712,8 +725,29 @@ class ContextAlertsPanel(panels.Panel):
         return bool(context["alerts"])
 
 
-def _ha_owns_ddns(server):
-    return bool(server.ha_relationship_id and server.ha_relationship.d2_daemon_id)
+def _in_ha(server):
+    return bool(server.ha_relationship_id)
+
+
+class FromPrimaryPanel(AttributesPanel):
+    """Settings the primary sets for every member of an HA relationship (PRIMARY_SETTINGS).
+
+    Shows the values in effect, and on another member's page whose they are.
+    """
+
+    accessor = "object.settings_source"
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        server, source = context.get("object"), ctx["object"]
+        if server is not None and source is not None and source.pk != server.pk:
+            ctx["title"] = format_html(
+                '{} <small class="ms-2 fw-normal text-secondary">from primary <a href="{}">{}</a></small>',
+                self.title,
+                source.get_absolute_url(),
+                source,
+            )
+        return ctx
 
 
 class DHCPServerPanel(AttributesPanel):
@@ -782,10 +816,10 @@ class DHCPServerProxyPanel(AttributesPanel):
     # The egress port only matters once the proxy is on.
     hide_when = {
         "ha_egress_base_port": lambda server: not server.ha_proxy_enabled,
-        "stork_proxy_enabled": lambda server: not stork_enabled(),
-        "proxy_path_port": lambda server: not (server.ctrl_socket_proxied or server.stork_proxy_enabled),
-        "ctrl_socket_proxy_path": lambda server: not (server.proxy_path_port and server.ctrl_socket_proxied),
-        "stork_proxy_path": lambda server: not (server.proxy_path_port and server.stork_proxy_enabled),
+        "exporter_proxied": lambda server: not (stork_enabled() and server.stork_agent_group_id),
+        "shared_proxy_port": lambda server: not server.proxy_routes,
+        "ctrl_socket_proxy_path": lambda server: not (server.shared_proxy_port and server.ctrl_socket_proxied),
+        "exporter_proxy_path": lambda server: not (server.shared_proxy_port and server.exporter_proxied),
     }
 
     title = hinted(
@@ -807,22 +841,28 @@ class DHCPServerProxyPanel(AttributesPanel):
     )
     ha_egress_base_port = attrs.NumericAttr("ha_egress_base_port", label=_("HA Egress Base Port"))
     ctrl_socket_proxy_enabled = attrs.BooleanAttr("ctrl_socket_proxy_enabled", label=_("Control Socket Proxy"))
-    stork_proxy_enabled = attrs.BooleanAttr(
-        "stork_proxy_enabled",
+    exporter_proxied = attrs.BooleanAttr(
+        "exporter_proxied",
         label=hinted(
             _("Stork Exporter Proxy"),
             _(
-                "The Prometheus exporter binds 127.0.0.1 instead of the agent group's address, leaving the "
-                "public address on that port free for the proxy."
+                "Set on the Stork agent group, for all its servers, and in effect on a host with the HA "
+                "reverse proxy. The Prometheus exporter then binds 127.0.0.1 instead of the group's address, "
+                "leaving the public address on that port free for the proxy."
             ),
         ),
     )
-    proxy_path_port = attrs.NumericAttr("proxy_path_port", label=_("Shared Proxy Port"))
+    shared_proxy_port = attrs.NumericAttr(
+        "shared_proxy_port", label=hinted(_("Shared Proxy Port"), _("Set on the HA relationship."))
+    )
     ctrl_socket_proxy_path = attrs.TextAttr("ctrl_socket_proxy_path", label=_("Control Socket Path"))
-    stork_proxy_path = attrs.TextAttr("stork_proxy_path", label=_("Stork Exporter Path"))
+    exporter_proxy_path = attrs.TextAttr(
+        "stork_agent_group.prometheus_exporter_proxy_path",
+        label=hinted(_("Stork Exporter Path"), _("Set on the Stork agent group.")),
+    )
 
 
-class DHCPServerReservationDefaultsPanel(AttributesPanel):
+class DHCPServerReservationDefaultsPanel(FromPrimaryPanel):
     title = _("Reservation Mode Defaults")
 
     reservations_global = attrs.BooleanAttr("reservations_global")
@@ -842,7 +882,7 @@ class DHCPServerBootPanel(AttributesPanel):
     boot_file_name = attrs.TextAttr("boot_file_name")
 
 
-class DHCPServerLeasePanel(AttributesPanel):
+class DHCPServerLeasePanel(FromPrimaryPanel):
     title = _("Lease Handling")
 
     valid_lifetime = SecondsAttr("valid_lifetime")
@@ -881,16 +921,16 @@ class DHCPServerLeasePanel(AttributesPanel):
 class DHCPServerDDNSPanel(AttributesPanel):
     title = _("DDNS")
 
-    effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_ha_owns_ddns, label=_("D2 Daemon"))
+    # The relationship's for a member, the primary's for the last two: each row says so
+    effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_in_ha, label=_("D2 Daemon"))
     effective_ddns_enable_updates = InheritedFromHAAttr(
-        "effective_ddns_enable_updates", inherited=_ha_owns_ddns, is_boolean=True, label=_("Updates Enabled")
+        "effective_ddns_enable_updates", inherited=_in_ha, is_boolean=True, label=_("Updates Enabled")
     )
-    effective_ddns_policy = InheritedFromHAAttr(
-        "effective_ddns_policy",
-        inherited=lambda server: bool(server.ha_relationship_id and server.ha_relationship.ddns_policy_id),
-        label=_("DDNS Policy"),
+    effective_ddns_policy = InheritedFromHAAttr("effective_ddns_policy", inherited=_in_ha, label=_("DDNS Policy"))
+    ddns_max_queue_size = FromPrimaryAttr(
+        DefaultedAttr("ddns_max_queue_size", default_label=_("1024 (KEA default)")), label=_("Max Queue Size")
     )
-    sender = attrs.TemplatedAttr("pk", template_name="netbox_dhcp_kea_plugin/attrs/ddns_sender.html")
+    ddns_user_context = FromPrimaryAttr(JSONAttr("ddns_user_context"), label=_("User Context"))
 
 
 def secret_files_panel():
@@ -1162,7 +1202,20 @@ class StorkAgentGRPCPanel(AttributesPanel):
 
 class StorkPrometheusPanel(AttributesPanel):
     title = _("Prometheus Exporter")
+    # The path only matters once the exporter is behind the proxy.
+    hide_when = {"prometheus_exporter_proxy_path": lambda group: not group.prometheus_exporter_proxy_enabled}
 
     prometheus_exporter_address = attrs.TextAttr("prometheus_exporter_address", label=_("Listen Address"))
     prometheus_exporter_port = attrs.NumericAttr("prometheus_exporter_port", label=_("Port"))
     prometheus_per_subnet_stats = attrs.BooleanAttr("prometheus_per_subnet_stats", label=_("Per-Subnet Stats"))
+    prometheus_exporter_proxy_enabled = attrs.BooleanAttr(
+        "prometheus_exporter_proxy_enabled",
+        label=hinted(
+            _("Exporter Reverse Proxy"),
+            _(
+                "In effect on the hosts that have the reverse proxy: the members of an HA relationship with "
+                "the HA reverse proxy on. Elsewhere the exporter keeps the listen address."
+            ),
+        ),
+    )
+    prometheus_exporter_proxy_path = attrs.TextAttr("prometheus_exporter_proxy_path", label=_("Exporter Path"))

@@ -750,7 +750,13 @@ def demo_settings(settings, plugin_settings=None, **counts):
     demo_data.update(counts)
     return {
         **settings.PLUGINS_CONFIG,
-        "netbox_dhcp_kea_plugin": {"demo_data": demo_data, **(plugin_settings or {})},
+        "netbox_dhcp_kea_plugin": {
+            # NetBox fills in the plugin's defaults when it starts, and this replaces them all.
+            # Validating an HA relationship needs this one.
+            "default_kea_version": settings.PLUGINS_CONFIG["netbox_dhcp_kea_plugin"]["default_kea_version"],
+            "demo_data": demo_data,
+            **(plugin_settings or {}),
+        },
     }
 
 
@@ -1096,10 +1102,12 @@ class TestGenerateKeaDemoDataFeatures:
         assert group.stork_server == StorkServer.objects.get(name="demo-stork")
         policy = DDNSPolicy.objects.get(name="Demo DDNS policy")
         d2_daemon = D2Daemon.objects.get(name="demo-d2")
+        # The members of the pair take the daemon from their relationship
+        assert DHCPHARelationship.objects.get().d2_daemon == d2_daemon
         for server in DHCPServer.objects.all():
             assert server.stork_agent_group == group
-            assert server.d2_daemon == d2_daemon
-            assert server.ddns_enable_updates
+            assert server.effective_d2_daemon == d2_daemon
+            assert server.effective_ddns_enable_updates
         domain = DDNSDomain.objects.get()
         assert domain.ha_relationship == DHCPHARelationship.objects.get()
         assert domain.tsig_key == TSIGKey.objects.get(name="demo-ddns-key.")

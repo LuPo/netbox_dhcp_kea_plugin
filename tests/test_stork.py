@@ -1724,97 +1724,94 @@ class TestStorkExporterBehindReverseProxy:
     """The exporter cannot keep 0.0.0.0 when Envoy wants the same port.
 
     Both bind the public address, so with the proxy in front the exporter has
-    to move to loopback and let the proxy forward to it.
+    to move to loopback and let the proxy forward to it. The agent group turns
+    that on for all its servers, and it applies where a host has the reverse
+    proxy: as a member of an HA relationship that has it on.
     """
 
-    def test_the_exporter_binds_loopback_when_proxied(self, agent_group_both, dhcp_server_factory):
-        server = dhcp_server_factory(
-            name="kea-exporter-proxied",
-            ip_suffix=111,
-            stork_agent_group=agent_group_both,
-            stork_proxy_enabled=True,
-        )
+    EXPORTER_ADDRESS = "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS"
 
-        env = agent_group_both.to_env_content(server=server)
+    @pytest.fixture
+    def proxied_group(self, agent_group_both):
+        agent_group_both.prometheus_exporter_proxy_enabled = True
+        agent_group_both.save()
+        return agent_group_both
 
-        assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS=127.0.0.1" in env
-        assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS=0.0.0.0" not in env
+    @pytest.fixture
+    def member(self, dhcp_server_factory):
+        """A function adding a server to a new HA relationship, with the reverse proxy on or off."""
+        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+
+        def add(group, suffix, proxy=True):
+            relationship = DHCPHARelationship.objects.create(
+                name=f"exporter-cluster-{suffix}", mode="hot-standby", ha_proxy_enabled=proxy
+            )
+            return dhcp_server_factory(
+                name=f"kea-exporter-{suffix}",
+                ip_suffix=suffix,
+                ha_relationship=relationship,
+                ha_role="primary",
+                ha_address=f"10.30.0.{suffix}",
+                stork_agent_group=group,
+            )
+
+        return add
+
+    def test_the_exporter_binds_loopback_on_a_host_with_the_proxy(self, proxied_group, member):
+        env = proxied_group.to_env_content(server=member(proxied_group, 111))
+
+        assert f"{self.EXPORTER_ADDRESS}=127.0.0.1" in env
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" not in env
         # The port is unchanged; only the bind address moves.
         assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_PORT=9547" in env
 
-    def test_the_group_address_is_kept_when_not_proxied(self, agent_group_both, dhcp_server_factory):
-        server = dhcp_server_factory(name="kea-exporter-plain", ip_suffix=112, stork_agent_group=agent_group_both)
+    def test_the_group_address_is_kept_on_a_host_without_the_proxy(self, proxied_group, dhcp_server_factory):
+        server = dhcp_server_factory(name="kea-exporter-plain", ip_suffix=112, stork_agent_group=proxied_group)
 
-        env = agent_group_both.to_env_content(server=server)
+        env = proxied_group.to_env_content(server=server)
 
-        assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS=0.0.0.0" in env
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" in env
 
-    def test_without_a_server_the_group_address_is_used(self, agent_group_both):
-        """The group renders standalone too, and then has no flag to consult."""
-        env = agent_group_both.to_env_content()
+    def test_the_group_address_is_kept_while_the_relationship_has_the_proxy_off(self, proxied_group, member):
+        env = proxied_group.to_env_content(server=member(proxied_group, 113, proxy=False))
 
-        assert "STORK_AGENT_PROMETHEUS_KEA_EXPORTER_ADDRESS=0.0.0.0" in env
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" in env
 
-    def test_the_proxy_plan_publishes_the_exporter_port(self, agent_group_both, dhcp_server_factory):
+    def test_the_group_address_is_kept_while_the_group_has_the_switch_off(self, agent_group_both, member):
+        env = agent_group_both.to_env_content(server=member(agent_group_both, 114))
+
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" in env
+
+    def test_one_group_serves_a_host_with_the_proxy_and_one_without(self, proxied_group, member, dhcp_server_factory):
+        proxied = member(proxied_group, 115)
+        plain = dhcp_server_factory(name="kea-exporter-mixed", ip_suffix=116, stork_agent_group=proxied_group)
+
+        assert f"{self.EXPORTER_ADDRESS}=127.0.0.1" in proxied_group.to_env_content(server=proxied)
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" in proxied_group.to_env_content(server=plain)
+
+    def test_without_a_server_the_group_address_is_used(self, proxied_group):
+        """The group renders standalone too, and then has no host to ask about a proxy."""
+        env = proxied_group.to_env_content()
+
+        assert f"{self.EXPORTER_ADDRESS}=0.0.0.0" in env
+
+    def test_the_proxy_plan_publishes_the_exporter_port(self, proxied_group, member):
         """Envoy has to know which port to bind publicly and forward."""
-        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
+        assert member(proxied_group, 117).ha_proxy["exporter_port"] == 9547
 
-        relationship = DHCPHARelationship.objects.create(
-            name="exporter-proxy-cluster", mode="hot-standby", ha_proxy_enabled=True
-        )
-        server = dhcp_server_factory(
-            name="kea-exporter-plan",
-            ip_suffix=113,
-            ha_relationship=relationship,
-            ha_role="primary",
-            ha_address="10.30.0.1",
-            stork_agent_group=agent_group_both,
-            stork_proxy_enabled=True,
-        )
+    def test_the_plan_omits_the_port_when_not_proxied(self, agent_group_both, member):
+        assert member(agent_group_both, 118).ha_proxy["exporter_port"] is None
 
-        assert server.ha_proxy["exporter_port"] == 9547
-
-    def test_the_plan_omits_the_port_when_not_proxied(self, agent_group_both, dhcp_server_factory):
-        from netbox_dhcp_kea_plugin.models import DHCPHARelationship
-
-        relationship = DHCPHARelationship.objects.create(
-            name="exporter-plain-cluster", mode="hot-standby", ha_proxy_enabled=True
-        )
-        server = dhcp_server_factory(
-            name="kea-exporter-noplan",
-            ip_suffix=114,
-            ha_relationship=relationship,
-            ha_role="primary",
-            ha_address="10.30.0.2",
-            stork_agent_group=agent_group_both,
-        )
-
-        assert server.ha_proxy["exporter_port"] is None
-
-    def test_the_flag_needs_an_exporting_agent_group(self, dhcp_server_factory):
-        from django.core.exceptions import ValidationError
-
-        server = dhcp_server_factory(name="kea-exporter-nogroup", ip_suffix=115)
-        server.stork_proxy_enabled = True
-
-        with pytest.raises(ValidationError) as exc:
-            server.clean()
-
-        assert "stork_proxy_enabled" in exc.value.message_dict
-
-    def test_the_flag_is_refused_for_a_stork_only_group(self, agent_group_stork_only, dhcp_server_factory):
+    def test_the_switch_is_refused_for_a_stork_only_group(self, agent_group_stork_only):
         """Nothing to proxy when the group runs no exporter."""
         from django.core.exceptions import ValidationError
 
-        server = dhcp_server_factory(
-            name="kea-exporter-storkonly", ip_suffix=116, stork_agent_group=agent_group_stork_only
-        )
-        server.stork_proxy_enabled = True
+        agent_group_stork_only.prometheus_exporter_proxy_enabled = True
 
         with pytest.raises(ValidationError) as exc:
-            server.clean()
+            agent_group_stork_only.full_clean()
 
-        assert "stork_proxy_enabled" in exc.value.message_dict
+        assert "prometheus_exporter_proxy_enabled" in exc.value.message_dict
 
 
 @pytest.mark.django_db

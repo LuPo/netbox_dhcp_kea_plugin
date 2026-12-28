@@ -316,6 +316,39 @@ class StoredSecretFormMixin:
         return self.cleaned_data
 
 
+def redraw_on_change(form, *switches, request_values):
+    """Have each of `switches` draw `form` again when it changes, so that fields can come and go with it.
+
+    `request_values` is what the view gave the form as ``initial``: on a redraw, all that is in the form.
+    """
+    for name in switches:
+        form.fields[name].widget.attrs.update(
+            {
+                "hx-get": ".",
+                "hx-include": "#form_fields",
+                "hx-target": "#form_fields",
+            }
+        )
+    # Drawing the form again passes every value in it, the name too. NetBox draws a hidden empty
+    # field before each box, so a ticked switch arrives as ["", "on"] and an unticked one as "".
+    # A request that leaves the switch out counts as unticked too, not as the stored value.
+    if "name" in request_values:
+        for name in switches:
+            form.initial[name] = bool(request_values.get(name))
+
+
+def keep_stored_when_missing(form, name):
+    """Give a submitted `form` the stored value of a field its data lacks.
+
+    A form saved right after a switch was ticked has the switch, but not the field the
+    switch adds, which was not drawn yet.
+    """
+    if form.is_bound and form.add_prefix(name) not in form.data:
+        stored = getattr(form.instance, name)
+        form.data = form.data.copy()
+        form.data[form.add_prefix(name)] = "" if stored is None else stored
+
+
 def _shown(form, fieldsets):
     """`fieldsets` without the rows, and then the groups, that have no field in `form`."""
     shown = []

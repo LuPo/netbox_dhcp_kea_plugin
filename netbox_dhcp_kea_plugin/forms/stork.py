@@ -21,7 +21,7 @@ from ..models import (
     normalize_fqdn,
 )
 from ..models.common import BINDABLE_RECORD_TYPES, bindable_records
-from .common import ImportModelDefaultsMixin, ShownFieldSets
+from .common import ImportModelDefaultsMixin, ShownFieldSets, keep_stored_when_missing, redraw_on_change
 
 # --- StorkServer Forms ---
 
@@ -206,6 +206,8 @@ class StorkAgentGroupForm(NetBoxModelForm):
         FieldSet(
             InlineFields("prometheus_exporter_address", "prometheus_exporter_port", label="Address / Port"),
             "prometheus_per_subnet_stats",
+            "prometheus_exporter_proxy_enabled",
+            "prometheus_exporter_proxy_path",
             name="Prometheus Exporter",
         ),
         FieldSet(
@@ -225,10 +227,21 @@ class StorkAgentGroupForm(NetBoxModelForm):
             "prometheus_exporter_address",
             "prometheus_exporter_port",
             "prometheus_per_subnet_stats",
+            "prometheus_exporter_proxy_enabled",
+            "prometheus_exporter_proxy_path",
             "skip_tls_cert_verification",
             "log_level",
             "tags",
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The path is the proxied exporter's, so it is offered while the exporter's proxy is on
+        redraw_on_change(self, "prometheus_exporter_proxy_enabled", request_values=kwargs.get("initial") or {})
+        if self["prometheus_exporter_proxy_enabled"].value():
+            keep_stored_when_missing(self, "prometheus_exporter_proxy_path")
+        else:
+            del self.fields["prometheus_exporter_proxy_path"]
 
 
 class StorkAgentGroupFilterForm(NetBoxModelFilterSetForm):
@@ -260,6 +273,8 @@ class StorkAgentGroupImportForm(ImportModelDefaultsMixin, NetBoxModelImportForm)
             "prometheus_exporter_address",
             "prometheus_exporter_port",
             "prometheus_per_subnet_stats",
+            "prometheus_exporter_proxy_enabled",
+            "prometheus_exporter_proxy_path",
             "skip_tls_cert_verification",
             "log_level",
         )

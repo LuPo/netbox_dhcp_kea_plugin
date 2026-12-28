@@ -1,6 +1,7 @@
 """High availability relationships between DHCP servers."""
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, router, transaction
 from django.urls import reverse
 from netbox.models import NetBoxModel
@@ -10,6 +11,7 @@ from .ddns import TSIGKey
 from .leases import adaptive_lease_supported
 from .servers import (
     HA_TLS_UNSUPPORTED,
+    PRIMARY_SETTINGS,
     DHCPServer,
     default_kea_version,
     kea_version_tuple,
@@ -55,8 +57,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         validators=[kea_version_validator],
         verbose_name="Kea version",
         help_text=(
-            "Release train (3.0) or full version (3.2.1) every member runs. Blank uses the plugin's default. "
-            "Upgrade a pair here, in one edit."
+            "Release train (3.0) or full version (3.2.1) the members run. Blank uses the plugin's default. "
+            "A member with a version of its own runs that one, as it may during an upgrade."
         ),
     )
 
@@ -119,6 +121,17 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         ),
     )
 
+    proxy_path_port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(65535)],
+        verbose_name="Shared proxy port",
+        help_text=(
+            "Public port on which each member's reverse proxy serves the control socket and the Stork "
+            "exporter, each under a path (e.g. 443). Leave blank to publish each on its own port."
+        ),
+    )
+
     ha_basic_auth_user = models.CharField(
         max_length=100,
         blank=True,
@@ -166,8 +179,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         blank=True,
         related_name="ha_relationships",
         help_text=(
-            "D2 daemon shared by all peers in this HA relationship. "
-            "When set, overrides each member server's standalone d2_daemon."
+            "D2 daemon of every member of this HA relationship. A server's own is not used while it is a member."
         ),
     )
     ddns_enable_updates = models.BooleanField(
@@ -181,8 +193,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         blank=True,
         related_name="ha_relationships",
         help_text=(
-            "DDNS policy shared by all peers in this HA relationship. "
-            "When set, overrides each member server's standalone ddns_policy."
+            "DDNS policy of every member of this HA relationship. A server's own is not used while it is a member."
         ),
     )
 
@@ -221,8 +232,23 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
 
     @property
     def effective_kea_version(self):
-        """The Kea version every member runs: this relationship's, or the plugin's default when blank."""
+        """The Kea version of the members that set none: this relationship's, or the plugin's default when blank."""
         return self.kea_version or default_kea_version()
+
+    def _version_followers(self):
+        """The members that run this relationship's Kea version, having none of their own."""
+        return [server for server in self.servers.order_by("name") if not server.kea_version]
+
+    def kea_version_note(self):
+        """Which Kea version each member runs, while they differ as during an upgrade; empty otherwise."""
+        versions = []
+        for server in self.servers.order_by("name"):
+            server.ha_relationship = self
+            versions.append((server.name, server.effective_kea_version))
+        if len({version for _name, version in versions}) < 2:
+            return ""
+        listed = ", ".join(f"{name} {version}" for name, version in versions)
+        return f"Members run different Kea versions: {listed}. Each gets a configuration for the version it runs."
 
     def clean(self):
         """Validate the HA basic-auth pair.
@@ -259,11 +285,11 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
                 "Clear the stored password when the password comes from OpenBao, so NetBox no longer holds it."
             )
 
-        # A member checks this when it is saved; a version raised here checks them all.
+        # A member checks this when it is saved; a version raised here checks the members that follow it.
         if self.pk and not errors.get("kea_version") and kea_version_tuple(self.effective_kea_version) >= (3, 2):
             unauthenticated = sorted(
                 server.name
-                for server in self.servers.all()
+                for server in self._version_followers()
                 if server.ctrl_socket_http_enabled and not server.ctrl_socket_auth_user
             )
             if unauthenticated:
@@ -285,17 +311,27 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             if problems:
                 errors["ha_proxy_enabled"] = problems
 
+        # The members check the shared port when they are saved; set or changed here, it checks them all.
+        if self.pk and self.ha_proxy_enabled and self.proxy_path_port:
+            problems = self._shared_port_problems()
+            if problems:
+                errors["proxy_path_port"] = problems
+
         if errors:
             raise ValidationError(errors)
 
     def _adaptive_lease_version_problem(self):
-        """A member checks its thresholds against the version when it is saved; a version changed here checks them all."""
+        """A member checks its thresholds against its version when it is saved; a version changed here
+        checks the members that follow it."""
         if adaptive_lease_supported(self.effective_kea_version):
             return None
+        followers = self._version_followers()
         users = set()
-        for server in self.servers.all():
-            if server.adaptive_lease_time_threshold is not None:
-                users.add(f"server {server.name}")
+        for server in followers:
+            # The threshold in effect, which is the primary's
+            source = server.settings_source
+            if source.adaptive_lease_time_threshold is not None:
+                users.add(f"server {source.name}")
             for subnet in server.get_effective_subnet_items():
                 if subnet.adaptive_lease_time_threshold is not None:
                     users.add(f"subnet {subnet}")
@@ -303,7 +339,8 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             return None
         return (
             f"Kea {self.effective_kea_version} refuses adaptive lease times, which {', '.join(sorted(users))} "
-            "set. Adaptive lease times need Kea 3.1.1 or later; clear the threshold first."
+            f"set, and {', '.join(server.name for server in followers)} would run it. Adaptive lease times "
+            "need Kea 3.1.1 or later; clear the threshold first."
         )
 
     def _proxy_was_enabled(self):
@@ -316,6 +353,15 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
             for server in self.servers.order_by("name")
             for reason in server.proxy_problems().values()
         ]
+
+    def _shared_port_problems(self):
+        """What stands in the way of the shared proxy port on each member, as '<server>: <reason>'."""
+        problems = []
+        for server in self.servers.select_related("stork_agent_group").order_by("name"):
+            # With the relationship as it is being saved, not as it is stored
+            server.ha_relationship = self
+            problems.extend(f"{server.name}: {reason}" for reason in server.proxy_route_problems().values())
+        return problems
 
     def configuration_errors(self):
         """Why this relationship cannot produce a working HA configuration.
@@ -473,6 +519,9 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         Returns:
             DHCPServer: The primary server, or None if not found.
         """
+        # A list of servers asks this for each of them: no query where the members are loaded already
+        if "servers" in getattr(self, "_prefetched_objects_cache", {}):
+            return next((server for server in self.servers.all() if server.ha_role == "primary"), None)
         return self.servers.filter(ha_role="primary").first()
 
     def get_synced_subnet_count(self):
@@ -570,6 +619,11 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         up its role while it holds anything, and nothing can be assigned to a
         non-primary member.
 
+        The new primary also takes over what the primary sets for every member
+        (PRIMARY_SETTINGS: lease handling, reservation modes, the DDNS queue size and
+        user context), so the configurations stay as they were. The former primary keeps
+        its values stored.
+
         Args:
             new_primary: The member DHCPServer that becomes the primary.
 
@@ -611,6 +665,9 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
 
             # The new primary first, so the relationship is never without one in between.
             # The former primary holds nothing by now, which lets both changes through.
+            # With the role it becomes the one that sets these for every member.
+            for name in PRIMARY_SETTINGS:
+                setattr(promoted, name, getattr(former_primary, name))
             promoted.ha_role = "primary"
             promoted.full_clean()
             promoted.save()

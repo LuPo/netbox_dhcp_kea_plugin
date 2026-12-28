@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.ui import layout
 from netbox.ui.actions import AddObject
-from netbox.ui.panels import ContextTablePanel
+from netbox.ui.panels import ContextTablePanel, PluginContentPanel
 from netbox.views import generic
 from utilities.views import register_model_view
 
@@ -24,33 +24,40 @@ from ..ui.attrs import hinted
 class DHCPHARelationshipView(generic.ObjectView):
     queryset = models.DHCPHARelationship.objects.prefetch_related("servers")
     template_name = "generic/object.html"
-    layout = layout.SimpleLayout(
-        left_panels=[
-            ui_panels.HARelationshipPanel(),
-            ui_panels.HATimingPanel(),
-            ui_panels.HAProxyPanel(),
-            ui_panels.HAAuthenticationPanel(),
-        ],
-        right_panels=[
-            ui_panels.HAMultiThreadingPanel(),
-            ui_panels.ConditionalPanel(ui_panels.HADDNSPanel(), ui_panels.ddns_enabled),
-            ContextTablePanel(
-                "servers_table",
-                title=hinted(
-                    _("HA Servers"),
-                    _("To add an existing server, edit the server and set its HA Relationship field."),
-                ),
-                actions=[
-                    ui_panels.ChangePrimaryAction(),
-                    AddObject(
-                        "netbox_dhcp_kea_plugin.DHCPServer",
-                        url_params={"ha_relationship": lambda ctx: ctx["object"].pk},
-                    ),
-                ],
+    layout = layout.Layout(
+        # Notes span both columns, as on a server's page
+        layout.Row(layout.Column(ui_panels.ContextAlertsPanel("kea_version_notes", level="info"))),
+        layout.Row(
+            layout.Column(
+                ui_panels.HARelationshipPanel(),
+                ui_panels.HATimingPanel(),
+                ui_panels.HAProxyPanel(),
+                ui_panels.HAAuthenticationPanel(),
+                PluginContentPanel("left_page"),
             ),
-            CustomFieldsPanel(),
-            TagsPanel(),
-        ],
+            layout.Column(
+                ui_panels.HAMultiThreadingPanel(),
+                ui_panels.ConditionalPanel(ui_panels.HADDNSPanel(), ui_panels.ddns_enabled),
+                ContextTablePanel(
+                    "servers_table",
+                    title=hinted(
+                        _("HA Servers"),
+                        _("To add an existing server, edit the server and set its HA Relationship field."),
+                    ),
+                    actions=[
+                        ui_panels.ChangePrimaryAction(),
+                        AddObject(
+                            "netbox_dhcp_kea_plugin.DHCPServer",
+                            url_params={"ha_relationship": lambda ctx: ctx["object"].pk},
+                        ),
+                    ],
+                ),
+                CustomFieldsPanel(),
+                TagsPanel(),
+                PluginContentPanel("right_page"),
+            ),
+        ),
+        layout.Row(layout.Column(PluginContentPanel("full_width_page"))),
     )
 
     def get_extra_context(self, request, instance):
@@ -60,6 +67,8 @@ class DHCPHARelationshipView(generic.ObjectView):
             "servers_table": servers_table,
             # Why the badge says Invalid; empty when the configuration is fine.
             "configuration_errors": instance.configuration_errors(),
+            # During an upgrade the members run different Kea versions for a while
+            "kea_version_notes": [note] if (note := instance.kea_version_note()) else [],
         }
 
 
@@ -77,6 +86,8 @@ class DHCPHARelationshipListView(ImportReadyExportMixin, generic.ObjectListView)
 class DHCPHARelationshipEditView(generic.ObjectEditView):
     queryset = models.DHCPHARelationship.objects.all()
     form = forms.DHCPHARelationshipForm
+    # Its switches draw the form again
+    template_name = "netbox_dhcp_kea_plugin/object_edit_redraw.html"
 
 
 @register_model_view(models.DHCPHARelationship, "change_primary", path="change-primary")
@@ -137,12 +148,14 @@ class DHCPHARelationshipChangePrimaryView(generic.ObjectEditView):
                 if moved["boot_fields"]:
                     text = _(
                         "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
-                        "{subnets} subnet(s), {classes} client class(es), {options} option data, and the boot fields."
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data, the boot fields, "
+                        "and its lease handling and reservation modes."
                     )
                 else:
                     text = _(
                         "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
-                        "{subnets} subnet(s), {classes} client class(es), {options} option data."
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data, "
+                        "and its lease handling and reservation modes."
                     )
                 messages.success(
                     request,

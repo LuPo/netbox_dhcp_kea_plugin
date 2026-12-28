@@ -313,55 +313,35 @@ class TestD2DaemonValidation:
 
 
 # ---------------------------------------------------------------------------
-# The DHCP server's sender endpoint
+# No sender endpoint: Kea picks the source address of its updates itself
 # ---------------------------------------------------------------------------
 
 
-class TestDDNSSender:
-    @pytest.fixture
-    def local_d2(self, db):
+class TestNoDDNSSender:
+    def test_no_sender_is_rendered(self, dhcp_server):
         from netbox_dhcp_kea_plugin.models import D2Daemon
 
-        return D2Daemon.objects.create(name="d2-local", listener_mode="local", port=53001)
+        dhcp_server.d2_daemon = D2Daemon.objects.create(name="d2-local", listener_mode="local", port=53001)
+        dhcp_server.save()
 
-    def test_a_non_address_is_rejected(self, dhcp_server):
-        dhcp_server.ddns_sender_ip = "not-an-ip"
+        block = dhcp_server.to_kea_dict()["Dhcp4"]["dhcp-ddns"]
 
-        with pytest.raises(ValidationError) as exc:
-            dhcp_server.full_clean()
+        assert block["server-port"] == 53001
+        assert not {"sender-ip", "sender-port"} & set(block)
 
-        assert "ddns_sender_ip" in exc.value.message_dict
+    def test_the_server_has_no_sender_fields(self):
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+        from netbox_dhcp_kea_plugin.models import DHCPServer
 
-    def test_a_family_mismatch_is_rejected(self, dhcp_server, local_d2):
-        dhcp_server.d2_daemon = local_d2
-        dhcp_server.ddns_sender_ip = "2001:db8::10"
+        sender = {"ddns_sender_ip", "ddns_sender_port"}
 
-        with pytest.raises(ValidationError) as exc:
-            dhcp_server.full_clean()
+        assert not sender & {field.name for field in DHCPServer._meta.get_fields()}
+        assert not sender & set(DHCPServerForm().fields)
 
-        assert "address family" in str(exc.value.message_dict["ddns_sender_ip"])
+    def test_the_api_has_no_sender_fields(self, dhcp_server, api_client):
+        url = reverse("plugins-api:netbox_dhcp_kea_plugin-api:dhcpserver-detail", args=[dhcp_server.pk])
 
-    def test_the_servers_own_endpoint_is_rejected(self, dhcp_server, local_d2):
-        dhcp_server.d2_daemon = local_d2
-        dhcp_server.ddns_sender_ip = "127.0.0.1"
-        dhcp_server.ddns_sender_port = local_d2.port
-
-        with pytest.raises(ValidationError) as exc:
-            dhcp_server.full_clean()
-
-        assert "ddns_sender_port" in exc.value.message_dict
-
-    def test_a_matching_family_on_another_port_is_accepted(self, dhcp_server, local_d2):
-        dhcp_server.d2_daemon = local_d2
-        dhcp_server.ddns_sender_ip = "127.0.0.1"
-        dhcp_server.ddns_sender_port = 53002
-
-        dhcp_server.full_clean()
-
-    def test_a_blank_sender_is_accepted(self, dhcp_server, local_d2):
-        dhcp_server.d2_daemon = local_d2
-
-        dhcp_server.full_clean()
+        assert not {"ddns_sender_ip", "ddns_sender_port"} & set(api_client.get(url).data)
 
 
 # ---------------------------------------------------------------------------

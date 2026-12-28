@@ -427,15 +427,14 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
     def servers_using(self):
         """DHCP servers whose effective D2 daemon is this one.
 
-        A server's HA relationship wins over its own field, so a server whose
-        relationship names another daemon is not counted here.
+        A member of an HA relationship takes the relationship's, so one that has
+        stored this daemon itself is not counted here.
         """
         if self.pk is None:
             return DHCPServer.objects.none()
         return (
             DHCPServer.objects.filter(
-                models.Q(ha_relationship__d2_daemon=self)
-                | models.Q(d2_daemon=self, ha_relationship__d2_daemon__isnull=True)
+                models.Q(ha_relationship__d2_daemon=self) | models.Q(d2_daemon=self, ha_relationship__isnull=True)
             )
             .select_related("ha_relationship")
             .order_by("name")
@@ -1031,6 +1030,18 @@ class DDNSPolicy(NetBoxModel):
                     "and refuses to load a configuration setting both.",
                 )
             )
+
+    def servers_using(self):
+        """DHCP servers whose DDNS policy in effect is this one.
+
+        A member of an HA relationship takes the relationship's, so one that has
+        stored this policy itself is not counted here.
+        """
+        if self.pk is None:
+            return DHCPServer.objects.none()
+        return DHCPServer.objects.filter(
+            models.Q(ha_relationship__ddns_policy=self) | models.Q(ddns_policy=self, ha_relationship__isnull=True)
+        ).order_by("name")
 
     def to_kea_overrides(self):
         """Return only the non-null/non-blank keys, kebab-cased for Kea.
