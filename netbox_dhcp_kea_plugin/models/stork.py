@@ -230,6 +230,9 @@ class StorkServer(NetBoxModel):
         lines.append(f"STORK_REST_PORT={self.rest_port}")
         lines.append("### the directory with static files served in the UI")
         lines.append("STORK_REST_STATIC_FILES_DIR=/usr/share/stork/www")
+        if self.base_path:
+            lines.append("### the base URL of the UI and the REST API, with a slash at both ends")
+            lines.append(f"STORK_REST_BASE_URL={self.base_path}/")
         lines.append("")
 
         # --- Metrics ---
@@ -276,11 +279,16 @@ class StorkServer(NetBoxModel):
         return self.endpoint_fqdn or normalize_fqdn(self.ip_address.dns_name)
 
     @property
+    def base_path(self):
+        """The base URL with a leading slash and no trailing one, or "" at the root."""
+        base = self.rest_base_url.strip("/")
+        return f"/{base}" if base else ""
+
+    @property
     def url(self):
         """Construct the full Stork server URL."""
         scheme = "https" if self.use_tls else "http"
-        base = self.rest_base_url.rstrip("/")
-        return f"{scheme}://{self.endpoint_host}:{self.rest_port}{base}"
+        return f"{scheme}://{self.endpoint_host}:{self.rest_port}{self.base_path}"
 
     def save(self, *args, **kwargs):
         # A bound record is the authority; otherwise normalise what was typed.
@@ -495,6 +503,16 @@ class StorkAgentGroup(NetBoxModel):
         lines.append("### the TCP port to listen on for incoming Stork server connections")
         lines.append(f"STORK_AGENT_PORT={self.agent_port}")
         lines.append("")
+
+        # --- Operating mode: each setting switches the other role off ---
+        if self.operating_mode == "prometheus-only":
+            lines.append("### listen for Prometheus requests only, not for commands from the Stork server")
+            lines.append("STORK_AGENT_LISTEN_PROMETHEUS_ONLY=true")
+            lines.append("")
+        elif self.operating_mode == "stork-only":
+            lines.append("### listen for commands from the Stork server only, not for Prometheus requests")
+            lines.append("STORK_AGENT_LISTEN_STORK_ONLY=true")
+            lines.append("")
 
         # --- Prometheus exporter settings ---
         if self.operating_mode in ("both", "prometheus-only"):

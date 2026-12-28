@@ -712,7 +712,7 @@ When Stork integration is enabled ([`enable_stork: True`](configuration.md#core-
 GET /api/plugins/netbox_dhcp_kea_plugin/stork-servers/{id}/config/
 ```
 
-Returns plain text (`text/plain`) with environment variables suitable for `/etc/stork/server.env` — database connection, REST API, and metrics settings.
+Returns plain text (`text/plain`) with environment variables suitable for `/etc/stork/server.env` — database connection, REST API, and metrics settings. A base URL other than `/` is written as `STORK_REST_BASE_URL`, with the slash at both ends that Stork asks for.
 
 ### Stork agent env file
 
@@ -724,7 +724,7 @@ GET /api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/
 GET /api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/?server={dhcp_server_id}
 ```
 
-Returns plain text for `/etc/stork/agent.env` — server connection, Prometheus exporter, and logging settings.
+Returns plain text for `/etc/stork/agent.env` — server connection, operating mode, Prometheus exporter, and logging settings. The *Prometheus Only* and *Stork Only* modes are written as `STORK_AGENT_LISTEN_PROMETHEUS_ONLY` and `STORK_AGENT_LISTEN_STORK_ONLY`, which switch the agent's other role off.
 
 ### Ansible integration
 
