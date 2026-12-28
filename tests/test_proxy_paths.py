@@ -188,11 +188,11 @@ class TestValidation:
 
 FIELDS = ("proxy_path_port", "ctrl_socket_proxy_path", "stork_proxy_path")
 
-# control socket type, its proxy on, exporter proxy on, shared port -> the fields that show
+# control socket type, its proxy on, exporter proxy on, shared port -> the fields in the form
 VISIBILITY = [
     ("http", False, False, 443, set()),
-    ("http", True, False, None, {"proxy_path_port"}),
-    ("http", False, True, None, {"proxy_path_port"}),
+    ("http", True, False, None, {"proxy_path_port", "ctrl_socket_proxy_path"}),
+    ("http", False, True, None, {"proxy_path_port", "stork_proxy_path"}),
     ("http", True, False, 443, {"proxy_path_port", "ctrl_socket_proxy_path"}),
     ("http", False, True, 443, {"proxy_path_port", "stork_proxy_path"}),
     ("http", True, True, 443, set(FIELDS)),
@@ -212,14 +212,18 @@ def configure(server, socket, control, exporter, port):
 
 @pytest.mark.parametrize(("socket", "control", "exporter", "port", "shown"), VISIBILITY)
 class TestVisibility:
-    def test_the_form_shows_what_has_an_effect(self, server, admin_client, socket, control, exporter, port, shown):
+    def test_the_form_shows_the_port_and_the_path_of_each_proxy(
+        self, server, admin_client, socket, control, exporter, port, shown
+    ):
         configure(server, socket, control, exporter, port)
 
         page = admin_client.get(reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_edit", args=[server.pk]))
 
         assert {name for name in FIELDS if f'name="{name}"' in page.text} == shown
 
-    def test_the_server_page_shows_the_same(self, server, admin_client, socket, control, exporter, port, shown):
+    def test_the_server_page_leaves_out_a_path_without_a_port(
+        self, server, admin_client, socket, control, exporter, port, shown
+    ):
         configure(server, socket, control, exporter, port)
         labels = {
             "proxy_path_port": "Shared Proxy Port",
@@ -229,7 +233,8 @@ class TestVisibility:
 
         page = admin_client.get(server.get_absolute_url())
 
-        assert {name for name, label in labels.items() if label in page.text} == shown
+        in_use = shown if port else shown & {"proxy_path_port"}
+        assert {name for name, label in labels.items() if label in page.text} == in_use
 
 
 class TestRedraw:
@@ -241,29 +246,29 @@ class TestRedraw:
         page = client.get(url, values, HTTP_HX_REQUEST="true").text
         return {name for name in FIELDS if f'name="{name}"' in page}, page
 
-    def test_ticking_a_switch_shows_the_port(self, server, admin_client):
+    def test_ticking_a_switch_shows_the_port_and_its_path(self, server, admin_client):
         configure(server, "http", False, False, None)
 
-        shown, _ = self._redraw(admin_client, server, ctrl_socket_proxy_enabled="on")
-
-        assert shown == {"proxy_path_port"}
-
-    def test_typing_a_port_shows_the_path_with_its_default(self, server, admin_client):
-        configure(server, "http", True, False, None)
-
-        shown, page = self._redraw(admin_client, server, ctrl_socket_proxy_enabled="on", proxy_path_port="443")
+        shown, page = self._redraw(admin_client, server, ctrl_socket_proxy_enabled="on")
 
         assert shown == {"proxy_path_port", "ctrl_socket_proxy_path"}
         assert 'value="/control"' in page
 
-    def test_clearing_the_port_hides_the_paths(self, server, admin_client):
-        configure(server, "http", True, True, 443)
+    def test_ticking_the_other_switch_keeps_what_is_typed(self, server, admin_client):
+        configure(server, "http", True, False, None)
 
-        shown, _ = self._redraw(
-            admin_client, server, ctrl_socket_proxy_enabled="on", stork_proxy_enabled="on", proxy_path_port=""
+        shown, page = self._redraw(
+            admin_client,
+            server,
+            ctrl_socket_proxy_enabled="on",
+            stork_proxy_enabled="on",
+            proxy_path_port="8443",
+            ctrl_socket_proxy_path="/kea",
         )
 
-        assert shown == {"proxy_path_port"}
+        assert shown == set(FIELDS)
+        assert 'value="/kea"' in page
+        assert 'value="8443"' in page
 
     def test_unticking_the_switches_hides_everything(self, server, admin_client):
         """A browser leaves an unticked box out of the request, so the stored value must not come back."""
@@ -285,6 +290,12 @@ class TestRedraw:
 
 
 class TestSaving:
+    @pytest.fixture(autouse=True)
+    def without_ha_proxy(self, server):
+        """The HA proxy asks for a PKI record, which these tests are not about."""
+        server.ha_relationship.ha_proxy_enabled = False
+        server.ha_relationship.save()
+
     def _form(self, server, **data):
         from netbox_dhcp_kea_plugin.forms import DHCPServerForm
 
@@ -306,9 +317,6 @@ class TestSaving:
         """The stored port would clash with the HA port, which the form no longer shows."""
         DHCPServer.objects.filter(pk=server.pk).update(proxy_path_port=8080, stork_proxy_path="/stats")
         server.refresh_from_db()
-        server.ha_relationship.ha_proxy_enabled = False
-        server.ha_relationship.save()
-
         form = self._form(server)
 
         assert form.is_valid(), form.errors
@@ -318,13 +326,67 @@ class TestSaving:
         assert server.ctrl_socket_proxy_enabled is False
 
     def test_a_clash_is_reported_on_the_field_that_shows(self, server):
-        server.ha_relationship.ha_proxy_enabled = False
-        server.ha_relationship.save()
-
         form = self._form(server, stork_proxy_enabled="on", proxy_path_port=8080, stork_proxy_path="/metrics")
 
         assert not form.is_valid()
         assert list(form.errors) == ["proxy_path_port"]
+
+    def test_the_port_and_the_paths_are_saved(self, server):
+        form = self._form(
+            server,
+            ctrl_socket_proxy_enabled="on",
+            stork_proxy_enabled="on",
+            proxy_path_port=443,
+            ctrl_socket_proxy_path="/kea",
+            stork_proxy_path="/stats",
+        )
+
+        assert form.is_valid(), form.errors
+        form.save()
+        server.refresh_from_db()
+        assert (server.proxy_path_port, server.ctrl_socket_proxy_path, server.stork_proxy_path) == (
+            443,
+            "/kea",
+            "/stats",
+        )
+
+    def test_a_form_sent_before_its_paths_are_drawn_keeps_the_stored_ones(self, server):
+        """Saving right after ticking a switch sends the switch, but not the fields it adds."""
+        DHCPServer.objects.filter(pk=server.pk).update(stork_proxy_path="/stats")
+        server.refresh_from_db()
+
+        form = self._form(server, ctrl_socket_proxy_enabled="on", stork_proxy_enabled="on", proxy_path_port=443)
+
+        assert form.is_valid(), form.errors
+        form.save()
+        server.refresh_from_db()
+        assert (server.proxy_path_port, server.ctrl_socket_proxy_path, server.stork_proxy_path) == (
+            443,
+            "/control",
+            "/stats",
+        )
+
+    def test_a_form_sent_before_its_port_is_drawn_keeps_the_stored_one(self, server):
+        DHCPServer.objects.filter(pk=server.pk).update(proxy_path_port=443)
+        server.refresh_from_db()
+
+        form = self._form(server, stork_proxy_enabled="on")
+
+        assert form.is_valid(), form.errors
+        form.save()
+        server.refresh_from_db()
+        assert server.proxy_path_port == 443
+
+    def test_an_emptied_port_is_cleared(self, server):
+        DHCPServer.objects.filter(pk=server.pk).update(proxy_path_port=443)
+        server.refresh_from_db()
+
+        form = self._form(server, stork_proxy_enabled="on", proxy_path_port="", stork_proxy_path="/metrics")
+
+        assert form.is_valid(), form.errors
+        form.save()
+        server.refresh_from_db()
+        assert server.proxy_path_port is None
 
     def test_the_bulk_edit_sets_and_clears_the_shared_port(self):
         from netbox_dhcp_kea_plugin.forms import DHCPServerBulkEditForm

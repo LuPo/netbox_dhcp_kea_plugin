@@ -360,7 +360,7 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 
 #### One port with paths
 
-The control socket and the Stork exporter can share one public port, each under a path. Turn on the proxy of one or both on the DHCP server, then set its *Shared proxy port*. The port appears in the form once a proxy is on, and the paths once there is a port.
+The control socket and the Stork exporter can share one public port, each under a path. Turn on the proxy of one or both on the DHCP server, then set its *Shared proxy port*. The port and the path of a service appear in the form once its proxy is on. Without a port, the paths are not used.
 
 | Field | Default | Meaning |
 |---|---|---|

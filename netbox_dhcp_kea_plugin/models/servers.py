@@ -294,14 +294,14 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         default="/control",
         validators=[proxy_path_validator],
         verbose_name="Control socket path",
-        help_text="Path of the control socket on the shared proxy port.",
+        help_text="Path of the control socket on the shared proxy port. Not used without that port.",
     )
     stork_proxy_path = models.CharField(
         max_length=255,
         default="/metrics",
         validators=[proxy_path_validator],
         verbose_name="Stork exporter path",
-        help_text="Path of the Stork agent's Prometheus exporter on the shared proxy port.",
+        help_text="Path of the Stork agent's Prometheus exporter on the shared proxy port. Not used without that port.",
     )
     valid_lifetime = models.PositiveIntegerField(
         default=get_default_server_valid_lifetime,

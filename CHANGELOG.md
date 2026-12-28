@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added — the control socket and the Stork exporter by path on one proxy port
-A DHCP server behind the reverse proxy published its HTTP control socket and its Stork agent's Prometheus exporter on a port each. With a *Shared proxy port* it publishes both on that one, under a path each (`/control` and `/metrics` by default). The `ha_proxy` plan lists them in `paths`, and its `ctrl_port` and `exporter_port` are then `null`, so set the port only once the deployment reads `paths`. Without a shared port nothing changes but a new `"paths": null`. The form and the server page show the port and the paths only while the proxy they belong to is on.
+A DHCP server behind the reverse proxy published its HTTP control socket and its Stork agent's Prometheus exporter on a port each. With a *Shared proxy port* it publishes both on that one, under a path each (`/control` and `/metrics` by default). The `ha_proxy` plan lists them in `paths`, and its `ctrl_port` and `exporter_port` are then `null`, so set the port only once the deployment reads `paths`. Without a shared port nothing changes but a new `"paths": null`. The form shows the port and the paths only while the proxy they belong to is on.
 
 ### Fixed — a Stork agent group's operating mode had no effect on the agent
 The generated `agent.env` left the mode out, so an agent of a *Prometheus Only* group still listened for the Stork server, and one of a *Stork Only* group still ran its exporters. The file now sets `STORK_AGENT_LISTEN_PROMETHEUS_ONLY` or `STORK_AGENT_LISTEN_STORK_ONLY`. Check the mode of each group before the next deployment: from then on the agent stops doing what its mode leaves out.

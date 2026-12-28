@@ -338,11 +338,11 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 self.fields.pop(name, None)
 
     def _show_proxy_fields(self, ctrl_socket_http, request_values):
-        """Offer the shared proxy port and the paths only where they have an effect.
+        """Offer the shared proxy port and the path of a service once its proxy is on.
 
-        The switches and the port draw the form again when they change.
+        The switches draw the form again when they change.
         """
-        for name in ("ctrl_socket_proxy_enabled", "stork_proxy_enabled", "proxy_path_port"):
+        for name in ("ctrl_socket_proxy_enabled", "stork_proxy_enabled"):
             self.fields[name].widget.attrs.update(
                 {
                     "hx-get": ".",
@@ -359,14 +359,18 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
 
         control = ctrl_socket_http and bool(self["ctrl_socket_proxy_enabled"].value())
         exporter = bool(self["stork_proxy_enabled"].value())
-        port = self["proxy_path_port"].value()
-        if not (control or exporter):
-            del self.fields["proxy_path_port"]
-            port = None
-        if not (control and port):
-            del self.fields["ctrl_socket_proxy_path"]
-        if not (exporter and port):
-            del self.fields["stork_proxy_path"]
+        for name, shown in (
+            ("proxy_path_port", control or exporter),
+            ("ctrl_socket_proxy_path", control),
+            ("stork_proxy_path", exporter),
+        ):
+            if not shown:
+                del self.fields[name]
+            elif self.is_bound and self.add_prefix(name) not in self.data:
+                # Saved after ticking the switch, before the form was drawn again: keep what is stored
+                stored = getattr(self.instance, name)
+                self.data = self.data.copy()
+                self.data[self.add_prefix(name)] = "" if stored is None else stored
 
     def _add_pki_record_picker(self):
         """Swap the PKI identity text field for a netbox_dns record picker.
