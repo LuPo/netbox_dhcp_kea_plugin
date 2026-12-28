@@ -115,6 +115,86 @@ class TestDHCPServerFormClean:
 
 
 @pytest.mark.django_db
+class TestPKIRecordOfAProxiedMember:
+    """With the DNS integration the form has a record picker in place of the typed identity.
+
+    The model reports a missing identity on the typed field, which this form doesn't have.
+    """
+
+    @pytest.fixture
+    def proxied_pair(self, ha_pair_factory):
+        from netbox_dns.models import NameServer, Record, Zone
+
+        from netbox_dhcp_kea_plugin.models import DHCPServer
+
+        relationship, primary, partner = ha_pair_factory(
+            "pair",
+            primary={"name": "kea-a", "ha_address": "10.0.0.1"},
+            partner={"name": "kea-b", "ha_address": "10.0.0.2"},
+        )
+        soa = NameServer.objects.create(name="ns1.example.net")
+        zone = Zone.objects.create(name="pki.example.net", soa_mname=soa, soa_rname="hostmaster.example.net")
+        for server, value in ((primary, "10.0.0.1"), (partner, "10.0.0.2")):
+            record = Record.objects.create(zone=zone, name=server.name, type="A", value=value)
+            DHCPServer.objects.filter(pk=server.pk).update(
+                pki_record_id=record.pk, pki_fqdn=f"{server.name}.pki.example.net"
+            )
+            server.refresh_from_db()
+        relationship.ha_proxy_enabled = True
+        relationship.full_clean()
+        relationship.save()
+        return relationship, primary, partner
+
+    def _data(self, server, relationship, **overrides):
+        return _form_data(
+            server,
+            ha_relationship=relationship.pk,
+            ha_role=server.ha_role or "standby",
+            ha_address=server.ha_address or "10.0.0.2",
+            **overrides,
+        )
+
+    def test_a_member_keeps_its_record(self, proxied_pair):
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+
+        relationship, primary, _ = proxied_pair
+
+        form = DHCPServerForm(
+            data=self._data(primary, relationship, pki_record=primary.pki_record_id), instance=primary
+        )
+
+        assert form.is_valid(), form.errors
+
+    def test_clearing_the_record_of_a_member_is_refused_on_the_picker(self, proxied_pair):
+        from netbox_dhcp_kea_plugin.forms import DHCPServerForm
+
+        relationship, primary, _ = proxied_pair
+
+        form = DHCPServerForm(data=self._data(primary, relationship, pki_record=""), instance=primary)
+
+        assert not form.is_valid()
+        assert list(form.errors) == ["pki_record"]
+        assert "A PKI identity is required" in form.errors["pki_record"][0]
+
+    def test_a_server_without_a_record_is_told_so_when_it_joins(self, proxied_pair, admin_client):
+        from django.urls import reverse
+
+        from netbox_dhcp_kea_plugin.models import DHCPServer
+
+        relationship, _, partner = proxied_pair
+        DHCPServer.objects.filter(pk=partner.pk).update(
+            ha_relationship=None, ha_role="", pki_record_id=None, pki_fqdn=""
+        )
+        partner.refresh_from_db()
+        url = reverse("plugins:netbox_dhcp_kea_plugin:dhcpserver_edit", args=[partner.pk])
+
+        response = admin_client.post(url, self._data(partner, relationship, pki_record=""))
+
+        assert response.status_code == 200
+        assert "A PKI identity is required" in response.text
+
+
+@pytest.mark.django_db
 class TestIPAddressQuickAdd:
     """The IP address selector offers NetBox's inline "+" create."""
 

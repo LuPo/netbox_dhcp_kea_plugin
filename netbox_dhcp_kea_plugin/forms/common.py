@@ -1,10 +1,13 @@
 """Widgets and validation shared by several forms."""
 
+import copy
+
 from django import forms
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.utils.safestring import mark_safe
 from ipam.models import IPAddress
 from utilities.forms.fields import CSVModelChoiceField, DynamicModelChoiceField
+from utilities.forms.rendering import InlineFields
 from utilities.forms.utils import get_field_value
 
 
@@ -311,3 +314,48 @@ class StoredSecretFormMixin:
                     "Clear the field before typing a new value: this one still has dots of the stored one in it.",
                 )
         return self.cleaned_data
+
+
+def _shown(form, fieldsets):
+    """`fieldsets` without the rows, and then the groups, that have no field in `form`."""
+    shown = []
+    for fieldset in fieldsets:
+        rows = tuple(row for row in fieldset.items if _has_fields(form, row))
+        if rows:
+            fieldset = copy.copy(fieldset)
+            fieldset.items = rows
+            shown.append(fieldset)
+    return tuple(shown)
+
+
+def _has_fields(form, row):
+    if isinstance(row, str):
+        return row in form.fields
+    if isinstance(row, InlineFields):
+        return any(name in form.fields for name in row.fields)
+    # NetBox's other kinds of row are not made of this form's fields alone
+    return True
+
+
+class ShownFieldSets:
+    """A form's ``fieldsets``, without the rows and groups whose fields the form has left out.
+
+    NetBox draws the heading of a group and the label of an inline row even when the form
+    has none of their fields. Used in place of the tuple::
+
+        fieldsets = ShownFieldSets(FieldSet(...), FieldSet(...))
+    """
+
+    def __init__(self, *fieldsets):
+        self.fieldsets = fieldsets
+
+    def __get__(self, form, form_class=None):
+        # The class has them all, as it would with the tuple
+        if form is None:
+            return self.fieldsets
+        return _shown(form, self.fieldsets)
+
+
+def shown_fieldsets(build):
+    """The same for fieldsets a method builds: decorate it with this instead of ``property``."""
+    return property(lambda form: _shown(form, build(form)))

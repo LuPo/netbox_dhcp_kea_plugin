@@ -35,6 +35,7 @@ from ..models.boot import BOOT_FIELDS
 from .common import (
     ImportModelDefaultsMixin,
     NextServerFormMixin,
+    ShownFieldSets,
     next_server_address_field,
     next_server_address_import_field,
     redirect_servers_to_ha_primary,
@@ -94,7 +95,7 @@ class SubnetForm(NextServerFormMixin, NetBoxModelForm):
     )
     next_server_address = next_server_address_field()
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("prefix", "server", name="Prefix Assignment"),
         FieldSet(
             InlineFields("valid_lifetime", "max_lifetime", label="Lifetime"),
@@ -364,7 +365,7 @@ class SubnetPoolForm(NetBoxModelForm):
         help_text="Pool-level DDNS policy overrides (ddns-* tunables)",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("subnet", "ip_range", name="Pool Assignment"),
         FieldSet("client_class", "evaluate_additional_classes", name="Client Classes"),
         FieldSet("option_data", name="DHCP Options"),
@@ -484,7 +485,7 @@ class StaticReservationForm(NetBoxModelForm):
         help_text=StaticReservation._meta.get_field("profiles").help_text,
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("subnet", "ip_address", "mac_address", "hostname", "profiles", name="Reservation"),
         FieldSet("source", "external_id", "description", "tags", name="Metadata"),
     )

@@ -26,7 +26,7 @@ from ..models import (
     OptionDefinition,
     VendorOptionSpace,
 )
-from .common import ImportModelDefaultsMixin
+from .common import ImportModelDefaultsMixin, ShownFieldSets, shown_fieldsets
 
 
 def standard_option_using_code(code, option_space, exclude_pk=None):
@@ -101,7 +101,9 @@ class VendorOptionSpaceForm(NetBoxModelForm):
         help_text="Manufacturer/vendor associated with this option space",
     )
 
-    fieldsets = (FieldSet("name", "enterprise_id", "manufacturer", "description", "tags", name="Vendor Option Space"),)
+    fieldsets = ShownFieldSets(
+        FieldSet("name", "enterprise_id", "manufacturer", "description", "tags", name="Vendor Option Space"),
+    )
 
     class Meta:
         model = VendorOptionSpace
@@ -162,7 +164,7 @@ class OptionDefinitionForm(NetBoxModelForm):
         if option_type != "record":
             self.fields.pop("record_types", None)
 
-    @property
+    @shown_fieldsets
     def fieldsets(self):
         advanced_fields = ["is_array", "encapsulate"]
         if "record_types" in self.fields:
@@ -512,7 +514,7 @@ class OptionDataForm(NetBoxModelForm):
             except ContentType.DoesNotExist:
                 pass
 
-    @property
+    @shown_fieldsets
     def fieldsets(self):
         base = [
             FieldSet(

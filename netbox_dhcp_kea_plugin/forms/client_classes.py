@@ -21,6 +21,7 @@ from ..models import (
 from ..models.boot import BOOT_FIELDS
 from .common import (
     NextServerFormMixin,
+    ShownFieldSets,
     next_server_address_field,
     next_server_address_import_field,
     redirect_servers_to_ha_primary,
@@ -96,7 +97,7 @@ class ClientClassForm(NextServerFormMixin, NetBoxModelForm):
             "user_context": 'JSON object, e.g. {"limits": {"rate-limit": "10 packets per second"}}',
         }
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "test_expression", "template_test", "description", "tags", name="Client Class"),
         FieldSet("valid_lifetime", name="Lease Timing"),
         FieldSet("user_context", name="User Context"),

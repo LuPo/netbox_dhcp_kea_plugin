@@ -32,7 +32,13 @@ from ..models import (
     SubnetPool,
     TSIGKey,
 )
-from .common import ImportModelDefaultsMixin, StoredSecretFormMixin, _secret_password_input, log_import_fields
+from .common import (
+    ImportModelDefaultsMixin,
+    ShownFieldSets,
+    StoredSecretFormMixin,
+    _secret_password_input,
+    log_import_fields,
+)
 
 try:
     from netbox_dns.models import Zone as _DNSZone
@@ -47,7 +53,7 @@ except ImportError:  # netbox_dns is optional unless enable_ddns=True
 
 
 class TSIGKeyForm(StoredSecretFormMixin, NetBoxModelForm):
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "description", "tags", name="General"),
         FieldSet("algorithm", "digest_bits", name="Algorithm"),
         FieldSet("secret_backend", "secret_plaintext", "secret_ref", name="Secret"),
@@ -119,7 +125,7 @@ class D2DaemonForm(NetBoxModelForm):
         help_text="Listener IP for NameChangeRequests from kea-dhcp4/6 (only when mode is 'remote')",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "description", "tags", name="General"),
         FieldSet(
             "listener_mode",
@@ -228,7 +234,7 @@ class DDNSDomainForm(NetBoxModelForm):
         help_text="TSIG key for authenticating updates to this zone (optional)",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("zone", "tsig_key", "tags", name="General"),
         FieldSet("dhcp_server", "ha_relationship", "always_include", name="Scope"),
         FieldSet("user_context", name="User Context"),
@@ -414,7 +420,9 @@ class DDNSDomainBulkEditForm(NetBoxModelBulkEditForm):
     always_include = forms.NullBooleanField(required=False, widget=BulkEditNullBooleanSelect())
 
     model = DDNSDomain
-    fieldsets = (FieldSet("tsig_key", "always_include"),)
+    fieldsets = ShownFieldSets(
+        FieldSet("tsig_key", "always_include"),
+    )
     nullable_fields = ("tsig_key",)
 
 
@@ -427,7 +435,7 @@ class DDNSServerOverrideForm(NetBoxModelForm):
         help_text="TSIG key for updates sent to this server, replacing the domain's key. Leave blank to keep it.",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("ddns_domain", "nameserver", "description", "tags", name="General"),
         FieldSet("port", "tsig_key", name="DNS Server Entry"),
     )
@@ -464,7 +472,7 @@ class DDNSPolicyForm(NetBoxModelForm):
     ddns_override_client_update = forms.NullBooleanField(required=False)
     ddns_update_on_renew = forms.NullBooleanField(required=False)
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "description", "tags", name="General"),
         FieldSet(
             "ddns_send_updates",

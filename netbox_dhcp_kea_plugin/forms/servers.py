@@ -2,6 +2,7 @@
 
 from dcim.choices import DeviceStatusChoices
 from django import forms
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from ipam.models import IPAddress, ServiceTemplate
 from netbox.forms import (
@@ -39,12 +40,14 @@ from ..models.loggers import LOG_SEVERITY_CHOICES
 from .common import (
     ImportModelDefaultsMixin,
     NextServerFormMixin,
+    ShownFieldSets,
     StoredSecretFormMixin,
     _secret_password_input,
     _secret_text_input,
     log_import_fields,
     next_server_address_field,
     next_server_address_import_field,
+    shown_fieldsets,
     validate_unique_option_data_space_code,
 )
 
@@ -106,7 +109,7 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
         help_text="Server-level DDNS policy (ddns-* tunables)",
     )
 
-    @property
+    @shown_fieldsets
     def fieldsets(self):
         # Build Control Sockets fieldset dynamically based on which fields exist
         ctrl_socket_items: list = ["ctrl_socket_type"]
@@ -466,6 +469,16 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 self.instance.ctrl_socket_auth_password_ref = ""
         return cleaned_data
 
+    def _update_errors(self, errors):
+        # The record picker stands in for the typed identity, so what the model says about
+        # the identity is shown on the picker: this form has no pki_fqdn field to show it on.
+        problems = getattr(errors, "error_dict", {})
+        if "pki_fqdn" in problems and "pki_record" in self.fields:
+            moved = {name: messages for name, messages in problems.items() if name != "pki_fqdn"}
+            moved["pki_record"] = [*moved.get("pki_record", []), *problems["pki_fqdn"]]
+            errors = ValidationError(moved)
+        super()._update_errors(errors)
+
     def _post_clean(self):
         super()._post_clean()
         # NetBox saves the reverse many-to-many fields too. An HA standby takes its client
@@ -719,7 +732,7 @@ class DHCPServerBulkEditForm(NetBoxModelBulkEditForm):
     log_debuglevel = forms.IntegerField(required=False, min_value=0, max_value=99, label="Log debug level")
 
     model = DHCPServer
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("status", "kea_version", "description", "service_template", name="General"),
         FieldSet(
             "ha_relationship",

@@ -11,6 +11,12 @@ The generated `agent.env` left the mode out, so an agent of a *Prometheus Only* 
 ### Fixed — a Stork server's base URL was missing from its env file
 Agents were given the base URL, but `server.env` had no `STORK_REST_BASE_URL`, so they called a path the server didn't serve. A base URL typed without its leading slash also ran into the port, as in `http://stork.example.com:8080stork`.
 
+### Fixed — the DHCP server form crashed when a member of a proxied HA relationship had no PKI record
+With the DNS integration, saving a server whose HA relationship uses the reverse proxy gave a server error when its PKI record was cleared, and when a server without one was added to the relationship. The form now says on the PKI record field that a PKI identity is required.
+
+### Fixed — forms showed a heading or a label for fields they had left out
+The D2 daemon form kept the label "Listener" in listener mode *Local*, and the form of a DHCP server that is not the primary of its HA relationship kept the headings "DHCP Configuration" and "Boot Options", each with nothing under it. A group or a row without fields is no longer drawn, in any form.
+
 ## 1.1.0 (2026-12-22)
 
 Boot fields wherever Kea takes them. DHCP servers and subnets have a next server, a server hostname and a boot file name, and the next server can follow an address in IPAM. Reservation profiles give the same to the reservations of the hosts they match, with a boot file name per host and client classes, so a `dhcpd.conf` that sets a `filename` per host or a firmware path in option 125 can be moved over. Switching off *Only in additional list* on a class that subnets or pools list is refused. It completes the v1.1 milestone, whose fixes went out in 1.0.1, 1.0.2 and 1.0.3.

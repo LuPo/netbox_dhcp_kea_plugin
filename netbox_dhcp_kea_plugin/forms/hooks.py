@@ -20,7 +20,7 @@ from ..models import (
     Hook,
     HookGroup,
 )
-from .common import BootstrapCheckboxSelectMultiple, ImportModelDefaultsMixin
+from .common import BootstrapCheckboxSelectMultiple, ImportModelDefaultsMixin, ShownFieldSets, shown_fieldsets
 
 
 # Hook Forms
@@ -70,7 +70,7 @@ class HookForm(NetBoxModelForm):
             self.fields["allowed_processes"].widget.disabled = True
             self.fields["allowed_processes"].disabled = True
 
-    @property
+    @shown_fieldsets
     def fieldsets(self):
         # Dynamic fieldsets based on whether this is a standard hook
         if self.instance.pk and self.instance.is_standard:
@@ -184,7 +184,7 @@ class HookGroupForm(NetBoxModelForm):
             "tags",
         )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet("name", "description", "tags", name="Hook Group"),
         FieldSet("library_path", name="Library Path"),
         FieldSet("hooks", name="Hooks"),

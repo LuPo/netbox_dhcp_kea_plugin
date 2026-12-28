@@ -21,7 +21,7 @@ from ..models import (
     normalize_fqdn,
 )
 from ..models.common import BINDABLE_RECORD_TYPES, bindable_records
-from .common import ImportModelDefaultsMixin
+from .common import ImportModelDefaultsMixin, ShownFieldSets
 
 # --- StorkServer Forms ---
 
@@ -32,7 +32,7 @@ class StorkServerForm(NetBoxModelForm):
         help_text="IP address of the Stork server (from NetBox IPAM)",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet(
             "name",
             "description",
@@ -186,7 +186,7 @@ class StorkAgentGroupForm(NetBoxModelForm):
         help_text="Stork server these agents report to (required unless Prometheus-only mode)",
     )
 
-    fieldsets = (
+    fieldsets = ShownFieldSets(
         FieldSet(
             "name",
             "description",
