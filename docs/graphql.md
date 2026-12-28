@@ -64,7 +64,7 @@ plugin types and to **native NetBox types**:
 | `ClientClassType` | — | `servers`, `option_data`, `reservation_profiles` (the profiles that give it) |
 | `StaticReservationType` | `ip_address` → IPAM IP address, `mac_address` → DCIM MAC address | `subnet`, `profiles` (the reservation profiles attached to it) |
 | `ReservationProfileType` | what it picks: `manufacturers`, `device_types`, `roles`, `platforms`, `sites`, `tenants`, `host_tags` → the DCIM, tenancy and tag objects; `next_server_address` → IPAM IP address | `client_classes`, `static_reservations` (the ones it is attached to) |
-| `DHCPHARelationshipType` | — | `servers` (its members); computed `effective_kea_version` |
+| `DHCPHARelationshipType` | — | `servers` (its members); computed `effective_kea_version`, the version of the members that set none |
 | `OptionDataType` | — | `definition`, `vendor_option_space`, and where it is used: `dhcp_servers`, `subnet_items`, `pool_configs`, `client_classes`; computed `name`, `code`, `kea_space` |
 | `OptionDefinitionType` | — | `vendor_option_space`, `option_data_instances` |
 | `VendorOptionSpaceType` | `manufacturer` → DCIM manufacturer | `option_definitions`, `option_data_instances` |
@@ -84,6 +84,12 @@ plugin types and to **native NetBox types**:
     `ha_basic_auth_password_ref`, never the password, and `DHCPServerType` has no control socket
     credentials. GraphQL has no equivalent of the REST API's per-field `view_secret_*` checks, so
     these fields are left out rather than gated.
+
+`DHCPServerType` gives what a server has stored. For a member of an HA relationship, the
+reservation mode defaults, `min_valid_lifetime`, `allocator` and `adaptive_lease_time_threshold`
+in effect are those of the primary: read them from the server with `ha_role: "primary"` among
+`ha_relationship { servers }`. The REST API returns the values in effect. See
+[Settings the members share](usage.md#settings-the-members-share).
 
 `OptionDataType` has three computed fields beside the stored ones: `name` and `code` come from
 the option's definition, and `kea_space` is the option space Kea gets the option in

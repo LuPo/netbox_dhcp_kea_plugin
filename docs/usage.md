@@ -128,7 +128,7 @@ It takes `view_dhcpserver` for the server and renders everything the server uses
 - Hook libraries from the server's hook groups, plus the HA libraries for a member of an HA relationship
 - Control sockets (if configured)
 - HA configuration (if applicable)
-- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A daemon or policy set on the server's HA relationship replaces the server's own. With `enable_ddns` off none of them render, at server, subnet or pool level: turning it off stops DDNS and hides its fields, and what is set renders again when it is turned back on.
+- DDNS keys: the `dhcp-ddns` block when the server has a D2 daemon, and the `ddns-*` overrides when it has a DDNS policy. A member of an HA relationship takes both from the relationship, never from the server itself (see [Settings the members share](#settings-the-members-share)). With `enable_ddns` off none of them render, at server, subnet or pool level: turning it off stops DDNS and hides its fields, and what is set renders again when it is turned back on.
 - a top-level `DhcpDdns` with this host's own `kea-dhcp-ddns` configuration, when the server uses a local D2 daemon with updates on
 
 The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a tree that folds; a local D2's `DhcpDdns` is on its *D2 Configuration* tab. It opens with `Dhcp4`'s sections (`subnet4`, `client-classes`, `option-def`, ...) folded; click a line that ends in `{` or `[` to open or fold it, or use *Expand all* and *Collapse all*. A folded subnet or class still shows its `subnet` or `name`. *Copy* copies the whole configuration, folded parts included, and *Download* saves it as a file. The other Kea JSON panels (subnet, pool, reservation, option definition, option data, D2) fold by clicking a line too, and start fully open; they have no *Expand all* or *Collapse all*.
@@ -162,14 +162,16 @@ GET /api/plugins/netbox_dhcp_kea_plugin/dhcp-servers/{id}/config-problems/
 
 Each DHCP server records the Kea version it runs, in `kea_version`: a release train such as `3.0`, or a full version such as `3.2.1`. Leave it blank to follow the [`default_kea_version`](configuration.md#core-settings) setting, which defaults to `3.0`.
 
-In an HA relationship the relationship holds the version, for every member, and a member's own `kea_version` must stay blank. Peers run the same Kea, so a pair is upgraded with one edit on the relationship. The deployment then upgrades the hosts one at a time.
+In an HA relationship a member with a blank `kea_version` runs the relationship's, so a pair on one version has it in one place. A member with a version of its own runs that one. To upgrade a pair one host at a time, set the new version on the member you upgrade first: each member then gets a configuration for the Kea it runs, and the relationship's page says that its members differ. When all run the new version, set it on the relationship and blank the members'.
+
+A setting that only a newer Kea takes is refused while a member that would get it runs a version without it. That goes for the [adaptive lease time threshold](#adaptive-lease-times) of the primary and its subnets, and for an HTTP control socket without a user, which Kea 3.2 refuses.
 
 The server API returns both values:
 
 | Field | Description |
 |---|---|
 | `kea_version` | The server's own value, as stored. Blank means the HA relationship or the default decides. |
-| `effective_kea_version` | *(read-only)* The version the server runs: its HA relationship's, its own, or the default, in that order. A deployment installs Kea from this one. |
+| `effective_kea_version` | *(read-only)* The version the server runs: its own, its HA relationship's, or the default, in that order. A deployment installs Kea from this one. |
 
 A client that reads a server and writes it back keeps a blank `kea_version` blank, so the server still follows the setting when it changes. The configuration the plugin renders depends on the version in one place: a server on a Kea before 3.1.1 gets no [adaptive lease time threshold](#adaptive-lease-times), which it would refuse.
 
@@ -269,6 +271,28 @@ When updating DHCP servers via the API (`PATCH`), HA peer connection details are
 - `ha_address` and `ctrl_socket_http_address` must be valid IP addresses when provided.
 - `ha_port` must differ from `ctrl_socket_http_port` when the HTTP control socket is enabled.
 
+### Settings the members share
+
+The members of an HA relationship have to agree on more than their subnets, or a failover changes what clients get. Each such setting is set in one place, and every member's configuration is rendered from there:
+
+| Set on | Settings |
+|---|---|
+| The primary | Lease handling: `valid_lifetime`, `max_valid_lifetime`, `min_valid_lifetime`, `allocator`, `adaptive_lease_time_threshold`, `renew_timer`, `rebind_timer`, `decline_probation_period`. The reservation mode defaults: `reservations_global`, `reservations_in_subnet`, `reservations_out_of_pool`. And `ddns_max_queue_size` and `ddns_user_context`. |
+| The HA relationship | `d2_daemon`, `ddns_enable_updates` and `ddns_policy`, the [Kea version](#kea-version) of the members that set none, the reverse proxy and its [shared port](#one-port-with-paths). |
+| Each member | Its own Kea version if it has one, its addresses and ports, control socket, logging, PKI identity and Stork agent group. |
+
+Where a setting is set elsewhere for a server:
+
+- its edit form leaves the field out;
+- its page shows the value in effect, marked *from primary* or *from HA relationship*;
+- the REST API returns the value in effect. A write with another value is refused, and the message names where to set it. A write with the value in effect is accepted and stores nothing, so a client can send back what it read.
+
+The server list, the CSV export and GraphQL give what the server has stored itself.
+
+What a server has stored of these settings stays as it is while it is a member. Nothing uses it, and it applies again when the server leaves the relationship. A server added as a member brings its own along, so they are checked then as on a server outside HA. A D2 daemon and a DDNS policy list a member among their servers when its relationship has them. In a relationship without a primary nobody sets the primary's settings, so each member keeps its own, as it does its subnets.
+
+The relationship is the only place for the D2 daemon, DDNS updates and the DDNS policy of its members. A member that has a D2 daemon or a DDNS policy of its own, in a relationship that sets none, sends no DDNS updates or applies no policy. Its page and its [configuration problems](#configuration-problems) say so.
+
 ### Changing the primary
 
 The members of an HA relationship are all configured from the primary's subnets, client classes and global options. That is why a primary cannot simply be given another role while it holds any, why another member cannot be made primary beside it, and why nothing can be assigned to a standby in advance.
@@ -276,6 +300,7 @@ The members of an HA relationship are all configured from the primary's subnets,
 To hand the role over, open the HA relationship and use **Change primary** in the *HA Servers* panel. Pick the member that takes over; the page lists what will move. On confirmation:
 
 - every subnet, client class and global option data of the primary moves to the new primary;
+- the new primary takes over what the primary [sets for every member](#settings-the-members-share): lease handling, the reservation mode defaults, the DDNS queue size and the DDNS user context. The former primary keeps its values stored;
 - the two servers swap roles — the former primary takes the role the new one had (standby, secondary or backup).
 
 It is done as a whole or not at all: if either server fails validation, nothing changes. The button appears once the relationship has a primary and at least one other member, and needs the `change` permission on the HA relationship and on DHCP servers. A `change` permission limited to some servers has to cover both the current primary and the new one, on the page and through the API.
@@ -348,7 +373,7 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 | `public_address` / `public_port` | Where Envoy binds for inbound HA traffic — the member's own `ha_address` / `ha_port`. |
 | `internal_address` / `internal_port` | Where Kea's own HA listener binds. Always loopback, on the same port. |
 | `ctrl_port` | The HTTP control-socket port to publish, or `null` when the control-socket proxy is off or the socket is published [by path](#one-port-with-paths). |
-| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when `stork_proxy_enabled` is off, the server has no Stork agent group, or the exporter is published [by path](#one-port-with-paths). The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
+| `exporter_port` | The Stork agent's Prometheus exporter port to publish, or `null` when the *Exporter reverse proxy* of the server's Stork agent group is off, the server has no Stork agent group, or the exporter is published [by path](#one-port-with-paths). The exporter itself moves to `127.0.0.1` so the proxy can bind the public address on that port. |
 | `paths` | The shared port and its routes, or `null` when each service has its own port. See [One port with paths](#one-port-with-paths). |
 | `peers[].name` | The peer `DHCPServer`'s name. |
 | `peers[].egress_port` | Loopback port Kea dials to reach that peer; base port plus an index over peers **ordered by name**. It is the same on every render for the same members, but a new peer whose name sorts earlier moves the later peers' ports. |
@@ -360,13 +385,17 @@ Every member needs an `ha_address`, an `ha_egress_base_port` and a `pki_fqdn`, w
 
 #### One port with paths
 
-The control socket and the Stork exporter can share one public port, each under a path. Turn on the proxy of one or both on the DHCP server, then set its *Shared proxy port*. The port and the path of a service appear in the form once its proxy is on. Without a port, the paths are not used.
+The control socket and the Stork exporter can share one public port, each under a path. Each setting is on the object it belongs to:
 
-| Field | Default | Meaning |
-|---|---|---|
-| `proxy_path_port` | blank | The shared public port, e.g. `443`. Blank publishes each service on its own port. |
-| `ctrl_socket_proxy_path` | `/control` | Path of the control socket. |
-| `stork_proxy_path` | `/metrics` | Path of the Stork agent's Prometheus exporter. |
+| Field | On | Default | Meaning |
+|---|---|---|---|
+| `proxy_path_port` | HA relationship | blank | The shared public port of every member, e.g. `443`. Blank publishes each service on its own port. In the form while *HA reverse proxy* is on. |
+| `ctrl_socket_proxy_enabled` | DHCP server | off | Puts this server's HTTP control socket behind the proxy. |
+| `ctrl_socket_proxy_path` | DHCP server | `/control` | Path of the control socket. In the form while the switch above is on. |
+| `prometheus_exporter_proxy_enabled` | Stork agent group | off | Puts the Prometheus exporter behind the proxy, for all the group's servers. It takes effect on a server whose HA relationship has the reverse proxy on. On any other server the exporter stays on the group's address. |
+| `prometheus_exporter_proxy_path` | Stork agent group | `/metrics` | Path of the exporter. In the form while the switch above is on. |
+
+Without a shared port, the paths are not used.
 
 The plan then lists the routes in `paths`, and `ctrl_port` and `exporter_port` are `null`, so nothing is bound twice:
 
@@ -384,7 +413,7 @@ The plan then lists the routes in `paths`, and `ctrl_port` and `exporter_port` a
 
 The proxy listens on `public_address` and forwards each `path` to `internal_address` on `upstream_port`, asking for `upstream_path`. The exporter answers on `/metrics` only; Kea's control socket answers on any path.
 
-- The shared port can't be one that something else on the server has on its public address: the HA port, the Stork agent's port, or a control socket or exporter that isn't proxied.
+- The shared port can't be one that something else on a member has on its public address: the HA port, the Stork agent's port, or a control socket or exporter that isn't proxied. Every member is checked, whichever of the three objects is saved.
 - The two paths must differ, and neither can lie under the other.
 - HA traffic and the Stork agent's own port are not published by path. The Stork server connects to the agent by host and port.
 - As with the rest of the plan, `paths` is there only for a member of an HA relationship with the proxy on.
@@ -546,9 +575,10 @@ Each key is rendered only when it is set. The plugin refuses a threshold:
 
 - unless the allocator in effect is the free lease queue, `flq`. Kea takes the threshold with
   another allocator but ignores it, without a warning.
-- unless the server runs Kea 3.1.1 or later (its *Kea version*, or its HA relationship's).
-  Kea 3.0 refuses the key and does not start. Lowering the version of a server or an HA
-  relationship whose servers or subnets set a threshold is refused too.
+- unless every server that gets it runs Kea 3.1.1 or later. Kea 3.0 refuses the key and
+  does not start. In an HA relationship the thresholds of the primary and its subnets go to
+  every member, so each member's [Kea version](#kea-version) counts. Lowering the version
+  of a server or an HA relationship under a threshold is refused too.
 
 A version can still drop under a saved threshold, for example when the `default_kea_version`
 setting is lowered for servers with a blank version. The configuration then leaves the
@@ -730,9 +760,6 @@ or renewal to manage in NetBox.
 - **The D2 control socket cannot live in `/tmp`.** Kea 3.0 only creates control sockets in
   its run directory (usually `/var/run/kea`, or `KEA_CONTROL_SOCKET_DIR`) and refuses to
   start otherwise. A path in `/tmp` or `/var/tmp` is rejected.
-- **The sender must match the D2 server.** An explicit `ddns_sender_ip` must be the same
-  address family as the D2 listener, and may not be the listener's exact address and port.
-  Left blank, Kea picks the wildcard address of the right family itself.
 - **A D2 port or DNS server timeout of 0 is refused**, as Kea refuses both.
 
 D2 daemons saved before these checks existed are not re-validated; their detail page lists
@@ -761,6 +788,8 @@ GET /api/plugins/netbox_dhcp_kea_plugin/stork-agent-groups/{id}/config/?server={
 ```
 
 Returns plain text for `/etc/stork/agent.env` — server connection, operating mode, Prometheus exporter, and logging settings. The *Prometheus Only* and *Stork Only* modes are written as `STORK_AGENT_LISTEN_PROMETHEUS_ONLY` and `STORK_AGENT_LISTEN_STORK_ONLY`, which switch the agent's other role off.
+
+With the group's *Exporter reverse proxy* on, the exporter of a server behind the [HA reverse proxy](#ha-reverse-proxy) binds `127.0.0.1` and leaves the public address to the proxy. One group can serve such servers and others, so their files differ: ask for each server's own with `?server=`.
 
 ### Ansible integration
 

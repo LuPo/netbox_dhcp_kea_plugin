@@ -3,7 +3,32 @@
 ## Unreleased
 
 ### Added — the control socket and the Stork exporter by path on one proxy port
-A DHCP server behind the reverse proxy published its HTTP control socket and its Stork agent's Prometheus exporter on a port each. With a *Shared proxy port* it publishes both on that one, under a path each (`/control` and `/metrics` by default). The `ha_proxy` plan lists them in `paths`, and its `ctrl_port` and `exporter_port` are then `null`, so set the port only once the deployment reads `paths`. Without a shared port nothing changes but a new `"paths": null`. The form shows the port and the paths only while the proxy they belong to is on.
+A DHCP server behind the reverse proxy published its HTTP control socket and its Stork agent's Prometheus exporter on a port each. With a *Shared proxy port* on the HA relationship, its members publish both on that one, under a path each (`/control` and `/metrics` by default). The control socket's path is set on the DHCP server, the exporter's on the Stork agent group. The `ha_proxy` plan lists them in `paths`, and its `ctrl_port` and `exporter_port` are then `null`, so set the port only once the deployment reads `paths`. Without a shared port nothing changes but a new `"paths": null`. A form shows the port or a path only while the proxy it belongs to is on.
+
+### Changed — the members of an HA relationship take each shared setting from one place
+Lease handling, the reservation mode defaults, *DDNS max queue size* and *DDNS user context* were each member's own, so a standby could give out other lease times than its primary. They now come from the primary, as the subnets, client classes and global options do, and *Change primary* hands them to the new one. The D2 daemon, DDNS updates and the DDNS policy could be set on a member and on its relationship, and the relationship's won where it had one. They now come from the relationship alone.
+
+On a server that takes a setting from elsewhere, the edit form leaves the field out and the page shows the value in effect and where it comes from. The REST API returns the value in effect, `d2_daemon` and `ddns_policy` included, and refuses another value with a message that names where to set it. What the server has stored stays, unused, and applies again when it leaves the relationship. In a relationship without a primary each member keeps its own lease handling and reservation modes. A D2 daemon and a DDNS policy list a member among their servers when its relationship has them, not when the member has stored them itself.
+
+Before upgrading:
+
+- Set the D2 daemon, DDNS updates and the DDNS policy on every HA relationship whose members have them on the servers only. Nothing is copied. Without them on the relationship its members send no DDNS updates after the upgrade, and each member's page and configuration problems say so.
+- Compare lease handling and the reservation modes of the non-primary members with their primary's. Where they differ, the member's configuration changes with the next deployment.
+
+### Changed — a member of an HA relationship can have its own Kea version
+The relationship held the Kea version of all its members, and a member's own had to stay blank. A member's own version now counts while it has one, and a blank one follows the relationship. A pair can so be upgraded one host at a time, each member with a configuration for the Kea it runs. While the members differ, the relationship's page says so, and its member list shows each one's version. What only a newer Kea takes is held against every member that gets it: an adaptive lease time threshold is refused while a member is on a Kea before 3.1.1, and only a member on 3.2 needs a user for its HTTP control socket. `effective_kea_version` of a server in the REST API is its own first, then the relationship's.
+
+### Changed — the exporter's reverse proxy is set on the Stork agent group
+`DHCPServer.stork_proxy_enabled` is gone. `StorkAgentGroup.prometheus_exporter_proxy_enabled` puts the exporter behind the proxy for the group's servers that are behind the HA reverse proxy, and on any other server the exporter stays on the group's address. The setting is not carried over: after upgrading, turn on *Exporter reverse proxy* on every group whose servers had it. The `ha_proxy` plan and `agent.env` keep their shape.
+
+### Removed — the DDNS sender address and port
+`DHCPServer.ddns_sender_ip` and `ddns_sender_port` are gone from the form, the REST API and the `dhcp-ddns` block. Kea picks the source address of its updates itself, so a configuration that had a sender loses `sender-ip` and `sender-port`.
+
+### Fixed — the note on a non-primary member's edit form came a page late
+The note that a standby's options and classes are managed on its primary was added after the form was drawn, so it showed on the page that came next. It is on the form now, and names what else is set on the primary and on the relationship.
+
+### Fixed — the DHCP server form showed two DDNS fields with DDNS off
+With `enable_ddns` off the form still had *DDNS max queue size* and *DDNS user context*, under a heading of their own.
 
 ### Fixed — a Stork agent group's operating mode had no effect on the agent
 The generated `agent.env` left the mode out, so an agent of a *Prometheus Only* group still listened for the Stork server, and one of a *Stork Only* group still ran its exporters. The file now sets `STORK_AGENT_LISTEN_PROMETHEUS_ONLY` or `STORK_AGENT_LISTEN_STORK_ONLY`. Check the mode of each group before the next deployment: from then on the agent stops doing what its mode leaves out.
