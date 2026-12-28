@@ -11,6 +11,7 @@ from .ddns import TSIGKey
 from .leases import adaptive_lease_supported
 from .servers import (
     HA_TLS_UNSUPPORTED,
+    PRIMARY_SETTINGS,
     DHCPServer,
     default_kea_version,
     kea_version_tuple,
@@ -178,8 +179,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         blank=True,
         related_name="ha_relationships",
         help_text=(
-            "D2 daemon shared by all peers in this HA relationship. "
-            "When set, overrides each member server's standalone d2_daemon."
+            "D2 daemon of every member of this HA relationship. A server's own is not used while it is a member."
         ),
     )
     ddns_enable_updates = models.BooleanField(
@@ -193,8 +193,7 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         blank=True,
         related_name="ha_relationships",
         help_text=(
-            "DDNS policy shared by all peers in this HA relationship. "
-            "When set, overrides each member server's standalone ddns_policy."
+            "DDNS policy of every member of this HA relationship. A server's own is not used while it is a member."
         ),
     )
 
@@ -329,8 +328,10 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         followers = self._version_followers()
         users = set()
         for server in followers:
-            if server.adaptive_lease_time_threshold is not None:
-                users.add(f"server {server.name}")
+            # The threshold in effect, which is the primary's
+            source = server.settings_source
+            if source.adaptive_lease_time_threshold is not None:
+                users.add(f"server {source.name}")
             for subnet in server.get_effective_subnet_items():
                 if subnet.adaptive_lease_time_threshold is not None:
                     users.add(f"subnet {subnet}")
@@ -518,6 +519,9 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         Returns:
             DHCPServer: The primary server, or None if not found.
         """
+        # A list of servers asks this for each of them: no query where the members are loaded already
+        if "servers" in getattr(self, "_prefetched_objects_cache", {}):
+            return next((server for server in self.servers.all() if server.ha_role == "primary"), None)
         return self.servers.filter(ha_role="primary").first()
 
     def get_synced_subnet_count(self):
@@ -615,6 +619,11 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
         up its role while it holds anything, and nothing can be assigned to a
         non-primary member.
 
+        The new primary also takes over what the primary sets for every member
+        (PRIMARY_SETTINGS: lease handling, reservation modes, the DDNS queue size and
+        user context), so the configurations stay as they were. The former primary keeps
+        its values stored.
+
         Args:
             new_primary: The member DHCPServer that becomes the primary.
 
@@ -656,6 +665,9 @@ class DHCPHARelationship(StoredSecretsMixin, NetBoxModel):
 
             # The new primary first, so the relationship is never without one in between.
             # The former primary holds nothing by now, which lets both changes through.
+            # With the role it becomes the one that sets these for every member.
+            for name in PRIMARY_SETTINGS:
+                setattr(promoted, name, getattr(former_primary, name))
             promoted.ha_role = "primary"
             promoted.full_clean()
             promoted.save()

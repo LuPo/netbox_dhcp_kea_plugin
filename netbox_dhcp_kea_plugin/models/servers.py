@@ -4,7 +4,7 @@ import ipaddress as ipaddress_module
 
 from dcim.choices import DeviceStatusChoices
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, router, transaction
 from django.db.models import Prefetch, prefetch_related_objects
@@ -82,6 +82,28 @@ def kea_version_tuple(version):
 def default_kea_version():
     """The Kea version a server with a blank kea_version runs."""
     return get_plugin_config("netbox_dhcp_kea_plugin", "default_kea_version")
+
+
+# What the members of an HA relationship have to agree on, beyond the subnets, client classes
+# and global options. Each has one owner: see DHCPServer.setting_owner().
+# These the primary sets, for every member:
+PRIMARY_SETTINGS = (
+    "valid_lifetime",
+    "max_valid_lifetime",
+    "min_valid_lifetime",
+    "allocator",
+    "adaptive_lease_time_threshold",
+    "renew_timer",
+    "rebind_timer",
+    "decline_probation_period",
+    "reservations_global",
+    "reservations_in_subnet",
+    "reservations_out_of_pool",
+    "ddns_max_queue_size",
+    "ddns_user_context",
+)
+# And these the relationship:
+RELATIONSHIP_SETTINGS = ("d2_daemon", "ddns_enable_updates", "ddns_policy")
 
 
 def order_client_classes(classes):
@@ -376,14 +398,19 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         null=True,
         blank=True,
         related_name="servers",
+        verbose_name="D2 daemon",
         help_text=(
-            "D2 daemon this server forwards NCRs to. Ignored when the server "
-            "is in an HA relationship with the field set."
+            "D2 daemon this server forwards NCRs to. Not used while the server is in an HA "
+            "relationship, which sets the daemon of its members."
         ),
     )
     ddns_enable_updates = models.BooleanField(
         default=True,
-        help_text="Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates)",
+        verbose_name="DDNS updates",
+        help_text=(
+            "Globally enable DDNS updates on this DHCP server (dhcp-ddns.enable-updates). Not used while "
+            "the server is in an HA relationship, which sets it for its members."
+        ),
     )
     ddns_policy = models.ForeignKey(
         "DDNSPolicy",
@@ -391,7 +418,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         null=True,
         blank=True,
         related_name="servers",
-        help_text="Server-level DDNS policy (ddns-* tunables)",
+        verbose_name="DDNS policy",
+        help_text=(
+            "Server-level DDNS policy (ddns-* tunables). Not used while the server is in an HA "
+            "relationship, which sets the policy of its members."
+        ),
     )
 
     # Control Socket
@@ -856,12 +887,22 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         if logging_problems:
             raise ValidationError(logging_problems)
 
-        validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
+        self._validate_settings_set_elsewhere()
+        # What its primary sets for this server is checked there. What the server has stored
+        # of it is not used, and it could not correct it: a change is refused above. A server
+        # that is added brings its own along, and only now has the fields to correct them.
+        sets_its_own = self.settings_source is self
+        checks_its_own = sets_its_own or self.pk is None
+        if checks_its_own:
+            validate_lease_timers(self.renew_timer, self.rebind_timer, self.valid_lifetime)
         lease_problems = self.lease_problems()
+        if checks_its_own and not sets_its_own:
+            lease_problems = {**self._brought_lease_problems(), **lease_problems}
         if lease_problems:
             raise ValidationError(lease_problems)
         self._validate_boot_fields()
-        validate_user_context(self.ddns_user_context, "ddns_user_context")
+        if checks_its_own:
+            validate_user_context(self.ddns_user_context, "ddns_user_context")
 
         # Validate the PKI identity
         self._validate_pki_identity()
@@ -896,40 +937,129 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
 
         self._validate_ha_change_keeps_objects_served()
 
+    def rendering_servers(self):
+        """The servers whose configuration has this server's settings and subnets.
+
+        Itself, and for the primary of an HA relationship every other member too.
+        """
+        if not (self.ha_relationship_id and self.ha_role == "primary"):
+            return [self]
+        return [self, *(member for member in self.ha_relationship.servers.order_by("name") if member.pk != self.pk)]
+
     def lease_problems(self):
         """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
 
-        Covers the subnets this server serves too: a subnet takes the server's
-        min valid lifetime and allocator where its own are blank, and runs the
-        server's Kea version.
+        The settings are those in effect, which in an HA relationship are the primary's:
+        what another member has stored of them is not checked, as nothing uses it. A
+        problem this server cannot solve itself, being its primary's, has no field
+        (NON_FIELD_ERRORS). Each member runs its own Kea version, so the primary's
+        threshold is held against every member's.
+
+        Covers the subnets this server serves too: a subnet takes the min valid
+        lifetime and allocator in effect where its own are blank.
         """
-        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_valid_lifetime)
-        problem = threshold_problem(self.adaptive_lease_time_threshold, self.allocator, self.effective_kea_version)
-        if problem:
-            errors.setdefault("adaptive_lease_time_threshold", problem[1])
-        if self.pk is None:
+        source = self.settings_source
+        own = source is self
+        servers = self.rendering_servers()
+
+        def field(name):
+            return name if own else NON_FIELD_ERRORS
+
+        def threshold_problems(threshold, allocator):
+            """(cause, server, message): "kea_version" for each server that refuses it, "allocator" once."""
+            for server in servers:
+                problem = threshold_problem(threshold, allocator, server.effective_kea_version)
+                if problem:
+                    yield problem[0], server, problem[1]
+                    if problem[0] == "allocator":
+                        return
+
+        errors = {}
+        for name, message in lifetime_problems(
+            source.min_valid_lifetime, source.valid_lifetime, source.max_valid_lifetime
+        ).items():
+            errors.setdefault(field(name), message if own else f"Primary {source}: {message}")
+
+        for cause, server, message in threshold_problems(source.adaptive_lease_time_threshold, source.allocator):
+            if own:
+                # Its own threshold, which another member's Kea may refuse too
+                name = "adaptive_lease_time_threshold"
+                message = message if server is self else f"Server {server}: {message}"
+            else:
+                # Its primary's threshold leaves it its Kea version to change
+                name = "kea_version" if cause == "kea_version" else NON_FIELD_ERRORS
+                message = f"Primary {source} sets an adaptive lease time threshold. {message}"
+            errors.setdefault(name, message)
+        if self.pk is None and own:
+            # It has no subnets yet. A member that is added gets its primary's.
             return errors
 
         for subnet in self.get_effective_subnet_items():
             if (
                 subnet.min_valid_lifetime is None
-                and self.min_valid_lifetime is not None
-                and self.min_valid_lifetime > subnet.valid_lifetime
+                and source.min_valid_lifetime is not None
+                and source.min_valid_lifetime > subnet.valid_lifetime
             ):
                 errors.setdefault(
-                    "min_valid_lifetime",
-                    f"Subnet {subnet} has a valid lifetime of {subnet.valid_lifetime}, below this minimum, "
+                    field("min_valid_lifetime"),
+                    f"Subnet {subnet} has a valid lifetime of {subnet.valid_lifetime}, below "
+                    f"{'this minimum' if own else f'the minimum of primary {source}'}, "
                     "which it takes as it sets none of its own. KEA would refuse the configuration.",
                 )
-            problem = threshold_problem(
-                subnet.adaptive_lease_time_threshold,
-                subnet.allocator or self.allocator,
-                self.effective_kea_version,
-            )
-            if problem:
-                cause, message = problem
-                errors.setdefault(cause, f"Subnet {subnet}: {message}")
+            for cause, server, message in threshold_problems(
+                subnet.adaptive_lease_time_threshold, subnet.allocator or source.allocator
+            ):
+                if server is not self:
+                    name, message = NON_FIELD_ERRORS, f"Server {server}: {message}"
+                elif cause == "kea_version":
+                    name = "kea_version"
+                else:
+                    name = field("allocator")
+                errors.setdefault(name, f"Subnet {subnet}: {message}")
         return errors
+
+    def _brought_lease_problems(self):
+        """What is wrong with the lease settings a server brings into an HA relationship, keyed by field.
+
+        Its primary's are in effect, so these are stored for the day it leaves, and are
+        held to what a server of its own is held to.
+        """
+        errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_valid_lifetime)
+        problem = threshold_problem(self.adaptive_lease_time_threshold, self.allocator, self.effective_kea_version)
+        if problem:
+            errors["adaptive_lease_time_threshold"] = problem[1]
+        return errors
+
+    def set_elsewhere_message(self, name, owner):
+        """Why this server cannot change `name`, which `owner` sets for it."""
+        label = self._meta.get_field(name).verbose_name
+        label = label[:1].upper() + label[1:]
+        if owner is self.ha_relationship:
+            return f"{label} is set on HA relationship '{owner}', for all its members. Change it there."
+        return f"{label} comes from {owner}, the primary of HA relationship '{self.ha_relationship}'. Change it there."
+
+    def _validate_settings_set_elsewhere(self):
+        """Refuse a change to a setting another object sets for this server.
+
+        The value would be stored and never used. What the server has stored stays as
+        it is, and counts again when it leaves its HA relationship. A server that is
+        added is not checked: it has nothing stored yet.
+        """
+        if not self.pk:
+            return
+        elsewhere = self.settings_set_elsewhere()
+        if not elsewhere:
+            return
+        stored = DHCPServer.objects.filter(pk=self.pk).first()
+        if stored is None:
+            return
+        errors = {}
+        for name, owner in elsewhere.items():
+            model_field = self._meta.get_field(name)
+            if getattr(self, model_field.attname) != getattr(stored, model_field.attname):
+                errors[name] = self.set_elsewhere_message(name, owner)
+        if errors:
+            raise ValidationError(errors)
 
     def _validate_ctrl_socket_auth(self):
         """Validate the control socket credentials, and require them where Kea does.
@@ -1327,46 +1457,82 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return default_kea_version()
 
     @property
-    def effective_d2_daemon(self):
-        """Return the D2Daemon that actually applies to this server.
+    def settings_source(self):
+        """The server whose PRIMARY_SETTINGS this one renders.
 
-        HA precedence: if the server is in an HA relationship whose
-        ``d2_daemon`` is set, that wins — peers must agree on the
-        ``dhcp-ddns`` block.
+        In an HA relationship that is its primary, as for the subnets, client classes
+        and global options (see config_source()), so that a failover changes no lease
+        time. Outside HA, in a relationship without a primary, and for a member that is
+        being made the primary, it is the server itself.
         """
-        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
-            return self.ha_relationship.d2_daemon
-        return self.d2_daemon
+        source = self.config_source()
+        return self if self.ha_role == "primary" or source.pk == self.pk else source
+
+    def setting_owner(self, name):
+        """The object that sets ``name`` for this server: its HA relationship, its primary, or itself."""
+        if name in RELATIONSHIP_SETTINGS and self.ha_relationship_id:
+            return self.ha_relationship
+        if name in PRIMARY_SETTINGS:
+            return self.settings_source
+        return self
+
+    def setting_in_effect(self, name):
+        """The value of ``name`` this server's configuration is rendered with."""
+        return getattr(self.setting_owner(name), name)
+
+    def settings_set_elsewhere(self):
+        """The settings another object sets for this server, as {name: owner}.
+
+        What the server has stored of them is not used: its form leaves them out,
+        and clean() refuses a change to them.
+        """
+        if not self.ha_relationship_id:
+            return {}
+        owners = dict.fromkeys(RELATIONSHIP_SETTINGS, self.ha_relationship)
+        source = self.settings_source
+        if source is not self:
+            owners.update(dict.fromkeys(PRIMARY_SETTINGS, source))
+        return owners
+
+    def unused_ddns_settings(self):
+        """Why this member sends no DDNS updates, or none as its own settings say: a list of reasons.
+
+        A member takes the D2 daemon and the DDNS policy from its HA relationship. One it
+        has stored itself, in a relationship that sets none, is most likely what it used
+        before the relationship became the only place for them.
+        """
+        if not self.ha_relationship_id:
+            return []
+        relationship = self.ha_relationship
+        reasons = []
+        if self.d2_daemon_id and not relationship.d2_daemon_id:
+            reasons.append(
+                f"The server's own D2 daemon ({self.d2_daemon}) is not used: the members of an HA relationship "
+                f"take it from the relationship, and HA relationship '{relationship}' sets none, so this "
+                "server sends no DDNS updates. Set the D2 daemon on the relationship."
+            )
+        if self.ddns_policy_id and not relationship.ddns_policy_id:
+            reasons.append(
+                f"The server's own DDNS policy ({self.ddns_policy}) is not used: the members of an HA "
+                f"relationship take it from the relationship, and HA relationship '{relationship}' sets none. "
+                "Set the DDNS policy on the relationship."
+            )
+        return reasons
+
+    @property
+    def effective_d2_daemon(self):
+        """The D2 daemon this server sends its updates to: its HA relationship's, or outside HA its own."""
+        return self.setting_in_effect("d2_daemon")
 
     @property
     def effective_ddns_policy(self):
-        """Return the DDNSPolicy that actually applies to this server.
-
-        HA precedence: when the server is in an HA relationship whose
-        ``ddns_policy`` is set, that wins so peers emit identical
-        ``ddns-*`` overrides at the Dhcp4/6 root level.
-        """
-        if self.ha_relationship_id and self.ha_relationship.ddns_policy_id:
-            return self.ha_relationship.ddns_policy
-        return self.ddns_policy
-
-    def _effective_ddns_field(self, name, blank_sentinel=""):
-        """Resolve a DDNS scalar with HA precedence.
-
-        When the server is in an HA relationship whose ``d2_daemon`` is set,
-        the relationship's value wins so peers stay in sync. Otherwise the
-        server's own value is used. ``blank_sentinel`` lets callers treat
-        empty strings as "unset" without overriding meaningful zero/False
-        values on numeric/boolean fields.
-        """
-        if self.ha_relationship_id and self.ha_relationship.d2_daemon_id:
-            return getattr(self.ha_relationship, name)
-        return getattr(self, name)
+        """The DDNS policy rendered at the Dhcp4 root: its HA relationship's, or outside HA its own."""
+        return self.setting_in_effect("ddns_policy")
 
     @property
     def effective_ddns_enable_updates(self):
-        """Whether the rendered ``dhcp-ddns`` block enables updates: the HA relationship's value when it sets the D2 daemon."""
-        return self._effective_ddns_field("ddns_enable_updates")
+        """Whether the ``dhcp-ddns`` block enables updates: its HA relationship's value, or outside HA its own."""
+        return self.setting_in_effect("ddns_enable_updates")
 
     def effective_ddns_block(self):
         """Build the ``dhcp-ddns`` block for kea-dhcp4/6, or None if not configured."""
@@ -1380,10 +1546,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
             "ncr-protocol": daemon.ncr_protocol,
             "ncr-format": daemon.ncr_format,
         }
-        if self.ddns_max_queue_size is not None:
-            block["max-queue-size"] = self.ddns_max_queue_size
-        if self.ddns_user_context:
-            block["user-context"] = self.ddns_user_context
+        source = self.settings_source
+        if source.ddns_max_queue_size is not None:
+            block["max-queue-size"] = source.ddns_max_queue_size
+        if source.ddns_user_context:
+            block["user-context"] = source.ddns_user_context
         return block
 
     def derived_ddns(self):
@@ -1573,7 +1740,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         """
         if not self.ha_relationship_id:
             return self
-        return self.ha_relationship.get_primary_server() or self
+        primary = self.ha_relationship.get_primary_server()
+        # This object, not a second copy of its row: what is being saved is what is checked
+        if primary is None or primary.pk == self.pk:
+            return self
+        return primary
 
     def get_effective_subnet_items(self):
         """The subnets this server serves: those of its config_source()."""
@@ -1637,6 +1808,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         daemon = self.effective_d2_daemon if ddns_enabled() else None
         if daemon is not None:
             problems.extend(ConfigProblem(ERROR, message, daemon) for message in daemon.configuration_errors())
+        if ddns_enabled():
+            problems.extend(ConfigProblem(WARNING, message, self) for message in self.unused_ddns_settings())
 
         for subnet in self.get_unreachable_subnet_restrictions():
             problems.append(
@@ -1895,34 +2068,39 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         return {"Dhcp4": dhcp4}
 
     def _kea_server_keys(self):
-        """The Dhcp4 keys the server's own fields give: lifetimes, reservation modes, sockets and loggers."""
+        """The Dhcp4 keys the server's fields give: lifetimes, reservation modes, sockets and loggers.
+
+        The lifetimes and reservation modes are the primary's in HA (see settings_source);
+        the sockets, the loggers and the Kea version are each member's own.
+        """
+        source = self.settings_source
         dhcp4 = {
             "interfaces-config": {
                 "interfaces": ["*"],  # Placeholder - should be configured per deployment
             },
-            "valid-lifetime": self.valid_lifetime,
-            "max-valid-lifetime": self.max_valid_lifetime,
+            "valid-lifetime": source.valid_lifetime,
+            "max-valid-lifetime": source.max_valid_lifetime,
             # Global reservation mode defaults (subnets can override per-subnet)
-            "reservations-global": self.reservations_global,
-            "reservations-in-subnet": self.reservations_in_subnet,
-            "reservations-out-of-pool": self.reservations_out_of_pool,
+            "reservations-global": source.reservations_global,
+            "reservations-in-subnet": source.reservations_in_subnet,
+            "reservations-out-of-pool": source.reservations_out_of_pool,
         }
 
         # Omitted rather than defaulted, so the rendered config does not assert a
         # value the operator never chose.
         render_lease_keys(
             dhcp4,
-            self.min_valid_lifetime,
-            self.allocator,
-            self.adaptive_lease_time_threshold,
+            source.min_valid_lifetime,
+            source.allocator,
+            source.adaptive_lease_time_threshold,
             self.effective_kea_version,
         )
-        if self.decline_probation_period is not None:
-            dhcp4["decline-probation-period"] = self.decline_probation_period
-        if self.renew_timer is not None:
-            dhcp4["renew-timer"] = self.renew_timer
-        if self.rebind_timer is not None:
-            dhcp4["rebind-timer"] = self.rebind_timer
+        if source.decline_probation_period is not None:
+            dhcp4["decline-probation-period"] = source.decline_probation_period
+        if source.renew_timer is not None:
+            dhcp4["renew-timer"] = source.renew_timer
+        if source.rebind_timer is not None:
+            dhcp4["rebind-timer"] = source.rebind_timer
 
         # Add control sockets if configured
         control_sockets = self.get_control_sockets()

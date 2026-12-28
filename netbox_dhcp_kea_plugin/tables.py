@@ -892,7 +892,7 @@ class DDNSPolicyTable(NetBoxTable):
     ddns_conflict_resolution_mode = tables.Column(verbose_name="Conflict Mode")
     servers_count = tables.Column(
         verbose_name="Servers",
-        accessor="servers__count",
+        empty_values=(),
         orderable=False,
         linkify=False,
     )
@@ -933,6 +933,10 @@ class DDNSPolicyTable(NetBoxTable):
             "pools_count",
         )
         exclude = ("id",)
+
+    def render_servers_count(self, record):
+        # Those the policy is in effect for: a member of an HA relationship takes the relationship's
+        return record.servers_using().count()
 
 
 class HAMemberTable(NetBoxTable):

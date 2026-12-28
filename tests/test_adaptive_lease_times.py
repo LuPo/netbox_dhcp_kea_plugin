@@ -239,15 +239,15 @@ def pair(dhcp_server_factory):
     return relationship, primary, standby
 
 
-def test_subnet_is_checked_against_every_member(pair, subnet_factory):
+def test_subnet_takes_the_primarys_allocator_on_every_member(pair, subnet_factory):
+    """The standby has stored none, and Kea's default is not flq: but it renders the primary's."""
     _relationship, primary, standby = pair
     primary.allocator = "flq"
     primary.save()
     subnet = adaptive(subnet_factory(server=primary), allocator="")
 
-    problems = subnet.lease_problems()
-
-    assert "alt-standby" in problems["adaptive_lease_time_threshold"]
+    assert standby.allocator == ""
+    assert subnet.lease_problems() == {}
 
 
 def test_ha_version_lowered_under_a_threshold_is_refused(pair, subnet_factory):

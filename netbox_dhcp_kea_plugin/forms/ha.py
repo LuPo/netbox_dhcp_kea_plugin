@@ -58,16 +58,15 @@ class DHCPHARelationshipForm(StoredSecretFormMixin, NetBoxModelForm):
         required=False,
         label="D2 daemon",
         help_text=(
-            "Shared Kea D2 daemon for all member servers. When set, each member's standalone D2 daemon is ignored."
+            "Kea D2 daemon of all member servers. Blank, the members send no DDNS updates: a member's own "
+            "D2 daemon is not used."
         ),
     )
     ddns_policy = DynamicModelChoiceField(
         queryset=DDNSPolicy.objects.all(),
         required=False,
         label="DDNS policy",
-        help_text=(
-            "Shared DDNS policy for all member servers. When set, each member's standalone DDNS policy is ignored."
-        ),
+        help_text=("DDNS policy of all member servers. A member's own DDNS policy is not used."),
     )
 
     fieldsets = ShownFieldSets(

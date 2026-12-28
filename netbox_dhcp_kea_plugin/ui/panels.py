@@ -10,6 +10,7 @@ from netbox_dhcp_kea_plugin.models.reservation_profiles import PICKERS
 from netbox_dhcp_kea_plugin.ui.attrs import (
     DefaultedAttr,
     DefaultedChoiceAttr,
+    FromPrimaryAttr,
     InheritedBooleanAttr,
     InheritedFromHAAttr,
     JSONAttr,
@@ -724,8 +725,29 @@ class ContextAlertsPanel(panels.Panel):
         return bool(context["alerts"])
 
 
-def _ha_owns_ddns(server):
-    return bool(server.ha_relationship_id and server.ha_relationship.d2_daemon_id)
+def _in_ha(server):
+    return bool(server.ha_relationship_id)
+
+
+class FromPrimaryPanel(AttributesPanel):
+    """Settings the primary sets for every member of an HA relationship (PRIMARY_SETTINGS).
+
+    Shows the values in effect, and on another member's page whose they are.
+    """
+
+    accessor = "object.settings_source"
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        server, source = context.get("object"), ctx["object"]
+        if server is not None and source is not None and source.pk != server.pk:
+            ctx["title"] = format_html(
+                '{} <small class="ms-2 fw-normal text-secondary">from primary <a href="{}">{}</a></small>',
+                self.title,
+                source.get_absolute_url(),
+                source,
+            )
+        return ctx
 
 
 class DHCPServerPanel(AttributesPanel):
@@ -840,7 +862,7 @@ class DHCPServerProxyPanel(AttributesPanel):
     )
 
 
-class DHCPServerReservationDefaultsPanel(AttributesPanel):
+class DHCPServerReservationDefaultsPanel(FromPrimaryPanel):
     title = _("Reservation Mode Defaults")
 
     reservations_global = attrs.BooleanAttr("reservations_global")
@@ -860,7 +882,7 @@ class DHCPServerBootPanel(AttributesPanel):
     boot_file_name = attrs.TextAttr("boot_file_name")
 
 
-class DHCPServerLeasePanel(AttributesPanel):
+class DHCPServerLeasePanel(FromPrimaryPanel):
     title = _("Lease Handling")
 
     valid_lifetime = SecondsAttr("valid_lifetime")
@@ -899,15 +921,16 @@ class DHCPServerLeasePanel(AttributesPanel):
 class DHCPServerDDNSPanel(AttributesPanel):
     title = _("DDNS")
 
-    effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_ha_owns_ddns, label=_("D2 Daemon"))
+    # The relationship's for a member, the primary's for the last two: each row says so
+    effective_d2_daemon = InheritedFromHAAttr("effective_d2_daemon", inherited=_in_ha, label=_("D2 Daemon"))
     effective_ddns_enable_updates = InheritedFromHAAttr(
-        "effective_ddns_enable_updates", inherited=_ha_owns_ddns, is_boolean=True, label=_("Updates Enabled")
+        "effective_ddns_enable_updates", inherited=_in_ha, is_boolean=True, label=_("Updates Enabled")
     )
-    effective_ddns_policy = InheritedFromHAAttr(
-        "effective_ddns_policy",
-        inherited=lambda server: bool(server.ha_relationship_id and server.ha_relationship.ddns_policy_id),
-        label=_("DDNS Policy"),
+    effective_ddns_policy = InheritedFromHAAttr("effective_ddns_policy", inherited=_in_ha, label=_("DDNS Policy"))
+    ddns_max_queue_size = FromPrimaryAttr(
+        DefaultedAttr("ddns_max_queue_size", default_label=_("1024 (KEA default)")), label=_("Max Queue Size")
     )
+    ddns_user_context = FromPrimaryAttr(JSONAttr("ddns_user_context"), label=_("User Context"))
 
 
 def secret_files_panel():

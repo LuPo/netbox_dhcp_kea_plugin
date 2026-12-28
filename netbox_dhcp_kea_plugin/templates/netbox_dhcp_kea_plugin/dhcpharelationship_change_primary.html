@@ -37,6 +37,13 @@
         <li>{% trans "its next server, server hostname and boot file name" %}</li>
       {% endif %}
     </ul>
+    <p>
+      {% blocktrans trimmed %}
+        The new primary also takes over what the primary sets for every member: lease handling, the
+        reservation mode defaults, the DDNS queue size and the DDNS user context. The members'
+        configurations stay as they are.
+      {% endblocktrans %}
+    </p>
     {% render_field form.new_primary %}
   {% else %}
     <p>

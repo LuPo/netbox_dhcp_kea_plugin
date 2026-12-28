@@ -148,12 +148,14 @@ class DHCPHARelationshipChangePrimaryView(generic.ObjectEditView):
                 if moved["boot_fields"]:
                     text = _(
                         "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
-                        "{subnets} subnet(s), {classes} client class(es), {options} option data, and the boot fields."
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data, the boot fields, "
+                        "and its lease handling and reservation modes."
                     )
                 else:
                     text = _(
                         "{new_primary} is now the primary of {relationship}. Moved from {former_primary}: "
-                        "{subnets} subnet(s), {classes} client class(es), {options} option data."
+                        "{subnets} subnet(s), {classes} client class(es), {options} option data, "
+                        "and its lease handling and reservation modes."
                     )
                 messages.success(
                     request,

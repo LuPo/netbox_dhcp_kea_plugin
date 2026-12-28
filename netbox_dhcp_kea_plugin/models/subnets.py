@@ -356,24 +356,26 @@ class Subnet(BootFieldsModel, NetBoxModel):
     def lease_problems(self):
         """What KEA would refuse or ignore in the lifetimes and adaptive lease times, keyed by field.
 
-        Blank, the min valid lifetime and the allocator come from each server that
-        serves the subnet, and the threshold needs that server's Kea version.
+        Blank, the min valid lifetime and the allocator are those in effect on each
+        server that serves the subnet, which in an HA relationship are the primary's.
+        The threshold needs each server's own Kea version.
         """
         errors = lifetime_problems(self.min_valid_lifetime, self.valid_lifetime, self.max_lifetime)
         for server in self.rendering_servers():
+            source = server.settings_source
             if (
                 self.min_valid_lifetime is None
-                and server.min_valid_lifetime is not None
-                and server.min_valid_lifetime > self.valid_lifetime
+                and source.min_valid_lifetime is not None
+                and source.min_valid_lifetime > self.valid_lifetime
             ):
                 errors.setdefault(
                     "valid_lifetime",
                     f"Valid lifetime ({self.valid_lifetime}) is below the min valid lifetime of server "
-                    f"{server} ({server.min_valid_lifetime}), which the subnet takes as it sets none of its own.",
+                    f"{source} ({source.min_valid_lifetime}), which the subnet takes as it sets none of its own.",
                 )
             problem = threshold_problem(
                 self.adaptive_lease_time_threshold,
-                self.allocator or server.allocator,
+                self.allocator or source.allocator,
                 server.effective_kea_version,
             )
             if problem:

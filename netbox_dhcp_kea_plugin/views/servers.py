@@ -10,6 +10,7 @@ from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.ui import layout
 from netbox.ui.panels import PluginContentPanel, TemplatePanel
 from netbox.views import generic
+from utilities.htmx import htmx_partial
 from utilities.views import ViewTab, register_model_view
 
 from .. import filtersets, forms, models, tables
@@ -52,6 +53,7 @@ class DHCPServerView(generic.ObjectView):
                 # Kea refuses the HA hook's configuration, so the member's page says why
                 ui_panels.ErrorListPanel("ha_errors", _("This server's HA relationship can't work as it is:")),
                 ui_panels.ContextAlertsPanel("pki_identity_advisories"),
+                ui_panels.ContextAlertsPanel("unused_ddns_settings"),
                 # Client-class problems and the HA standby note; each card shows only when it applies.
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/server_class_warnings.html"),
             )
@@ -64,15 +66,12 @@ class DHCPServerView(generic.ObjectView):
                 PluginContentPanel("left_page"),
             ),
             layout.Column(
+                # The values in effect: in HA the primary's, and the header says so
                 ui_panels.DHCPServerReservationDefaultsPanel(),
-                # A standby takes its subnets, classes and options from the primary.
-                ui_panels.ConditionalPanel(ui_panels.DHCPServerLeasePanel(), _configures_itself),
+                ui_panels.DHCPServerLeasePanel(),
                 # A non-primary member holds none: it renders the primary's
                 ui_panels.ConditionalPanel(ui_panels.DHCPServerBootPanel(), lambda server: server.has_boot_fields),
-                ui_panels.ConditionalPanel(
-                    ui_panels.DHCPServerDDNSPanel(),
-                    lambda server: ui_panels.ddns_enabled() and server.configures_itself(),
-                ),
+                ui_panels.ConditionalPanel(ui_panels.DHCPServerDDNSPanel(), ui_panels.ddns_enabled),
                 ui_panels.LoggingPanel(),
                 CustomFieldsPanel(),
                 PluginContentPanel("right_page"),
@@ -110,6 +109,8 @@ class DHCPServerView(generic.ObjectView):
             # Advisory only — a valid PKI name may be absent from NetBox's DNS
             # records, so this is shown rather than enforced at save time.
             "pki_identity_advisories": instance.pki_identity_advisories(),
+            # A D2 daemon or DDNS policy of the member's own, where its relationship sets none
+            "unused_ddns_settings": instance.unused_ddns_settings() if _ddns_enabled() else [],
             # Resolved once here rather than called from the template, which
             # would re-query for every reference.
             "pki_record": instance.pki_record(),
@@ -141,21 +142,25 @@ class DHCPServerEditView(generic.ObjectEditView):
 
     def get(self, request, *args, **kwargs):
         """Show info message when editing non-primary HA server."""
-
-        response = super().get(request, *args, **kwargs)
-
-        # If editing an existing non-primary HA server, inform the user
-        if kwargs.get("pk"):
-            obj = self.get_object()
+        # Said before the page is drawn, so that it is on this page and not on the next one,
+        # and not again each time a switch draws the form anew
+        if kwargs.get("pk") and not htmx_partial(request):
+            obj = self.get_object(**kwargs)
             if not obj.configures_itself():
                 messages.info(
                     request,
                     f"Note: '{obj.name}' is a {obj.get_ha_role_display()} server in HA. "
-                    f"Option data and client classes are managed on the primary server '{obj.config_source().name}' "
-                    f"and automatically shared with all HA peers.",
+                    f"Option data, client classes, lease handling and reservation modes are managed on the "
+                    f"primary server '{obj.config_source().name}' and automatically shared with all HA peers.",
+                )
+            if obj.ha_relationship_id and _ddns_enabled():
+                messages.info(
+                    request,
+                    f"The D2 daemon, DDNS updates and the DDNS policy are set on HA relationship "
+                    f"'{obj.ha_relationship}', for all its members.",
                 )
 
-        return response
+        return super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         """Handle form submission with HA redirect notification."""

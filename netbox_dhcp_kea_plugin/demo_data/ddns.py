@@ -124,9 +124,14 @@ class DDNSMixin:
                 self.tag_object(domain, demo_tag)
                 self.stdout.write(f"  Created: DDNS domain {zone.name} for {domain_scope or 'every server'}")
 
+        # The members of an HA relationship take the daemon and the switch from the relationship
+        owners = {}
         for server in servers:
-            server.d2_daemon = d2_daemon
-            server.ddns_enable_updates = True
-            if self.save_validated(server, f"DDNS settings of {server.name}"):
-                self.stdout.write(f"  DDNS updates on for {server.name} through {d2_daemon.name}")
+            owner = server.ha_relationship if server.ha_relationship_id else server
+            owners.setdefault((type(owner), owner.pk), owner)
+        for owner in owners.values():
+            owner.d2_daemon = d2_daemon
+            owner.ddns_enable_updates = True
+            if self.save_validated(owner, f"DDNS settings of {owner.name}"):
+                self.stdout.write(f"  DDNS updates on for {owner.name} through {d2_daemon.name}")
         return policy

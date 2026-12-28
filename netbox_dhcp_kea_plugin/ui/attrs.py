@@ -96,6 +96,24 @@ class ViewableSecretAttr(attrs.TemplatedAttr):
         }
 
 
+class FromPrimaryAttr(attrs.ObjectAttribute):
+    """Another attribute, read from the server that sets it for the members of an HA relationship.
+
+    Marked on the page of a member that takes it from its primary (see DHCPServer.settings_source).
+    """
+
+    def __init__(self, attr, **kwargs):
+        super().__init__(attr.accessor, **kwargs)
+        self.attr = attr
+
+    def render(self, obj, context):
+        source = obj.settings_source
+        value = self.attr.render(source, context)
+        if source.pk == obj.pk:
+            return value
+        return format_html('{} <span class="badge text-bg-info float-end">from primary</span>', value)
+
+
 class InheritedFromHAAttr(attrs.ObjectAttribute):
     """A value that an HA relationship may override, flagged when it does.
 

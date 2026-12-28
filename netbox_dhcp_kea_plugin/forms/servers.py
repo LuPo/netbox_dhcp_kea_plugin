@@ -2,7 +2,7 @@
 
 from dcim.choices import DeviceStatusChoices
 from django import forms
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db.models import Q
 from ipam.models import IPAddress, ServiceTemplate
 from netbox.forms import (
@@ -101,14 +101,15 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
         queryset=D2Daemon.objects.all(),
         required=False,
         label="D2 daemon",
-        help_text=(
-            "Kea D2 daemon to send NCRs to. Ignored when the server is in an HA relationship with D2 daemon set."
-        ),
+        help_text="Kea D2 daemon to send NCRs to. A member of an HA relationship takes the relationship's.",
     )
     ddns_policy = DynamicModelChoiceField(
         queryset=DDNSPolicy.objects.all(),
         required=False,
-        help_text="Server-level DDNS policy (ddns-* tunables)",
+        label="DDNS policy",
+        help_text=(
+            "Server-level DDNS policy (ddns-* tunables). A member of an HA relationship takes the relationship's."
+        ),
     )
 
     @shown_fieldsets
@@ -278,9 +279,17 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
                 "d2_daemon",
                 "ddns_enable_updates",
                 "ddns_policy",
+                "ddns_max_queue_size",
+                "ddns_user_context",
             ):
                 if fname in self.fields:
                     del self.fields[fname]
+
+        # What the HA relationship or the primary sets for this member is edited there.
+        # A new server has them all: it keeps what it is given, for when it is on its own.
+        if self.instance.pk:
+            for name in self.instance.settings_set_elsewhere():
+                self.fields.pop(name, None)
 
         # PKI identity. netbox_dns is optional, so pki_fqdn is always a plain
         # text field; when the DNS plugin is present we add a record picker in
@@ -431,12 +440,22 @@ class DHCPServerForm(NextServerFormMixin, StoredSecretFormMixin, NetBoxModelForm
         return cleaned_data
 
     def _update_errors(self, errors):
-        # The record picker stands in for the typed identity, so what the model says about
-        # the identity is shown on the picker: this form has no pki_fqdn field to show it on.
-        problems = getattr(errors, "error_dict", {})
-        if "pki_fqdn" in problems and "pki_record" in self.fields:
-            moved = {name: messages for name, messages in problems.items() if name != "pki_fqdn"}
-            moved["pki_record"] = [*moved.get("pki_record", []), *problems["pki_fqdn"]]
+        """Show what the model says about a field this form has left out.
+
+        Django raises for an error on a field the form lacks. The record picker stands in
+        for the typed identity, so an error on pki_fqdn is shown on the picker. Any other
+        goes to the top of the form: a control socket field of another socket type, or a
+        setting the primary sets for this member.
+        """
+        problems = getattr(errors, "error_dict", None)
+        if problems and any(name != NON_FIELD_ERRORS and name not in self.fields for name in problems):
+            moved = {}
+            for name, messages in problems.items():
+                if name == "pki_fqdn" and "pki_record" in self.fields:
+                    name = "pki_record"
+                elif name not in self.fields:
+                    name = NON_FIELD_ERRORS
+                moved.setdefault(name, []).extend(messages)
             errors = ValidationError(moved)
         super()._update_errors(errors)
 

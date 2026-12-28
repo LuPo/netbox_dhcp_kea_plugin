@@ -225,6 +225,12 @@ class TestAPI:
         assert resp.data["effective_kea_version"] == "3.2.1"
 
 
+def version_row(page):
+    """The Kea Version row of a server's page. Other rows have badges of their own."""
+    start = page.index("Kea Version")
+    return page[start : page.index("</tr>", start)]
+
+
 class TestPages:
     def test_the_server_page_shows_the_version_and_where_it_comes_from(self, client, pair, dhcp_server):
         ha, primary, _standby = pair
@@ -248,19 +254,20 @@ class TestPages:
         standby.save()
         client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
 
-        page = client.get(standby.get_absolute_url()).content.decode()
+        row = version_row(client.get(standby.get_absolute_url()).content.decode())
 
-        assert "from HA relationship" not in page
-        assert "plugin default" not in page
+        assert "3.2" in row
+        assert "from HA relationship" not in row
+        assert "plugin default" not in row
 
     def test_a_blank_member_of_a_blank_relationship_runs_the_plugin_default(self, client, pair):
         _ha, primary, _standby = pair
         client.force_login(get_user_model().objects.create_superuser(username="kea-version-ui", password="x"))
 
-        page = client.get(primary.get_absolute_url()).content.decode()
+        row = version_row(client.get(primary.get_absolute_url()).content.decode())
 
-        assert "plugin default" in page
-        assert "from HA relationship" not in page
+        assert "plugin default" in row
+        assert "from HA relationship" not in row
 
     def test_the_relationship_page_says_when_its_members_differ(self, client, pair):
         ha, _primary, standby = pair
