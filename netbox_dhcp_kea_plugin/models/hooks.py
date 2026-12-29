@@ -1,5 +1,7 @@
 """Kea hook libraries and the groups that load them."""
 
+import posixpath
+
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -22,6 +24,12 @@ def join_library_path(directory, library_name):
     if not directory:
         return library_name
     return f"{directory.rstrip('/')}/{library_name.lstrip('/')}"
+
+
+# Libraries Kea loads only with a ``parameters`` map in their entry, even an empty one, by
+# the library's file name. Without it: "params must not be null", as kea-dhcp4 -T answers
+# on Kea 3.0.5 and 3.2.1.
+NEED_A_PARAMETERS_MAP = frozenset({"libdhcp_ddns_tuning.so", "libdhcp_ping_check.so"})
 
 
 class Hook(NetBoxModel):
@@ -126,6 +134,11 @@ class Hook(NetBoxModel):
         """
         return join_library_path(base_path, self.library_name)
 
+    @property
+    def library_file(self):
+        """The library's file name: a custom hook may give a path."""
+        return posixpath.basename(self.library_name)
+
     def to_kea_dict(self, base_path=""):
         """Generate the KEA hooks-libraries entry for this hook.
 
@@ -136,8 +149,8 @@ class Hook(NetBoxModel):
             Dictionary suitable for inclusion in KEA hooks-libraries array
         """
         result = {"library": self.get_library_path(base_path)}
-        if self.parameters:
-            result["parameters"] = self.parameters
+        if self.parameters or self.library_file in NEED_A_PARAMETERS_MAP:
+            result["parameters"] = self.parameters or {}
         return result
 
 

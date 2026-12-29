@@ -39,6 +39,9 @@ Agents were given the base URL, but `server.env` had no `STORK_REST_BASE_URL`, s
 ### Fixed — the DHCP server form crashed when a member of a proxied HA relationship had no PKI record
 With the DNS integration, saving a server whose HA relationship uses the reverse proxy gave a server error when its PKI record was cleared, and when a server without one was added to the relationship. The form now says on the PKI record field that a PKI identity is required.
 
+### Fixed — DDNS Tuning and Ping Check could not be loaded with their defaults
+`libdhcp_ddns_tuning.so` and `libdhcp_ping_check.so` need a `parameters` map in their entry, even an empty one. The plugin left it out for a hook without parameters, and Kea refused the configuration with `params must not be null`. Their entry now has `"parameters": {}`.
+
 ### Fixed — forms showed a heading or a label for fields they had left out
 The D2 daemon form kept the label "Listener" in listener mode *Local*, and the form of a DHCP server that is not the primary of its HA relationship kept the headings "DHCP Configuration" and "Boot Options", each with nothing under it. A group or a row without fields is no longer drawn, in any form.
 
