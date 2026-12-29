@@ -51,6 +51,12 @@ def run_kea(binary, flag, config, directory, name):
     return f"{name}: {binary} {flag} exited {result.returncode}\n{result.stdout}{result.stderr}"
 
 
+def installed_version():
+    """The installed Kea's version as ``kea-dhcp4 -v`` prints it, such as 3.0.5."""
+    result = subprocess.run([KEA_DHCP4, "-v"], capture_output=True, text=True, timeout=120, check=True)
+    return result.stdout.strip()
+
+
 def dhcp4_refusal(config, directory, name="dhcp4.json"):
     """What kea-dhcp4 says when it refuses the configuration, else None."""
     return run_kea(KEA_DHCP4, "-T", config, directory, name)
