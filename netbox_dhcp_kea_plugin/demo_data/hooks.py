@@ -14,7 +14,9 @@ class HooksMixin:
 
         Creates sample hook groups that demonstrate common KEA hook configurations:
         - A "Basic DHCP4 Hooks" group with essential hooks for DHCPv4
-        - A "HA Hooks" group for High Availability setups
+        - An "Extended DHCP4 Hooks" group with more commands
+
+        The HA library is in neither: the plugin gives it to the members of an HA relationship.
         """
         self.stdout.write("\nCreating HookGroup objects...")
 
@@ -24,7 +26,7 @@ class HooksMixin:
             {
                 "name": "Basic DHCP4 Hooks",
                 "description": "Essential hooks for DHCPv4 operations including lease commands and statistics",
-                "hook_names": ["Lease Commands", "Statistics Commands", "High Availability"],
+                "hook_names": ["Lease Commands", "Statistics Commands"],
             },
             {
                 "name": "Extended DHCP4 Hooks",

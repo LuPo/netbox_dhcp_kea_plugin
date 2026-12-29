@@ -8,6 +8,13 @@ A DHCP server behind the reverse proxy published its HTTP control socket and its
 ### Added — a hook library that lacks a parameter Kea needs is named
 Lease Query, Flexible Option, Run Script and, before Kea 3.2, Flexible Identifier don't load without a parameter, and Kea then refuses the whole configuration. The hooks in the catalogue have none, so a server with one of them in a hook group got a configuration that failed at deployment, with nothing in NetBox saying why. Such a hook is now an error among the configuration problems of every server that loads it, on the *KEA Configuration* tab and in the REST API, and the hook's page says which parameter is missing. The hook stays in the configuration, and saving it is not refused.
 
+### Changed — the High Availability hook is gone from the catalogue
+The plugin gives Kea `libdhcp_ha.so` itself for the members of an HA relationship, with the relationship's parameters, and Kea refuses the library without them. The catalogue still had a *High Availability* hook, and a server outside an HA relationship with that hook in a hook group got a configuration Kea refused, unless the hook's parameters had been filled in by hand. The hook is removed from the catalogue and from the hook groups it was in, and a hook can't name the library any more. A custom hook that already names it is left out of every configuration, and the configuration problems of the DHCP servers it is on say so until you delete it.
+
+If you set HA up by hand in that hook's parameters, move it to an HA relationship before you upgrade: the hook is deleted with its parameters, and the server then runs without HA.
+
+A member's configuration stays the same, with one exception: where its hook groups have different directories and one of them listed the hook, the library is now looked up in Kea's own hooks directory.
+
 ### Changed — the members of an HA relationship take each shared setting from one place
 Lease handling, the reservation mode defaults, *DDNS max queue size* and *DDNS user context* were each member's own, so a standby could give out other lease times than its primary. They now come from the primary, as the subnets, client classes and global options do, and *Change primary* hands them to the new one. The D2 daemon, DDNS updates and the DDNS policy could be set on a member and on its relationship, and the relationship's won where it had one. They now come from the relationship alone.
 

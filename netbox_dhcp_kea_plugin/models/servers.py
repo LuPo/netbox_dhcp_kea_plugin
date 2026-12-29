@@ -40,7 +40,7 @@ from .defaults import (
     get_default_server_max_valid_lifetime,
     get_default_server_valid_lifetime,
 )
-from .hooks import hooks_to_load, join_library_path
+from .hooks import HA_LIBRARY, hooks_to_load, join_library_path
 from .leases import (
     ALLOCATOR_CHOICES,
     THRESHOLD_VALIDATORS,
@@ -1865,12 +1865,22 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         ]
 
     def hook_problems(self):
-        """A ConfigProblem for each hook library Kea is given for this server and would not load."""
+        """A ConfigProblem for each hook library Kea would not load for this server, or is not given."""
         problems = []
-        for hook, _hook_group in hooks_to_load(self.hook_groups.all(), "kea-dhcp4"):
+        left_out = []
+        for hook, _hook_group in hooks_to_load(self.hook_groups.all(), "kea-dhcp4", left_out):
             message = hook.load_problem(self.effective_kea_version)
             if message:
                 problems.append(ConfigProblem(ERROR, message, hook))
+        for hook in left_out:
+            problems.append(
+                ConfigProblem(
+                    WARNING,
+                    f"The hook is left out: the plugin gives Kea {HA_LIBRARY} itself, for the members of an HA "
+                    "relationship. Delete the hook.",
+                    hook,
+                )
+            )
         return problems
 
     def _resolve_ha_library_path(self, library_name):
@@ -1885,6 +1895,7 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
            whose ``library_name`` matches *library_name*, that group's
            ``library_path`` is used. This way, a hook that is explicitly
            managed through a group always uses that group's directory.
+           Not for the HA library, which no hook names.
         2. Otherwise, if all the server's hook groups share one
            ``library_path``, that one is used.
         3. Otherwise (no hook groups, or groups with different directories)
@@ -1902,10 +1913,11 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         hook_groups = list(self.hook_groups.prefetch_related("hooks").all())
 
         # 1. A group that lists the library decides its directory
-        for group in hook_groups:
-            for hook in group.hooks.all():
-                if hook.library_name == library_name:
-                    return hook.get_library_path(group.library_path)
+        if library_name != HA_LIBRARY:
+            for group in hook_groups:
+                for hook in group.hooks.all():
+                    if hook.library_name == library_name:
+                        return hook.get_library_path(group.library_path)
 
         # 2. The one directory all the server's groups share; 3. else Kea's own
         distinct_paths = {group.library_path for group in hook_groups}
@@ -2245,13 +2257,10 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
                 hooks_libraries.append({"library": lease_cmds_lib})
                 seen_libraries.add(lease_cmds_lib)
 
-            # Add HA hook with configuration
-            ha_lib = self._resolve_ha_library_path("libdhcp_ha.so")
-            # Remove any existing HA hook entry (we need to add our configured one)
-            hooks_libraries = [h for h in hooks_libraries if h.get("library") != ha_lib]
+            # The HA hook with the relationship's configuration: no hook group gives this library
             hooks_libraries.append(
                 {
-                    "library": ha_lib,
+                    "library": self._resolve_ha_library_path(HA_LIBRARY),
                     "parameters": {"high-availability": [ha_config]},
                 }
             )
