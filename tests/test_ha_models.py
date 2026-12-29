@@ -1285,21 +1285,21 @@ class TestResolveHALibraryPath:
 
         server = dhcp_server_factory()
 
-        ha_hook = Hook.objects.create(
-            name="HA Hook",
-            library_name="libdhcp_ha.so",
+        lease_cmds_hook = Hook.objects.create(
+            name="Lease Cmds Hook",
+            library_name="libdhcp_lease_cmds.so",
             allowed_processes=["kea-dhcp4"],
         )
         group = HookGroup.objects.create(
-            name="ha-group",
+            name="lease-cmds-group",
             library_path="/custom/path/hooks",
         )
-        group.hooks.add(ha_hook)
+        group.hooks.add(lease_cmds_hook)
         group.servers.add(server)
 
-        path = server._resolve_ha_library_path("libdhcp_ha.so")
+        path = server._resolve_ha_library_path("libdhcp_lease_cmds.so")
 
-        assert path == "/custom/path/hooks/libdhcp_ha.so"
+        assert path == "/custom/path/hooks/libdhcp_lease_cmds.so"
 
     def test_multiple_groups_same_library_path(self, dhcp_server_factory):
         """Multiple groups with the same library_path use that shared path."""
@@ -1347,9 +1347,9 @@ class TestResolveHALibraryPath:
 
         server = dhcp_server_factory()
 
-        ha_hook = Hook.objects.create(
-            name="HA Hook Explicit",
-            library_name="libdhcp_ha.so",
+        lease_cmds_hook = Hook.objects.create(
+            name="Lease Cmds Hook Explicit",
+            library_name="libdhcp_lease_cmds.so",
             allowed_processes=["kea-dhcp4"],
         )
 
@@ -1358,16 +1358,16 @@ class TestResolveHALibraryPath:
             library_path="/opt/kea/hooks",
         )
         group2 = HookGroup.objects.create(
-            name="ha-hooks",
+            name="lease-cmds-hooks",
             library_path="/usr/local/lib/kea/hooks",
         )
-        group2.hooks.add(ha_hook)
+        group2.hooks.add(lease_cmds_hook)
         group1.servers.add(server)
         group2.servers.add(server)
 
-        path = server._resolve_ha_library_path("libdhcp_ha.so")
+        path = server._resolve_ha_library_path("libdhcp_lease_cmds.so")
 
-        assert path == "/usr/local/lib/kea/hooks/libdhcp_ha.so"
+        assert path == "/usr/local/lib/kea/hooks/libdhcp_lease_cmds.so"
 
     def test_trailing_slash_in_library_path_is_handled(self, dhcp_server_factory):
         """Trailing slashes in library_path are stripped properly."""
@@ -1474,7 +1474,7 @@ class TestToKeaDictHAHooksLibraryPaths:
         assert lease_hook["library"] == "libdhcp_lease_cmds.so"
 
     def test_ha_hook_not_duplicated_when_in_hook_group(self, dhcp_server_factory):
-        """If the HA hook is already provided by a hook group, it should be replaced (not duplicated)."""
+        """A hook from before the plugin refused the HA library as a hook's is left out, not added twice."""
         from netbox_dhcp_kea_plugin.models import DHCPHARelationship, Hook, HookGroup
 
         relationship = DHCPHARelationship.objects.create(

@@ -45,7 +45,8 @@ This page is the reference catalogue of every model and capability the plugin ex
 
 - **Hooks** — one row per Kea hook library: its file name, the Kea processes that may load it, and optional parameters as a JSON object. The standard Kea libraries are created when the plugin is installed; the form lets you change only the parameters and tags of those. A custom hook takes a file name or a full path.
 - **Hook Groups** — a set of hooks, assigned to DHCP servers and, for `kea-dhcp-ddns` hooks such as GSS-TSIG, to D2 daemons. A server's `hooks-libraries` holds the hooks of its groups that `kea-dhcp4` may load, each library once. A group's `library_path` is empty by default, and the libraries render as bare file names such as `libdhcp_lease_cmds.so`.
-- **HA libraries are added for you** — a member of an HA relationship gets `libdhcp_lease_cmds.so` and `libdhcp_ha.so`, the latter with the relationship's `high-availability` parameters, without either being in a group. Their directory follows the server's hook groups: the group that lists the library, else the one directory all its groups share, else none.
+- **HA libraries are added for you** — a member of an HA relationship gets `libdhcp_lease_cmds.so` and `libdhcp_ha.so`, the latter with the relationship's `high-availability` parameters, without either being in a group. Their directory follows the server's hook groups: the one directory all its groups share, else none, and for `libdhcp_lease_cmds.so` first of all the group that lists it.
+- **`libdhcp_ha.so` comes from the HA relationship only** — Kea refuses the library without the relationship's parameters, so the catalogue has no hook for it, a hook can't name it, and a hook group never gives it to Kea. A custom hook that named it before this rule is left out of every configuration, and the [configuration problems](usage.md#configuration-problems) of the DHCP servers it is on say so until you delete it.
 
 ### What a library needs to load
 
@@ -66,7 +67,7 @@ A hook that lacks its parameter is an error among the [configuration problems](u
 
 The check is that the parameter is there and of the right kind, a list or text. What it holds is left to Kea, which still refuses a requester that is not an address, or a script that is not on the host.
 
-The plugin says nothing about the libraries that were not in the Kea builds the check ran on: `libddns_gss_tsig.so`, `libdhcp_cb_cmds.so`, `libdhcp_mysql.so`, `libdhcp_pgsql.so`, `libdhcp_rbac.so` and `libdhcp_user_chk.so`. Nor about `libdhcp_ha.so`, which needs its `high-availability` parameter: the plugin sets it for a member of an HA relationship, and in a hook group of any other server the library does not load.
+The plugin says nothing about the libraries that were not in the Kea builds the check ran on: `libddns_gss_tsig.so`, `libdhcp_cb_cmds.so`, `libdhcp_mysql.so`, `libdhcp_pgsql.so`, `libdhcp_rbac.so` and `libdhcp_user_chk.so`.
 
 !!! note "Kea loads hook libraries from its hooks directory only"
     Kea 3.0 and later look a bare file name up in their hooks directory, and refuse a library anywhere else: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. The directory differs between platforms, `/usr/lib64/kea/hooks` on RHEL and `/usr/lib/x86_64-linux-gnu/kea/hooks` on Debian and Ubuntu; `kea-dhcp4 -W` prints it, and the `KEA_HOOKS_PATH` environment variable overrides it. Leave a group's `library_path` empty and the same configuration works everywhere. If you set it, it has to be that directory.

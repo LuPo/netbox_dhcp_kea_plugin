@@ -28,6 +28,10 @@ def join_library_path(directory, library_name):
     return f"{directory.rstrip('/')}/{library_name.lstrip('/')}"
 
 
+# The library the plugin gives Kea itself, with the parameters of the server's HA relationship.
+# Kea refuses it without them, so no hook names it, and a hook group never gives it.
+HA_LIBRARY = "libdhcp_ha.so"
+
 # What a library needs in its entry before Kea loads it, by the library's file name, as
 # kea-dhcp4 -T answers on Kea 3.0.5 and 3.2.1. A library in neither table loads with no
 # parameters, or is one the check could not be run on.
@@ -75,14 +79,20 @@ NEEDED_PARAMETERS = {
 }
 
 
-def hooks_to_load(hook_groups, process):
+def hooks_to_load(hook_groups, process, left_out=None):
     """The hooks Kea is given for a process, each with the group it comes from.
 
-    A library is given once: the hook of the first group that has it.
+    A library is given once: the hook of the first group that has it. A hook saved
+    before the plugin refused the HA library as a hook's is not given: ``left_out``,
+    a list, gets each one.
     """
     seen_libraries = set()
     for hook_group in hook_groups:
         for hook in hook_group.get_hooks_for_process(process):
+            if hook.library_file == HA_LIBRARY:
+                if left_out is not None and hook not in left_out:
+                    left_out.append(hook)
+                continue
             library = hook.get_library_path(hook_group.library_path)
             if library not in seen_libraries:
                 seen_libraries.add(library)
@@ -152,13 +162,20 @@ class Hook(NetBoxModel):
         super().clean()
         if not self.allowed_processes:
             raise ValidationError({"allowed_processes": "At least one allowed process must be specified."})
+        if self.library_file == HA_LIBRARY:
+            raise ValidationError(
+                {
+                    "library_name": f"A hook can't name {HA_LIBRARY}: the plugin gives Kea that library itself, "
+                    "for the members of an HA relationship."
+                }
+            )
         self._validate_standard_fields()
 
     def _validate_standard_fields(self):
         """Hold every write path (form, API, CSV import) to the edit form's rule.
 
         The plugin ships the standard hooks: their library and processes are what
-        KEA has, and the HA rendering finds its hook by library name.
+        KEA has.
         """
         stored = None
         if self.pk:
@@ -193,8 +210,11 @@ class Hook(NetBoxModel):
 
     @property
     def library_file(self):
-        """The library's file name: a custom hook may give a path."""
-        return posixpath.basename(self.library_name)
+        """The library's file name, as Kea reads it.
+
+        A custom hook may give a path, and Kea takes off the space around a name.
+        """
+        return posixpath.basename(self.library_name.strip())
 
     def load_problem(self, kea_version=None):
         """Why Kea would not load the library with this hook's parameters, else None.
