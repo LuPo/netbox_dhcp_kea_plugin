@@ -53,6 +53,21 @@ Kea refuses a whole configuration when one of its hook libraries does not load, 
 
 `libdhcp_ddns_tuning.so` and `libdhcp_ping_check.so` need a `parameters` map, even an empty one. Their entry gets `"parameters": {}` when the hook sets none, so both work with their defaults.
 
+Four libraries need a parameter that only you can set:
+
+| Library | Parameter | What it holds |
+|---|---|---|
+| `libdhcp_lease_query.so` | `requesters` | A list with at least one address that lease queries come from, such as `["192.0.2.10"]` |
+| `libdhcp_flex_option.so` | `options` | A list of the options to add, change or remove. It may be empty. |
+| `libdhcp_run_script.so` | `name` | The path of the script to run |
+| `libdhcp_flex_id.so` | `identifier-expression` | The expression that gives a client's identifier. It may be empty, and Kea 3.2 and later load the library without it. |
+
+A hook that lacks its parameter is an error among the [configuration problems](usage.md#configuration-problems) of every server that loads it. The hook's own page says which parameter is missing, whether or not anything loads the hook. The hook stays in the configuration, and saving it is not refused: it is only wrong once a server loads it. The hooks of a D2 daemon are checked the same way, though none of these four is a library `kea-dhcp-ddns` loads.
+
+The check is that the parameter is there and of the right kind, a list or text. What it holds is left to Kea, which still refuses a requester that is not an address, or a script that is not on the host.
+
+The plugin says nothing about the libraries that were not in the Kea builds the check ran on: `libddns_gss_tsig.so`, `libdhcp_cb_cmds.so`, `libdhcp_mysql.so`, `libdhcp_pgsql.so`, `libdhcp_rbac.so` and `libdhcp_user_chk.so`. Nor about `libdhcp_ha.so`, which needs its `high-availability` parameter: the plugin sets it for a member of an HA relationship, and in a hook group of any other server the library does not load.
+
 !!! note "Kea loads hook libraries from its hooks directory only"
     Kea 3.0 and later look a bare file name up in their hooks directory, and refuse a library anywhere else: `invalid path specified: '/usr/lib64/kea/hooks', supported path is '/usr/lib/x86_64-linux-gnu/kea/hooks'`. The directory differs between platforms, `/usr/lib64/kea/hooks` on RHEL and `/usr/lib/x86_64-linux-gnu/kea/hooks` on Debian and Ubuntu; `kea-dhcp4 -W` prints it, and the `KEA_HOOKS_PATH` environment variable overrides it. Leave a group's `library_path` empty and the same configuration works everywhere. If you set it, it has to be that directory.
 

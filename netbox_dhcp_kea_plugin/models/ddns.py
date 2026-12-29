@@ -11,6 +11,7 @@ from netbox.models import NetBoxModel
 
 from .common import StoredSecretsMixin, secret_file_name_problem, validate_tsig_key_name, validate_user_context
 from .defaults import get_default_secret_backend
+from .hooks import hooks_to_load
 from .loggers import KeaLoggersModel
 from .servers import DHCPServer
 
@@ -410,7 +411,19 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
     def configuration_errors(self):
         """Why the emitted kea-dhcp-ddns.conf would not load, for the detail page."""
         _domains, domain_errors = self.derived_domains()
-        return list(self.config_problems().values()) + domain_errors
+        return list(self.config_problems().values()) + domain_errors + self.hook_errors()
+
+    def hook_errors(self):
+        """Each hook library kea-dhcp-ddns is given for this daemon and would not load, and why."""
+        errors = []
+        if self.pk is None:
+            # No hook groups yet
+            return errors
+        for hook, _hook_group in hooks_to_load(self.hook_groups.all(), "kea-dhcp-ddns"):
+            message = hook.load_problem()
+            if message:
+                errors.append(f"Hook {hook.name}: {message}")
+        return errors
 
     @property
     def listener_ip(self):
@@ -464,15 +477,10 @@ class D2Daemon(KeaLoggersModel, NetBoxModel):
 
     def get_hooks_libraries(self):
         """hooks-libraries entries for kea-dhcp-ddns, deduplicated by library path."""
-        hooks_libraries = []
-        seen_libraries = set()
-        for hook_group in self.hook_groups.all():
-            for hook_entry in hook_group.to_kea_hooks_libraries("kea-dhcp-ddns"):
-                library_path = hook_entry.get("library")
-                if library_path not in seen_libraries:
-                    seen_libraries.add(library_path)
-                    hooks_libraries.append(hook_entry)
-        return hooks_libraries
+        return [
+            hook.to_kea_dict(hook_group.library_path)
+            for hook, hook_group in hooks_to_load(self.hook_groups.all(), "kea-dhcp-ddns")
+        ]
 
     def to_kea_dict(self):
         """Emit the shared ``kea-dhcp-ddns.conf`` of a remote daemon.

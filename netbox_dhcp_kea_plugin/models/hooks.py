@@ -1,6 +1,8 @@
 """Kea hook libraries and the groups that load them."""
 
+import dataclasses
 import posixpath
+from collections.abc import Callable
 
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
@@ -26,10 +28,65 @@ def join_library_path(directory, library_name):
     return f"{directory.rstrip('/')}/{library_name.lstrip('/')}"
 
 
-# Libraries Kea loads only with a ``parameters`` map in their entry, even an empty one, by
-# the library's file name. Without it: "params must not be null", as kea-dhcp4 -T answers
-# on Kea 3.0.5 and 3.2.1.
+# What a library needs in its entry before Kea loads it, by the library's file name, as
+# kea-dhcp4 -T answers on Kea 3.0.5 and 3.2.1. A library in neither table loads with no
+# parameters, or is one the check could not be run on.
+
+# A ``parameters`` map, even an empty one: "params must not be null" otherwise
 NEED_A_PARAMETERS_MAP = frozenset({"libdhcp_ddns_tuning.so", "libdhcp_ping_check.so"})
+
+
+@dataclasses.dataclass(frozen=True)
+class NeededParameter:
+    """A parameter Kea does not load a hook library without."""
+
+    name: str
+    # What it holds, as a message says it after the name
+    holds: str
+    # Whether Kea loads the library with this value of it; None is a hook that has none
+    taken: Callable[[object], bool]
+    # The first Kea that loads the library when the hook leaves it out; () when every Kea
+    # needs it. A value of the wrong kind is refused by every Kea.
+    until: tuple = ()
+
+
+NEEDED_PARAMETERS = {
+    "libdhcp_lease_query.so": NeededParameter(
+        "requesters",
+        "a list with at least one address that lease queries come from",
+        lambda value: isinstance(value, list) and bool(value),
+    ),
+    "libdhcp_flex_option.so": NeededParameter(
+        "options",
+        "a list of the options to add, change or remove",
+        lambda value: isinstance(value, list),
+    ),
+    "libdhcp_run_script.so": NeededParameter(
+        "name",
+        "the path of the script to run",
+        lambda value: isinstance(value, str) and bool(value),
+    ),
+    "libdhcp_flex_id.so": NeededParameter(
+        "identifier-expression",
+        "the expression that gives a client's identifier",
+        lambda value: isinstance(value, str),
+        until=(3, 2),
+    ),
+}
+
+
+def hooks_to_load(hook_groups, process):
+    """The hooks Kea is given for a process, each with the group it comes from.
+
+    A library is given once: the hook of the first group that has it.
+    """
+    seen_libraries = set()
+    for hook_group in hook_groups:
+        for hook in hook_group.get_hooks_for_process(process):
+            library = hook.get_library_path(hook_group.library_path)
+            if library not in seen_libraries:
+                seen_libraries.add(library)
+                yield hook, hook_group
 
 
 class Hook(NetBoxModel):
@@ -139,6 +196,28 @@ class Hook(NetBoxModel):
         """The library's file name: a custom hook may give a path."""
         return posixpath.basename(self.library_name)
 
+    def load_problem(self, kea_version=None):
+        """Why Kea would not load the library with this hook's parameters, else None.
+
+        For a server's Kea version it leaves out what that Kea does not need. Without
+        one it says which Kea needs the parameter.
+        """
+        from .servers import kea_version_tuple
+
+        needed = NEEDED_PARAMETERS.get(self.library_file)
+        if needed is None:
+            return None
+        # A row from before the plugin refused them may hold parameters that are not a map
+        parameters = self.parameters if isinstance(self.parameters, dict) else {}
+        if needed.taken(parameters.get(needed.name)):
+            return None
+        kea = "Kea"
+        if needed.until and needed.name not in parameters:
+            if kea_version and kea_version_tuple(kea_version) >= needed.until:
+                return None
+            kea = f"Kea before {'.'.join(str(part) for part in needed.until)}"
+        return f"{kea} does not load {self.library_file} without the parameter {needed.name}, {needed.holds}."
+
     def to_kea_dict(self, base_path=""):
         """Generate the KEA hooks-libraries entry for this hook.
 
@@ -219,15 +298,3 @@ class HookGroup(NetBoxModel):
             QuerySet of Hook objects valid for the specified process
         """
         return self.hooks.filter(allowed_processes__contains=[process])
-
-    def to_kea_hooks_libraries(self, process):
-        """Generate KEA hooks-libraries array for a specific process.
-
-        Args:
-            process: Process identifier (e.g., 'kea-dhcp4', 'kea-dhcp6')
-
-        Returns:
-            List of dictionaries suitable for KEA hooks-libraries configuration
-        """
-        hooks = self.get_hooks_for_process(process)
-        return [hook.to_kea_dict(self.library_path) for hook in hooks]

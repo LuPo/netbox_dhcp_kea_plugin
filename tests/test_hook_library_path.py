@@ -24,7 +24,8 @@ def test_a_new_group_renders_bare_file_names():
     from netbox_dhcp_kea_plugin.models import Hook, HookGroup
 
     group = HookGroup.objects.create(name="kea-own-directory")
-    group.hooks.add(Hook.objects.get(library_name="libdhcp_lease_cmds.so"))
+    hook = Hook.objects.get(library_name="libdhcp_lease_cmds.so")
+    group.hooks.add(hook)
 
     assert group.library_path == ""
-    assert group.to_kea_hooks_libraries("kea-dhcp4") == [{"library": "libdhcp_lease_cmds.so"}]
+    assert hook.to_kea_dict(group.library_path) == {"library": "libdhcp_lease_cmds.so"}

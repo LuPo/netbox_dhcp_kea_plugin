@@ -137,7 +137,7 @@ The server's *KEA Configuration* tab shows the same `Dhcp4` configuration as a t
 
 Above the configuration, the *KEA Configuration* tab has a *Configuration problems* panel when there is something to fix. Each line is marked *Kea refuses* for what makes Kea refuse the whole configuration, or *Not as set* for what Kea runs otherwise than it reads:
 
-- **Kea refuses:** a lease or logging setting Kea does not take, what the server's HA relationship lacks (such as a primary), what its D2 daemon lacks, a `member()` of a class the server does not render, and a secret file name that can't be built.
+- **Kea refuses:** a lease or logging setting Kea does not take, a hook library that lacks [a parameter it needs to load](features.md#what-a-library-needs-to-load), what the server's HA relationship lacks (such as a primary), what its D2 daemon lacks, a `member()` of a class the server does not render, and a secret file name that can't be built.
 - **Not as set:** a reservation left out because another one in the subnet, or in the global reservations, has its MAC address; a reservation inside a pool of a subnet whose reservations are out of pool, which Kea does not look up, so the host gets a pool address; a subnet on an IPv6 prefix, which the `Dhcp4` configuration leaves out; a reservation profile's boot file name that could not be rendered for some reservations, which then get none; a class or a restricted subnet or pool that no client can match; a class with no test, which matches every client; and the PKI advisories.
 
 Each line links the object to change. The same list is in the REST API:

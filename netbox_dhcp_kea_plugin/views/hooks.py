@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy as _
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.object_actions import DeleteObject
 from netbox.ui import layout
-from netbox.ui.panels import JSONPanel, ObjectsTablePanel
+from netbox.ui.panels import JSONPanel, ObjectsTablePanel, PluginContentPanel
 from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
@@ -38,23 +38,32 @@ class StandardHookActionsMixin:
 class HookView(StandardHookActionsMixin, generic.ObjectView):
     queryset = models.Hook.objects.prefetch_related("hook_groups")
     template_name = "generic/object.html"
-    layout = layout.SimpleLayout(
-        left_panels=[
-            ui_panels.HookPanel(),
-            TagsPanel(),
-        ],
-        right_panels=[
-            JSONPanel("parameters", title=_("Parameters")),
-            CustomFieldsPanel(),
-        ],
-        bottom_panels=[
-            ObjectsTablePanel(
-                "netbox_dhcp_kea_plugin.HookGroup",
-                title=_("Hook Groups"),
-                filters={"hooks": lambda ctx: ctx["object"].pk},
+    layout = layout.Layout(
+        # Notes span both columns, as on a server's page
+        layout.Row(layout.Column(ui_panels.ContextAlertsPanel("load_problems"))),
+        layout.Row(
+            layout.Column(ui_panels.HookPanel(), TagsPanel(), PluginContentPanel("left_page")),
+            layout.Column(
+                JSONPanel("parameters", title=_("Parameters")),
+                CustomFieldsPanel(),
+                PluginContentPanel("right_page"),
             ),
-        ],
+        ),
+        layout.Row(
+            layout.Column(
+                ObjectsTablePanel(
+                    "netbox_dhcp_kea_plugin.HookGroup",
+                    title=_("Hook Groups"),
+                    filters={"hooks": lambda ctx: ctx["object"].pk},
+                ),
+                PluginContentPanel("full_width_page"),
+            )
+        ),
     )
+
+    def get_extra_context(self, request, instance):
+        # Said here, where the parameters are set, whether or not a server loads the hook
+        return {"load_problems": [problem] if (problem := instance.load_problem()) else []}
 
 
 @register_model_view(models.Hook, "list", path="", detail=False)

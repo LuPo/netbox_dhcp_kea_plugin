@@ -40,7 +40,7 @@ from .defaults import (
     get_default_server_max_valid_lifetime,
     get_default_server_valid_lifetime,
 )
-from .hooks import join_library_path
+from .hooks import hooks_to_load, join_library_path
 from .leases import (
     ALLOCATOR_CHOICES,
     THRESHOLD_VALIDATORS,
@@ -1859,17 +1859,19 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         Returns:
             List of dictionaries suitable for KEA hooks-libraries configuration
         """
-        hooks_libraries = []
-        seen_libraries = set()
+        return [
+            hook.to_kea_dict(hook_group.library_path)
+            for hook, hook_group in hooks_to_load(self.hook_groups.all(), process)
+        ]
 
-        for hook_group in self.hook_groups.all():
-            for hook_entry in hook_group.to_kea_hooks_libraries(process):
-                library_path = hook_entry.get("library")
-                if library_path not in seen_libraries:
-                    seen_libraries.add(library_path)
-                    hooks_libraries.append(hook_entry)
-
-        return hooks_libraries
+    def hook_problems(self):
+        """A ConfigProblem for each hook library Kea is given for this server and would not load."""
+        problems = []
+        for hook, _hook_group in hooks_to_load(self.hook_groups.all(), "kea-dhcp4"):
+            message = hook.load_problem(self.effective_kea_version)
+            if message:
+                problems.append(ConfigProblem(ERROR, message, hook))
+        return problems
 
     def _resolve_ha_library_path(self, library_name):
         """The ``library`` of a hook the plugin adds for HA.
@@ -2051,6 +2053,8 @@ class DHCPServer(StoredSecretsMixin, KeaLoggersModel, BootFieldsModel, NetBoxMod
         hooks_libraries = self._kea_hooks_libraries()
         if hooks_libraries:
             dhcp4["hooks-libraries"] = hooks_libraries
+        if problems is not None:
+            problems.extend(self.hook_problems())
 
         # DDNS: emit connection block + server-level policy overrides.
         # Kea resolves the override chain at packet-processing time —
