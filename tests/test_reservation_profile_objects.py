@@ -382,15 +382,45 @@ class TestReservations:
 
         assert "profiles" in StaticReservationTable.base_columns
 
-    def test_the_subnets_reservations_show_their_profiles_and_boot_file(self, admin_client, subnet, hosts):
+    def test_the_subnets_reservations_show_their_profiles_and_the_kea_entries_the_boot_file(
+        self, admin_client, subnet, hosts
+    ):
         hosts.device("switch", "10.143.0.10/24", mac="02:00:00:00:EE:03")
         profile = make_profile("access-switches", boot_file_name=TEMPLATE, **picking("switch"))
 
         page = admin_client.get(reverse(f"{APP}:subnet_reservations", args=[subnet.pk])).content.decode()
-        table = page[page.index("<table") : page.index("</table>")]
+        start, end = page.index("<table"), page.index("</table>")
+        table, after = page[start:end], page[end:]
 
         assert profile.get_absolute_url() in table
-        assert "cfg/02-00-00-00-EE-03.cfg" in table
+        assert "Boot File" not in table
+        assert "cfg/02-00-00-00-EE-03.cfg" not in table
+        assert "cfg/02-00-00-00-EE-03.cfg" in after
+
+    def test_the_note_on_reservations_without_a_mac_address_is_above_both_columns(self, admin_client, subnet, hosts):
+        hosts.device("switch", "10.143.0.10/24", mac=None)
+        hosts.device("printer", "10.143.0.11/24", mac=None)
+
+        page = admin_client.get(reverse(f"{APP}:subnet_reservations", args=[subnet.pk])).content.decode()
+        note = page.index("2 reservations, highlighted in yellow, have no MAC address")
+
+        # Before the first panel, in a row that ends before the row of the two columns
+        assert "DHCP Reservations" not in page[:note]
+        assert '<div class="row' in page[note : page.index("DHCP Reservations")]
+
+    def test_one_reservation_without_a_mac_address_is_not_called_several(self, admin_client, subnet, hosts):
+        hosts.device("switch", "10.143.0.10/24", mac=None)
+
+        page = admin_client.get(reverse(f"{APP}:subnet_reservations", args=[subnet.pk])).content.decode()
+
+        assert "1 reservation, highlighted in yellow, has no MAC address" in page
+
+    def test_there_is_no_note_when_every_reservation_has_a_mac_address(self, admin_client, subnet, hosts):
+        hosts.device("switch", "10.143.0.10/24", mac="02:00:00:00:EE:03")
+
+        page = admin_client.get(reverse(f"{APP}:subnet_reservations", args=[subnet.pk])).content.decode()
+
+        assert "highlighted in yellow" not in page
 
     def test_the_subnets_reservations_read_the_profiles_once(self, admin_client, subnet, hosts):
         """The list and its Kea entries are two renders of the same reservations."""

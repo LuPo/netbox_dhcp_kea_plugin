@@ -3,6 +3,7 @@
 from django.contrib import messages
 from django.db.models import Count
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.ui import layout
 from netbox.ui.panels import ObjectsTablePanel, TemplatePanel
@@ -180,6 +181,7 @@ class SubnetReservationsView(generic.ObjectView):
         permission="netbox_dhcp_kea_plugin.view_subnet",
     )
     layout = layout.Layout(
+        layout.Row(layout.Column(ui_panels.ContextAlertsPanel("skipped_notes"))),
         layout.Row(
             layout.Column(
                 TemplatePanel("netbox_dhcp_kea_plugin/panels/subnet_reservations.html", title=_("DHCP Reservations")),
@@ -201,12 +203,25 @@ class SubnetReservationsView(generic.ObjectView):
         load_reservation_addresses([instance])
         load_reservation_profiles([instance])
         reservations = instance.get_reservations()
+        skipped = sum(1 for _kea, meta in reservations if not meta["has_hw_address"])
         return {
             "reservations": reservations,
             "reservation_count": len(reservations),
-            "skipped_count": sum(1 for _, meta in reservations if not meta["has_hw_address"]),
+            "skipped_notes": [self.skipped_note(skipped)] if skipped else [],
             "kea_reservations": instance.get_kea_reservations(),
         }
+
+    @staticmethod
+    def skipped_note(count):
+        return ngettext(
+            "%(count)d reservation, highlighted in yellow, has no MAC address and is left out of the KEA "
+            "configuration. To include it, assign a MAC address to its "
+            "interface in NetBox.",
+            "%(count)d reservations, highlighted in yellow, have no MAC address and are left out of the KEA "
+            "configuration. To include them, assign a MAC address to their "
+            "interfaces in NetBox.",
+            count,
+        ) % {"count": count}
 
 
 # SubnetPool Views
