@@ -346,7 +346,7 @@ The rendered name can have at most 127 bytes, as the packet's field does. Where 
 
 **Options go through client classes.** A reservation profile holds no option data of its own. For an option 125 (VIVSO) suboption, tick *Always send* on the option data: Kea puts a suboption into option 125 only then, and sends option 125 to a client that asks for it.
 
-**Where it shows.** A subnet's *Reservations* tab has a *Profiles* and a *Boot File* column, and a static reservation's page shows the reservation as Kea gets it, with what its profiles give. A client class's page lists the profiles that give it. Profiles are under *DHCP Configuration → Reservation Profiles*, in the REST API (`reservation-profiles/`), in GraphQL and in the import and export.
+**Where it shows.** A subnet's *Reservations* tab has a *Profiles* column, and next to the table the reservations as Kea gets them, with what the profiles give. A static reservation's page shows its reservation the same way. A client class's page lists the profiles that give it. Profiles are under *DHCP Configuration → Reservation Profiles*, in the REST API (`reservation-profiles/`), in GraphQL and in the import and export.
 
 ## DHCP relay support
 

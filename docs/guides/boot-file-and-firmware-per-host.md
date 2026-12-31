@@ -123,7 +123,7 @@ The boot file name is a Jinja2 template, rendered for each reservation. `{{ mac.
 
 ## Step 6 — check the result
 
-Each profile's page counts the devices it matches and links to NetBox's list of them. The *Reservations* tab of a switch subnet shows the profiles and the boot file of every reservation.
+Each profile's page counts the devices it matches and links to NetBox's list of them. The *Reservations* tab of a switch subnet shows the profiles of every reservation, and the boot file in the KEA configuration next to them.
 
 Then open *DHCP KEA → DHCP Servers →* your server *→ KEA Configuration*. The classes and the reservations look like this:
 

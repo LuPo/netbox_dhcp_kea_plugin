@@ -8,6 +8,9 @@ A DHCP server behind the reverse proxy published its HTTP control socket and its
 ### Added — a hook library that lacks a parameter Kea needs is named
 Lease Query, Flexible Option, Run Script and, before Kea 3.2, Flexible Identifier don't load without a parameter, and Kea then refuses the whole configuration. The hooks in the catalogue have none, so a server with one of them in a hook group got a configuration that failed at deployment, with nothing in NetBox saying why. Such a hook is now an error among the configuration problems of every server that loads it, on the *KEA Configuration* tab and in the REST API, and the hook's page says which parameter is missing. The hook stays in the configuration, and saving it is not refused.
 
+### Changed — a subnet's *Reservations* tab is easier to read
+The table ends with the *Profiles* column. The *Boot File* column is gone: a long name made every row several lines high, and the KEA configuration next to the table has it. The note on reservations without a MAC address is above the table and the configuration, across the page.
+
 ### Changed — the High Availability hook is gone from the catalogue
 The plugin gives Kea `libdhcp_ha.so` itself for the members of an HA relationship, with the relationship's parameters, and Kea refuses the library without them. The catalogue still had a *High Availability* hook, and a server outside an HA relationship with that hook in a hook group got a configuration Kea refused, unless the hook's parameters had been filled in by hand. The hook is removed from the catalogue and from the hook groups it was in, and a hook can't name the library any more. A custom hook that already names it is left out of every configuration, and the configuration problems of the DHCP servers it is on say so until you delete it.
 

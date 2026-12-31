@@ -815,7 +815,7 @@ The config endpoints respond with `text/plain`, so Ansible's `ansible.builtin.ur
 
 A reservation profile gives the reservations of the hosts it matches a next server, a server hostname, a boot file name and client classes. [Features — Reservation profiles](features.md#reservation-profiles) has the rules, and the guide [Boot file and firmware per host](guides/boot-file-and-firmware-per-host.md) a full example.
 
-Create one under *DHCP Configuration → Reservation Profiles*: pick the hosts in the *Hosts* section, and set what their reservations get under *Boot Options* and *Options*. The profile's page then counts the devices and virtual machines it matches, and each subnet's *Reservations* tab shows the profiles and the boot file name of every reservation.
+Create one under *DHCP Configuration → Reservation Profiles*: pick the hosts in the *Hosts* section, and set what their reservations get under *Boot Options* and *Options*. The profile's page then counts the devices and virtual machines it matches, and each subnet's *Reservations* tab shows the profiles of every reservation, and the boot file name in the KEA configuration next to them.
 
 In the REST API the pickers and the classes are lists of IDs, read back as brief objects:
 

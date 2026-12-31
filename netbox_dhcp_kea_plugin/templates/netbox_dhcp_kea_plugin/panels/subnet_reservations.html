@@ -13,7 +13,6 @@
                             <th>Interface</th>
                             <th>Type</th>
                             <th>Profiles</th>
-                            <th>Boot File</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -62,26 +61,10 @@
                                 <span class="text-muted">&mdash;</span>
                                 {% endfor %}
                             </td>
-                            <td>
-                                {% for key, value in kea_res.items %}{% if key == "boot-file-name" %}<span class="font-monospace">{{ value }}</span>{% endif %}{% endfor %}
-                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
-                {% if skipped_count %}
-                <div class="alert alert-warning mt-3" role="alert">
-                    <h6 class="alert-heading"><i class="mdi mdi-alert-outline"></i> Reservations without MAC address</h6>
-                    <p class="mb-0">
-                        {{ skipped_count }} reservation{{ skipped_count|pluralize }} highlighted in yellow
-                        {{ skipped_count|pluralize:"has,have" }} no MAC address on {{ skipped_count|pluralize:"its,their" }}
-                        interface and will be <strong>excluded</strong> from the KEA configuration output.
-                        KEA requires either <code>hw-address</code> or <code>duid</code> for each reservation &mdash;
-                        without one of these identifiers, <code>kea-dhcp4.service</code> validation will fail.
-                        To include these reservations, assign a MAC address to the corresponding interface in NetBox.
-                    </p>
-                </div>
-                {% endif %}
                 {% else %}
                 <div class="text-muted">
                     <p>No reservations found in this prefix.</p>
